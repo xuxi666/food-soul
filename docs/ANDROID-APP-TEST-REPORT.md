@@ -30,7 +30,7 @@
 
 ### 3.1 地图 API 回归（14/14 通过）
 
-脚本：`.tmp/map-api-check.mjs`（隔离库，真实登录会话）
+测试方式：隔离库 + 真实登录会话的一次性回归脚本（临时文件，不随仓库交付）。
 
 | 检查 | 结果 |
 |---|---|
@@ -210,9 +210,6 @@ GET /api/posts                           -> 200，正常返回
 ## 九、复现命令
 
 ```powershell
-# 后端 API 回归（隔离库，需先启动 5199）
-node .tmp/map-api-check.mjs
-
 # 网页构建与隔离检查
 npm run build
 git diff -- src public index.html vite.config.js
