@@ -223,6 +223,8 @@ export class ChinaMap {
         this.provinceLayers.set(code, layer);
         layer.on('add', () => layer.getElement()?.setAttribute('data-adcode', code));
         layer.on('click', () => {
+          // 城市/街区层级下省级面仍然铺在底层，双击、拖拽落点不应被误判为“选省份”。
+          if (this.map.getZoom() >= 7.4) return;
           this.onProvince(code, feature);
         });
       }

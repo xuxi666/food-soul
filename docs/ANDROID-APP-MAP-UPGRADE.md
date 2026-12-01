@@ -218,6 +218,9 @@ curl "http://127.0.0.1:5199/api/map/districts?adcode=130900"
 | 成都菜品聚合 | 1 个聚合、6 道菜、3 张图片全部加载；点开“成都 · 6 道地域代表菜” |
 | 菜品详情返回 | 返回 `/map`，恢复成都、zoom 11、选中城市、川菜筛选 |
 | 川菜筛选 + 返回 | 筛选按钮仍为“川菜”，sessionStorage 与地图视图一致 |
+| 拖动（zoom 11） | 手指上滑后地图中心南移，zoom 保持 11；惯性由 Leaflet `inertia: true` 接管 |
+| 双击（zoom 11） | 双击后 zoom 11 → 11.5；修复了高 zoom 下双击落点误触省级面、整张图跳回省级的问题 |
+| 横屏（866×364） | 左侧筛选栏 226 px，地图 stage 520×281；中心与 zoom 保持，无溢出 |
 | 打卡页使用当前位置 | 城市自动选中“沧州 · 河北”；定位框显示“已获取本次位置，按城市展示” |
 
 真机系统限制了 `adb shell pm grant`，定位权限通过系统弹窗手动允许；没有使用 IP 定位。
@@ -228,6 +231,7 @@ curl "http://127.0.0.1:5199/api/map/districts?adcode=130900"
 - `app-city-chengdu.png`、`app-filter-restored.png`、`app-return-restored.png`
 - `app-cangzhou-located.png`（真机沧州 GPS）、`emulator-tianjin-located.png`（模拟器天津）
 - `app-permission-denied.png`、`app-manual-cangzhou.png`、`app-cangzhou-city-panel.png`
+- `app-landscape.png`（横屏）
 
 ### 生产部署与发布
 
