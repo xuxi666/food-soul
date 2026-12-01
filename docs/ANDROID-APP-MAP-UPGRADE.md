@@ -1,7 +1,7 @@
 # 食有灵 Android APP · 美食地图定位与交互升级
 
 更新日期：2026-12-01  
-APP 版本：0.3.0（versionCode 5）  
+APP 版本：0.3.1（versionCode 6）  
 范围：只改 `android-app/` 与新增的后端地图接口；网页 `src/`、`public/`、`index.html`、`vite.config.js` 未改动。
 
 ## 1. 原来的问题与根因
@@ -165,9 +165,9 @@ GET /api/map/districts?adcode=130900
 - `android-app/src/pages/map.js`
 - `android-app/src/pages/checkin.js`
 - `android-app/src/styles/map.css`
-- `android-app/src/config.js`（0.3.0）
+- `android-app/src/config.js`（0.3.1 / build 6）
 - `android-app/package.json` / `package-lock.json`（Leaflet）
-- `android-app/android/app/build.gradle`（versionCode 5 / 0.3.0）
+- `android-app/android/app/build.gradle`（versionCode 6 / 0.3.1）
 - `server/map-api.mjs`
 - `server/food-map.mjs`
 
@@ -204,7 +204,7 @@ curl "http://127.0.0.1:5199/api/map/districts?adcode=130900"
 
 - 真机 `YX8PPF6LINPVPFAE`（PEYM00，Android），`adb install -r app-debug.apk` 覆盖安装，保留用户数据；
 - 模拟器 `emulator-5554`（`foodsoul_test`），用于可复现的天津坐标测试；
-- APK：`versionCode=5`、`versionName=0.3.0`。
+- APK：`versionCode=6`、`versionName=0.3.1`。
 
 实际结果：
 
@@ -240,7 +240,7 @@ curl "http://127.0.0.1:5199/api/map/districts?adcode=130900"
   - 天津 WGS → 天津市/河西区；
   - 沧州区县接口 16 个要素。
 - 生产逆地理第一次出现超时，原因是服务器 Node `fetch` 走不通 BigDataCloud 的 IPv6 路径；已改为强制 IPv4 的 `https.get`，部署后恢复。
-- APP 0.3.0 已通过 `scripts/publish-app.mjs --upload` 发布：`/api/app/version` 返回 `versionCode=5`、`versionName=0.3.0`，APK `/api/app/download` 可下载。
+- APP 0.3.1 已通过 `scripts/publish-app.mjs --upload` 发布：`/api/app/version` 返回 `versionCode=6`、`versionName=0.3.1`，APK `/api/app/download` 可下载。独立 `versionCode` 确保已装 0.3.0 的设备能收到更新。
 
 ## 7. 已知未完成/风险
 
@@ -249,5 +249,5 @@ curl "http://127.0.0.1:5199/api/map/districts?adcode=130900"
 3. **逆地理依赖**：BigDataCloud 是第三方公共服务，存在限流/不可用风险；失败时会降级并提示手动选择，但正式产品应换有 SLA 的服务。
 4. **沧州无菜**：现有数据没有沧州已确认菜品，没有伪造；需要产品补真实菜品/餐厅数据后才能出现沧州菜品标记。
 5. **餐厅级位置**：目前没有真实餐厅 POI 数据，街区层只显示地域代表菜品，不伪装餐馆。
-6. **生产发布已完成**：后端与 APP 0.3.0 均已上线；后续如只更新 APP 而回滚后端，会失去逆地理接口，APP 会降级到手动选择而不是误报城市。
+6. **生产发布已完成**：后端与 APP 0.3.1 均已上线；后续如只更新 APP 而回滚后端，会失去逆地理接口，APP 会降级到手动选择而不是误报城市。
 7. **截图可读性**：当前环境视觉 OCR 服务不可用，截图已保存，最终视觉验收需人工打开确认。
