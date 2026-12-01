@@ -4,7 +4,7 @@
 > 审计基线：网页端 `f6ae0fc`（线上功能代码 `3da9444`）  
 > 审计范围：`src/`、`server/`、`public/`、`data/`、根构建配置、实际 API 行为  
 > 结论：网页端是「画册外壳 + 站内视图 + Node API」；APP 不复用画册交互，独立实现移动端页面，复用 `/api/`、账号、内容和 AI/Epicure 服务。  
-> 交付快照（2026-12-01）：APP 前端、Android 工程与 Debug APK 已生成；浏览器端 22 条路由完成竖屏/横屏巡检；APK 已在 **Android 15（API 35）Pixel 6 模拟器**和 **OPPO PEYM00（Android 13 / API 33）真机**安装，跑通原生启动、五栏导航、深路径重载、系统返回键、横竖屏、真实账号只读浏览和本地隔离后端写路径（生产写未验收）。按产品要求，APP 已移除全部做菜视频功能与背景音乐；详细证据见 [`ANDROID-APP-TEST-REPORT.md`](./ANDROID-APP-TEST-REPORT.md)。
+> 交付快照（2026-12-01）：APP 前端、Android 工程与 Debug APK 已生成；浏览器端 22 条路由完成竖屏/横屏巡检；APK 已在 **Android 15（API 35）Pixel 6 模拟器**和 **OPPO PEYM00（Android 13 / API 33）真机**安装，跑通原生启动、五栏导航、深路径重载、系统返回键、横竖屏、真实账号只读浏览和本地隔离后端写路径（生产写未验收）。按产品要求，APP 已移除全部做菜视频功能与背景音乐；本轮新增 **APP 内检查更新、下载 APK、校验 SHA-256 并拉起系统安装器**，最终包 `versionName 0.1.2`。详细证据见 [`ANDROID-APP-TEST-REPORT.md`](./ANDROID-APP-TEST-REPORT.md)。
 
 ## 0. 五栏导航重构交付（2026-12-01）
 
@@ -33,6 +33,14 @@
 - 历史内容：改头像时同步更新社区帖子、帖子评论与菜品评论中的作者快照，避免同一用户新旧头像混用；昵称仍保留发布时快照。
 - APP 交互：点击我的页头像或“编辑资料”打开弹层；选图后自动居中裁成正方形、压缩上传，成功即保存并关闭弹层；已有头像可“恢复首字头像”。
 
+### 0.2 应用内更新（2026-12-01）
+
+- 服务端新增公开只读接口：`GET /api/app/version` 返回版本名、版本号、是否强制、更新说明和 APK 大小/SHA-256；`GET /api/app/download` 流式返回 APK，支持 `Range` 与 `HEAD`。清单与安装包放在 `data/app-release.json`、`data/app-release/`，不进入网页静态目录，也不改网页端代码。
+- APP 新增 `src/lib/updater.js`：启动后静默检查一次，设置页提供“检查更新”手动入口；比较原生 `App.getInfo().build` 与清单 `versionCode`，发现新版本才弹层。用户点“立即更新”后由原生插件下载、校验并打开系统安装器；同一版本自动提示一次，手动检查不受限制。
+- Android 新增 `AppUpdaterPlugin`：下载到应用缓存目录，校验 SHA-256 后通过 `FileProvider` 交给系统安装器；Android 8+ 未授权时返回 `INSTALL_PERMISSION` 并打开“安装未知应用”设置。新增 `REQUEST_INSTALL_PACKAGES` 权限，不尝试静默安装。
+- 发布工具：`npm run publish:app -- --notes "..."` 生成清单并可 `--upload` 同步到生产；服务端每次请求读取清单，上传新 APK/清单后无需重启 Node。
+- 边界：这是“打开 APP 后检查 + 引导安装”，不是系统级推送通知；APP 未运行时的通知需要 FCM/厂商推送，当前未接入。Debug 签名升级要求新旧 APK 使用同一签名；正式分发应改用发布签名和 HTTPS。
+
 ## 1. 审计结论
 
 - 网页端入口是 `index.html` → `src/main.js` → `src/book/index.js`；站内页面由 `src/router.js` 和 `src/book/chapters.js` 管理，不能直接作为 APP 路由复用。
@@ -51,9 +59,9 @@
 | 内容系统 | 基本完成 | 首页/发现/图鉴/菜系/口味/菜品/搜索/关于；图鉴“全部”实测 93 道（八大菜系 + 6 道 AI 菜）；原生包连正式 API 显示 87 道、20 条食客记录；视频与背景音乐已按产品要求从 APP 移除 |
 | AI / 厨房 | 基本完成 | 推荐真实生成、菜品对话真实 SSE、AI 推荐菜 `ai_dish` 对话、Epicure 食材搭配真实返回；图鉴菜谱与营养分析真实完成一次，厨房 AI 创作一次 120 秒超时并显示中文错误。原生端 AI 对话未用可用模型账号复测 |
 | 社区 / 用户 | 浏览器与原生写路径均已本地验收；生产写未验收 | 本地隔离后端测试账号完成注册、登录、退出、发帖、评论；浏览器 DEV 与 Android 原生 `CapacitorHttp` 各跑通一次。头像上传、资料持久化与历史作者快照刷新已在浏览器移动端验收；未注册生产账号、未写入生产内容 |
-| Android 原生体验 | 已在模拟器与真机验收 | Android 15（API 35）Pixel 6 AVD：安装、冷启动、五栏导航、深路径重载、系统返回键、横竖屏、安全区、原生 Cookie 会话、发帖/评论均通过。OPPO PEYM00（Android 13 / API 33）：安装包哈希一致、真实账号登录态保持、360×748 竖屏、764×308 横屏、系统返回、深路径、首页/图鉴/菜品/社区/帖子/管理只读页面通过；原生 HTTP 图片桥接后图片正常显示。品牌图标/splash 已替换；`versionName 0.1.0`；Debug 证书 |
+| Android 原生体验 | 已在模拟器与真机验收 | Android 15（API 35）Pixel 6 AVD：安装、冷启动、五栏导航、深路径重载、系统返回键、横竖屏、安全区、原生 Cookie 会话、发帖/评论均通过。OPPO PEYM00（Android 13 / API 33）：安装包哈希一致、真实账号登录态保持、360×748 竖屏、764×308 横屏、系统返回、深路径、首页/图鉴/菜品/社区/帖子/管理只读页面通过；原生 HTTP 图片桥接后图片正常显示。品牌图标/splash 已替换；`versionName 0.1.2`；Debug 证书；应用内更新在 Android 15 模拟器完成 0.1.1→0.1.2 真实升级 |
 | 双端回归 | 通过 | 网页源码零改动（`git diff -- src/ index.html vite.config.js` 为空）；网页根构建通过；网页画册封面开合、翻页、目录、合上已回归；APP 浏览器 22 路由 + 原生模拟器/真机巡检通过 |
-| Debug APK | 已生成并在模拟器、真机安装 | `android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,641 字节，SHA-256 `0B4D8DEE527E16D2F45E77E32A18EA597CB53F1A5DD68F96DF47510E575DB10A` |
+| Debug APK | 已生成；最终包在模拟器完成应用内升级 | `android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,197,398 字节，SHA-256 `AD6D518F98273F8173009D7DCB9773F1562E5AE3354690F8F797E15CD8C19387`，`versionCode 3 / versionName 0.1.2` |
 
 ### 1.2 设备验证中发现并修复的问题
 
@@ -199,7 +207,9 @@ android-app/
 6. **网页端缺失/本地替代**：收藏、历史目前是本机 `localStorage`；消息通知是空态；我的内容依赖现有社区接口，没有“我的”聚合接口；用户资料编辑、协议页没有服务端能力。不能标记为完整继承。
 7. **后台管理**：APP 只做管理员可见的受控入口；所有权限仍由服务端 `requireAdmin` 判定，不能把管理员凭据打进 APK。管理员分区真实读写未验收。
 8. **HTTP 图片桥接的代价**：为绕过 `https://localhost` 对 HTTP 图片的 Mixed Content 拦截，原生端用 `CapacitorHttp` 取图转 data URL，内存缓存上限 48 张、不落盘；冷启动后会重新请求已浏览图片，流量和耗时高于普通浏览器缓存。正式切 HTTPS 后应改回直连。
-9. **生产未改动**：本次没有部署代码、没有改数据库、没有动 `/opt/food-soul` 与 nginx；线上仍是原网页版本。
+9. **生产已部署更新接口**：本轮已把 `GET /api/app/version` 与 `GET /api/app/download` 部署到生产（`ba51dee`，健康检查 200），并上传 `data/app-release.json` 与 0.1.2 APK；没有改数据库和网页端代码。生产仍是 HTTP，正式分发前应切 HTTPS。
+10. **更新包签名**：Android 只接受同签名覆盖安装。当前是 Debug 证书，换机器/换证书会导致“应用未安装”；正式发布必须固定发布 keystore，并保证每次更新使用同一签名。
+11. **不是系统推送**：当前只在 APP 启动或用户手动点“检查更新”时提示；APP 未运行时的通知需要 FCM 或国内厂商推送，未接入。系统安装器仍需用户确认，不能静默安装。
 
 ## 7. 验收口径
 

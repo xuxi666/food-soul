@@ -4,9 +4,9 @@
 > 被测代码：`android-app/` + `server/`（后端已部署到生产；写路径验收仍使用本地隔离后端）
 > 测试方式：Vite 开发服务器 + Chrome DevTools 移动端仿真；Android 15（API 35）模拟器 + 真实 WebView；OPPO PEYM00（Android 13 / API 33）真机 + 真实 WebView；Android Studio Gradle 构建
 >
-> 重要限制：只验证了 Debug 包；没有 Android 16、Android 6–12 设备，没有发布签名；写路径使用本地隔离后端，未写入生产账号与生产内容。头像后端已发布到生产（`84904ba`，健康检查 200），但未用生产账号跑完整上传。
+> 重要限制：只验证了 Debug 包；没有 Android 16、Android 6–12 设备，没有发布签名；写路径使用本地隔离后端，未写入生产账号与生产内容。更新接口与清单已发布到生产（`ba51dee`，健康检查 200）。应用内更新已在 Android 15 模拟器完成真实 0.1.1→0.1.2 升级；系统安装确认仍需用户点击，不是静默安装，也不是 APP 未运行时的系统推送。
 >
-> 最终包：`android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,641 字节，SHA-256 `0B4D8DEE527E16D2F45E77E32A18EA597CB53F1A5DD68F96DF47510E575DB10A`。
+> 最终包：`android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,197,398 字节，SHA-256 `AD6D518F98273F8173009D7DCB9773F1562E5AE3354690F8F797E15CD8C19387`，`versionCode 3 / versionName 0.1.2`。
 
 ## 0. 五栏导航专项回归（2026-12-01）
 
@@ -14,12 +14,12 @@
 
 | 项目 | 结果 |
 | --- | --- |
-| APP `npm run build` | 通过，42 个模块；CSS 94.42 kB，主 JS 61.73 kB |
+| APP `npm run build` | 通过，43 个模块；CSS 95.42 kB，主 JS 62.00 kB |
 | `node --check` | `server/api.mjs`、`server/db.mjs`、`server/community.mjs`、APP 路由/页面脚本全部通过 |
 | `npx cap sync android` | 通过，已复制 `dist` 与 Capacitor 配置 |
 | `gradlew assembleDebug` | 通过（Gradle 8.11.1 / JDK 21 / compileSdk 35） |
 | 网页端隔离 | `git diff -- src public index.html vite.config.js` 为空 |
-| 新 APK | 4,466,641 字节；SHA-256 `0B4D8DEE527E16D2F45E77E32A18EA597CB53F1A5DD68F96DF47510E575DB10A` |
+| 新 APK | 4,197,398 字节；SHA-256 `AD6D518F98273F8173009D7DCB9773F1562E5AE3354690F8F797E15CD8C19387`；`versionCode 3 / versionName 0.1.2` |
 
 ### 0.2 浏览器移动端验收（360×748 / 764×360）
 
@@ -60,17 +60,32 @@
 
 ### 0.4 真机安装
 
-- 新 APK 已通过 `adb install -r` 安装到 OPPO PEYM00（Android 13 / API 33）与 Android 15（API 35）模拟器，`lastUpdateTime=2026-12-01 13:46:05`，`versionName=0.1.0`。
+- 当轮 APK 已通过 `adb install -r` 安装到 OPPO PEYM00（Android 13 / API 33）与 Android 15（API 35）模拟器，`lastUpdateTime=2026-12-01 13:46:05`，`versionName=0.1.0`；本轮最终包为 `0.1.2`，0.1.1→0.1.2 的应用内升级证据见 0.5。
 - WebView 调试目标已建立：`https://localhost/`，标题 `食有灵 FOOD SOUL`，五栏导航与我的页在原生 WebView 中渲染正常；证明原生启动与新资源加载成功。
 - 本次安装后设备处于安全锁屏，无法在不输入锁屏密码的情况下重复截图/点击验收；因此本轮不声称已完成真机五栏视觉复测。五栏布局、横竖屏、返回键与安全区仍沿用上一轮真机验收基线，新增页面以浏览器移动端仿真为准。
 
-### 0.5 本轮未覆盖
+### 0.5 应用内更新验收（Android 15 模拟器）
+
+| 场景 | 结果 | 证据 |
+| --- | --- | --- |
+| 更新清单接口 | 通过 | 生产 `GET /api/app/version` 返回 `ok:true`、`versionCode:3`、`versionName:0.1.2`、4,197,398 字节、SHA-256 `ad6d518f…`；无清单时返回 `{ok:false}` |
+| APK 下载接口 | 通过 | `GET /api/app/download` 返回 200、`application/vnd.android.package-archive`、`Content-Length 4197398`；下载文件 SHA-256 与清单一致；`HEAD` 同样返回 200 |
+| 自动检查与弹层 | 通过 | 设备安装 0.1.1 后启动，2.6 秒后出现“发现新版本”，显示 `v0.1.1 → v0.1.2`、三条更新说明、约 4.0 MB 和“立即更新/稍后” |
+| 未知来源权限 | 通过 | 首次点“立即更新”返回 `INSTALL_PERMISSION`，原生打开系统“Install unknown apps”页；允许后 `appops ... REQUEST_INSTALL_PACKAGES: allow` |
+| 下载与校验 | 通过 | 允许权限后重试，按钮显示“正在下载…”；下载完成由原生校验 SHA-256，随后 `FileProvider` 以 `content://com.foodsoul.app.fileprovider/...` 拉起系统安装器 |
+| 系统安装器 | 通过 | 系统弹窗标题“食有灵 FOOD SOUL”，正文“Do you want to update this app?”，按钮 `Cancel / Update`；点击 Update 后显示“App installed.” |
+| 升级结果 | 通过 | `dumpsys package com.foodsoul.app`：`versionCode=3`、`versionName=0.1.2`；打开 APP 后不再出现 0.1.2 更新弹层 |
+| 手动检查 | 通过 | 设置页“检查更新 v0.1.2”可点击，提示“已是最新版本 v0.1.2”；关于页同步显示 v0.1.2 |
+| 提示去重 | 通过 | 自动提示后本机记录 `updatePrompted=3`；同一版本再次启动不重复弹层，手动检查仍可用 |
+
+### 0.6 本轮未覆盖
 
 1. 安全锁屏解除后的真机五栏视觉复测、横竖屏与系统返回键复测。
 2. 生产后端账号的昵称更新、`authorId` 过滤与菜谱分享写入。
 3. 安全锁屏解除后的原生头像选择器与真实登录上传复测；本轮头像写入链路由浏览器移动端仿真与本地 API 验证，原生端验证了头像渲染与 HTTP 图片桥接。
 4. 生产后端账号的头像上传与历史内容头像刷新。
 5. Android 16、Android 6–12 与发布签名包。
+6. 强制更新（`force:true`）、APP 未运行时的系统级推送通知、HTTPS 正式域名下的更新链路。
 
 ## 1. 构建与包信息
 
@@ -79,13 +94,13 @@
 | APP 前端 `npm run build` | 通过，41 个模块；`dist/assets/index-*.js` 59.03 kB、`index-*.css` 86.26 kB |
 | Capacitor `npx cap sync android` | 通过；复制 `dist` 到 `android/app/src/main/assets/public` |
 | Android `gradlew assembleDebug` | 通过（Gradle 8.11.1 / JDK 21 / compileSdk 35） |
-| 关键依赖 | Capacitor 7.6.11、`@capacitor/app` 7.1.2、Vite 5.4.21 |
+| 关键依赖 | Capacitor 7.6.11、`@capacitor/app` 7.1.2、Vite 5.4.21；自定义 `AppUpdater` 原生插件 |
 | APK | `android-app/android/app/build/outputs/apk/debug/app-debug.apk` |
-| 包名 / 版本 | `com.foodsoul.app` / versionCode 1 / versionName 0.1.0 |
+| 包名 / 版本 | `com.foodsoul.app` / versionCode 3 / versionName 0.1.2 |
 | 应用名 / 启动 Activity | `食有灵 FOOD SOUL` / `com.foodsoul.app.MainActivity` |
 | 最低 / 目标 SDK | 23 / 35 |
 | 签名 | Android Debug 证书，`C=US, O=Android, CN=Android Debug`；SHA-256 `47baa62b7b54cb66d7e1357a82f600c2c3d0a9d196ca95cc78a51dfd57f3db23` |
-| 大小 / SHA-256 | 4,466,641 字节 / `0B4D8DEE527E16D2F45E77E32A18EA597CB53F1A5DD68F96DF47510E575DB10A` |
+| 大小 / SHA-256 | 4,197,398 字节 / `AD6D518F98273F8173009D7DCB9773F1562E5AE3354690F8F797E15CD8C19387` |
 | 资源检查 | APK 内含自适应/圆形/各密度启动图标、横竖屏 splash、`assets/public/index.html` 与绝对 `/assets` 产物 |
 | 网页端根构建 `npm run build` | 通过（85 模块）；`git diff -- src/ public/ index.html vite.config.js` 为空 |
 
