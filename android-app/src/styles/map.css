@@ -21,11 +21,13 @@
   --map-gold: #b89a63;
   /* 地图图片标记统一设计尺寸：菜品与打卡共用，不随图片/文字/缩放变化。 */
   --map-marker-size: 64px;
+  --map-marker-height: calc(var(--map-marker-size) + 9px);
   --map-marker-border: 3px;
   --map-marker-padding: 2px;
   --map-marker-radius: 16px;
   --map-marker-image-radius: 11px;
   --map-marker-shadow: 0 4px 14px rgba(64, 48, 34, 0.28);
+  --map-checkin-accent: #2f6bdc;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -38,12 +40,7 @@
     linear-gradient(180deg, #fbf8f1 0%, #f7f4ed 46%, #f3eee4 100%);
 }
 
-/* 仅在极窄屏整体缩一档；普通 Android 手机仍为 64px 设计尺寸。 */
-@media (max-width: 340px) {
-  .map-page {
-    --map-marker-size: 56px;
-  }
-}
+/* 菜品图卡与打卡图卡共用 64px 图片容器；尖角高度也在统一变量里。 */
 
 .map-head {
   position: relative;
@@ -2644,10 +2641,10 @@ body.map-search-open {
 
 .map-dish-marker-wrap {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   width: var(--map-marker-size);
-  height: var(--map-marker-size);
+  height: var(--map-marker-height);
 }
 
 .map-dish-marker {
@@ -2669,6 +2666,33 @@ body.map-search-open {
 
 .map-dish-marker:active {
   filter: brightness(0.97);
+}
+
+/* 图片下方的悬浮尖角：尖端才是 marker 的坐标锚点，图片本身不被拉伸。 */
+.map-dish-marker::after,
+.map-checkin-marker::after {
+  position: absolute;
+  /* 绝对定位以 padding box 为基准；补回 3px 边框，让尖角从图片外沿 64px 处开始。 */
+  top: calc(100% + var(--map-marker-border));
+  left: 50%;
+  z-index: 0;
+  width: 0;
+  height: 0;
+  border-top: 9px solid #fffefa;
+  border-right: 7px solid transparent;
+  border-left: 7px solid transparent;
+  content: '';
+  filter: drop-shadow(0 3px 2px rgba(64, 48, 34, 0.20));
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.map-dish-marker.is-selected::after {
+  border-top-color: var(--map-brand);
+}
+
+.map-checkin-marker.is-selected::after {
+  border-top-color: var(--map-checkin-accent);
 }
 
 .map-dish-marker img {
@@ -2727,9 +2751,30 @@ body.map-search-open {
   pointer-events: none;
 }
 
+.map-dish-marker__count {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  z-index: 3;
+  display: grid;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  place-items: center;
+  color: #fffefa;
+  background: var(--map-brand);
+  border: 2px solid #fffefa;
+  border-radius: 999px;
+  box-shadow: 0 2px 7px rgba(64, 48, 34, 0.28);
+  font-size: 8px;
+  font-weight: 750;
+  line-height: 1;
+  pointer-events: none;
+}
+
 .map-dish-marker__caption {
   position: absolute;
-  bottom: -15px;
+  top: calc(100% + var(--map-marker-border) + 10px);
   left: 50%;
   max-width: 74px;
   overflow: hidden;
@@ -2747,14 +2792,14 @@ body.map-search-open {
 
 
 
-/* 用户打卡照片：与城市代表菜同样固定 46px、白边、圆角、阴影；
-   左上角“用户打卡/大致位置”徽标是唯一来源区分，不改变锚点与堆叠。 */
+/* 用户打卡照片：与城市代表菜同样固定 64px、白边、圆角、阴影和尖角；
+   蓝色“用户打卡/大致位置”徽标用于区分来源，不改变锚点与堆叠。 */
 .map-checkin-marker-wrap {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   width: var(--map-marker-size);
-  height: var(--map-marker-size);
+  height: var(--map-marker-height);
 }
 
 .map-checkin-marker {
@@ -2800,11 +2845,12 @@ body.map-search-open {
   position: absolute;
   top: -8px;
   left: -7px;
+  z-index: 3;
   max-width: 66px;
   overflow: hidden;
   padding: 1px 4px;
   color: #fffefa;
-  background: rgba(185, 65, 50, 0.94);
+  background: var(--map-checkin-accent);
   border: 1px solid rgba(255, 254, 250, 0.92);
   border-radius: 4px;
   font-size: 6.5px;
@@ -2814,9 +2860,30 @@ body.map-search-open {
   white-space: nowrap;
 }
 
+.map-checkin-marker__count {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  z-index: 3;
+  display: grid;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  place-items: center;
+  color: #fffefa;
+  background: var(--map-checkin-accent);
+  border: 2px solid #fffefa;
+  border-radius: 999px;
+  box-shadow: 0 2px 7px rgba(64, 48, 34, 0.28);
+  font-size: 8px;
+  font-weight: 750;
+  line-height: 1;
+  pointer-events: none;
+}
+
 .map-checkin-marker__caption {
   position: absolute;
-  bottom: -15px;
+  top: calc(100% + var(--map-marker-border) + 10px);
   left: 50%;
   max-width: 74px;
   overflow: hidden;
@@ -2833,12 +2900,12 @@ body.map-search-open {
 }
 
 .map-checkin-marker.is-selected {
-  border-color: var(--map-brand);
-  box-shadow: 0 0 0 2px rgba(185, 65, 50, 0.42), var(--map-marker-shadow);
+  border-color: var(--map-checkin-accent);
+  box-shadow: 0 0 0 2px rgba(47, 107, 220, 0.38), var(--map-marker-shadow);
 }
 
 .map-checkin-marker.is-selected .map-checkin-marker__caption {
-  color: var(--map-brand, #b94132);
+  color: var(--map-checkin-accent);
 }
 
 .map-user-marker {
@@ -3032,6 +3099,44 @@ body.map-search-open {
   font-size: 17px;
 }
 
+.map-checkin-preview__author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.map-checkin-preview__author > span:last-child {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.map-checkin-preview__author strong {
+  color: var(--map-ink);
+  font-size: 12px;
+}
+
+.map-checkin-preview__author small {
+  margin-top: 1px;
+  color: rgba(48, 39, 31, 0.5);
+  font-size: 9px;
+}
+
+.map-checkin-preview__avatar {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  object-fit: cover;
+  color: #fff;
+  background: var(--map-brand);
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 700;
+}
+
 .map-checkin-preview__badge {
   display: inline-block;
   margin: 0 0 6px;
@@ -3209,6 +3314,33 @@ body.map-search-open {
   border-radius: 8px;
 }
 
+/* 同坐标多记录：横向滑动浏览，位置仍完全重叠，绝不做错位/扇形展开。 */
+.map-dish-list--swipe,
+.map-checkin-list--swipe {
+  display: flex;
+  gap: 8px;
+  max-height: none;
+  padding: 2px 2px 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
+.map-dish-list--swipe .map-dish-list__item,
+.map-checkin-list--swipe .map-checkin-list__item {
+  flex: 0 0 86%;
+  width: 86%;
+  scroll-snap-align: start;
+}
+
+.map-dish-preview__stack .map-dish-list--swipe {
+  max-height: none;
+  overflow-y: hidden;
+}
+
 .map-dish-marker.is-selected {
   border-color: var(--map-brand);
   box-shadow: 0 0 0 2px rgba(185, 65, 50, 0.42), var(--map-marker-shadow);
@@ -3216,6 +3348,11 @@ body.map-search-open {
 
 .map-dish-marker.is-selected .map-dish-marker__caption {
   color: var(--map-brand);
+}
+
+/* 全国视角保留每省一张图，但收起图下文字，给 32 个省份留出更多呼吸。 */
+.map-engine[data-map-level='national'] .map-dish-marker__caption {
+  display: none;
 }
 
 /* ---------------- 打卡地图选点器 ---------------- */

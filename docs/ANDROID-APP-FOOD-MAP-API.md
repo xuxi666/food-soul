@@ -14,10 +14,36 @@
 
 ```json
 {
-  "meta": { "dishTotal": 87, "mappedDishTotal": 81, "unmappedDishTotal": 6, "publicCheckinTotal": 1 },
+  "meta": {
+    "dishTotal": 109,
+    "mappedDishTotal": 103,
+    "mappedRelationTotal": 791,
+    "mappedCityTotal": 734,
+    "unmappedDishTotal": 6,
+    "publicCheckinTotal": 1,
+    "coverage": {
+      "total": 732,
+      "covered": 44,
+      "regional": 688,
+      "pending": 0,
+      "displayable": 732,
+      "coveredCitySpecific": 44,
+      "coveredRegional": 688
+    }
+  },
   "provinces": [{ "id": "510000", "name": "四川省", "shortName": "四川", "region": "西南" }],
   "cities": [{ "id": "chengdu", "name": "成都", "provinceId": "510000", "provinceName": "四川", "coord": [104.0665, 30.5723], "dishCount": 6, "checkinCount": 1 }],
-  "dishes": [{ "id": "mapo-tofu", "name": "麻婆豆腐", "cuisine": "chuan", "cityId": "chengdu", "provinceId": "510000", "tastes": ["mala", "xianxian"] }],
+  "dishes": [{
+    "id": "mapo-tofu",
+    "markerId": "mapo-tofu@chengdu",
+    "name": "麻婆豆腐",
+    "cuisine": "chuan",
+    "cityId": "chengdu",
+    "provinceId": "510000",
+    "coverageKind": "city",
+    "coverageScope": "city",
+    "tastes": ["mala", "xianxian"]
+  }],
   "distribution": {
     "cuisine": { "510000": { "total": 6, "counts": { "chuan": 6 } } },
     "taste": { "510000": { "total": 6, "counts": { "mala": 3, "xianxian": 3 } } }
@@ -28,7 +54,9 @@
 
 说明：
 
-- `dishTotal=87`，`mappedTotal=81`，`unmappedTotal=6`；未映射菜不会被硬塞进任何城市。
+- `dishTotal` 是图鉴菜品数；`mappedRelationTotal` 是“菜品 × 城市”的图片关联条目数，二者不能混用。
+- `markerId` 是地图图片实例的唯一键，格式 `dishId@cityId`。同一道省代表菜服务多个城市时，`id/dishId` 仍指向同一道菜，但 `markerId` 不同，避免图卡互相覆盖。
+- `coverageKind=city` 表示本城专属；`prefecture/province` 表示区域参考，详情必须显示“区域参考”，不能宣传为本城唯一发源地。
 - `cities[].coord` 为 `[longitude, latitude]`；`dishes[].cityId` 是唯一跳转依据。
 - 公开打卡数只统计 `visibility='public'` 且未软删除的记录。
 
@@ -179,7 +207,40 @@
 - 统计基于当前用户**全部未删除**打卡；筛选只影响 `items/total`，不影响 `stats/filters` 的可选值。
 - 私密记录只在这里返回给本人，不进入公开地图/公开城市接口。
 
-## 10. 数据库迁移
+## 10. 逆地理与行政区划
+
+### `GET /api/map/reverse?lat=&lng=`
+
+接受设备 **WGS84** 经纬度，代理逆地理服务并返回带 adcode 的行政区划；前端只把结果用于本次定位展示，不做后台追踪。
+
+```json
+{
+  "ok": true,
+  "province": "河北省",
+  "city": "沧州市",
+  "district": "运河区",
+  "street": "西环中街街道",
+  "provinceAdcode": "130000",
+  "cityAdcode": "130900",
+  "districtAdcode": "130903",
+  "displayName": "河北省 · 沧州市 · 运河区 · 西环中街街道",
+  "coordinateSystem": "WGS84",
+  "degraded": false
+}
+```
+
+- 本地城市候选表会校验沧州等边界城市；不会把沧州返回成天津。
+- 服务不可用时返回 `502 REVERSE_GEOCODE_FAILED`，前端提示手动选城市，不用 IP 或“最近城市”冒充 GPS。
+
+### `GET /api/map/districts?adcode=`
+
+返回城市下辖区县边界（缓存 24 小时），用于城市/街区层级；不改变菜品城市坐标。
+
+### `GET /api/map/coverage`
+
+覆盖台账汇总；支持 `include=cities`、`status=covered|regional|pending`、`kind=city|prefecture|province|none`、`provinceAdcode`、`limit`。
+
+## 11. 数据库迁移
 
 服务启动时由 `server/checkin-store.mjs` 幂等创建，不需要手工 SQL：
 
@@ -207,8 +268,9 @@ CREATE TABLE IF NOT EXISTS checkin_photos (
 - 生产升级：部署代码并重启 `food-soul.service`，模块导入时建表；旧数据无需迁移。
 - 回滚：新表可保留；旧代码不会读取它们，不影响网页端。
 
-## 11. 明确限制
+## 12. 明确限制
 
 - 地图 GeoJSON 来自公开数据源，**没有审图号**；正式上架前必须替换为合规标准地图，代码层不声称已满足审图要求。
-- 没有逆地理编码：`locationLabel` 由用户填写，GPS 只用于最近城市和可选精确坐标。
-- 没有第三方地图瓦片、餐厅、评分或热度数据；不编造。
+- 高德栅格瓦片当前为内测接入；正式上架前必须取得底图授权或替换为有审图号的标准底图。
+- 44 城有城市专属菜，688 城是明确标注的区域参考；区域参考不是“本城专属发源菜”。
+- 没有餐厅、评分或热度数据；不编造门店坐标。

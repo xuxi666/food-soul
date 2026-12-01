@@ -11,6 +11,98 @@ const CHINA_CITY_INDEX = JSON.parse(
   fs.readFileSync(new URL('./data/china-city-index.json', import.meta.url), 'utf8')
 );
 
+// 逆地理服务的市级结果在沧州/天津等边界会串市；本地 bbox 索引只能证明“在附近”，
+// 不能证明“在行政区内”。这里懒加载市级边界多边形，仅在服务结果与本地候选不一致时
+// 做一次 point-in-polygon 复核，避免把沧州写成天津。文件按需读取，不进入首屏。
+let cityPolygonFeatures = null;
+let cityPolygonIndex = null;
+
+function buildPolygonIndex() {
+  if (cityPolygonIndex) return cityPolygonIndex;
+  const file = JSON.parse(
+    fs.readFileSync(new URL('./data/china-city-polygons.json', import.meta.url), 'utf8')
+  );
+  cityPolygonFeatures = Array.isArray(file.features) ? file.features : [];
+  cityPolygonIndex = [];
+  for (const feature of cityPolygonFeatures) {
+    const props = feature.properties || {};
+    const bbox = geometryBbox(feature.geometry);
+    if (!bbox) continue;
+    cityPolygonIndex.push({
+      adcode: String(props.adcode || ''),
+      name: props.name || '',
+      provinceAdcode: String(props.provinceAdcode || ''),
+      provinceName: props.provinceName || '',
+      bbox,
+      geometry: feature.geometry
+    });
+  }
+  return cityPolygonIndex;
+}
+
+function geometryBbox(geometry) {
+  let minLng = Infinity;
+  let minLat = Infinity;
+  let maxLng = -Infinity;
+  let maxLat = -Infinity;
+  const add = (coords) => {
+    if (!Array.isArray(coords)) return;
+    if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
+      minLng = Math.min(minLng, coords[0]);
+      minLat = Math.min(minLat, coords[1]);
+      maxLng = Math.max(maxLng, coords[0]);
+      maxLat = Math.max(maxLat, coords[1]);
+      return;
+    }
+    for (const child of coords) add(child);
+  };
+  add(geometry?.coordinates);
+  if (!Number.isFinite(minLng)) return null;
+  return [minLng, minLat, maxLng, maxLat];
+}
+
+function pointInRing(lng, lat, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0];
+    const yi = ring[i][1];
+    const xj = ring[j][0];
+    const yj = ring[j][1];
+    const intersects =
+      yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+function pointInPolygonGeometry(lng, lat, geometry) {
+  if (!geometry) return false;
+  const polygons =
+    geometry.type === 'Polygon'
+      ? [geometry.coordinates]
+      : geometry.type === 'MultiPolygon'
+        ? geometry.coordinates
+        : [];
+  for (const polygon of polygons) {
+    if (!polygon?.[0] || !pointInRing(lng, lat, polygon[0])) continue;
+    // 内环是洞；落在洞里就不属于该行政区。
+    if (polygon.slice(1).some((hole) => pointInRing(lng, lat, hole))) continue;
+    return true;
+  }
+  return false;
+}
+
+function cityPolygonAt(lng, lat) {
+  const index = buildPolygonIndex();
+  let best = null;
+  for (const city of index) {
+    if (!inside(city.bbox, lng, lat)) continue;
+    if (!pointInPolygonGeometry(lng, lat, city.geometry)) continue;
+    if (!best || area(city.bbox) < area(best.bbox)) best = city;
+  }
+  return best;
+}
+
 const A = 6378245.0;
 const EE = 0.00669342162296594323;
 
@@ -155,8 +247,40 @@ function guardCity(address, lng, lat) {
       (address.cityAdcode && String(city.adcode) === String(address.cityAdcode))
   );
   if (matched) return { address, candidates: candidates.length, overridden: false };
-  // 逆地理服务把边界附近的点归到邻市时，用本地市级边界索引纠正。
-  // 只在一个候选城市时自动纠正；多个候选时保留服务结果，避免把点“猜”到别的城市。
+
+  // 先用真实多边形复核，而不是只看 bbox。这样沧州/天津这种 bbox 相交的边界点
+  // 不会被“多个候选就保留错误结果”放过。
+  const polygonCity = cityPolygonAt(lng, lat);
+  if (polygonCity) {
+    const sameName =
+      normalizeName(polygonCity.name) === normalizeName(address.city) ||
+      normalizeName(polygonCity.name) === normalizeName(address.district);
+    const sameAdcode =
+      address.cityAdcode && String(polygonCity.adcode) === String(address.cityAdcode);
+    // 县级点可能只落在所属地级市多边形里；4 位前缀相同视为同一父级，不强行降级。
+    const sameParentPrefix =
+      address.cityAdcode &&
+      String(polygonCity.adcode).slice(0, 4) === String(address.cityAdcode).slice(0, 4);
+    if (!sameName && !sameAdcode && !sameParentPrefix) {
+      return {
+        address: {
+          ...address,
+          province: polygonCity.provinceName || address.province,
+          city: polygonCity.name,
+          provinceAdcode: polygonCity.provinceAdcode || address.provinceAdcode,
+          cityAdcode: polygonCity.adcode,
+          district: '',
+          districtAdcode: '',
+          street: '',
+          streetAdcode: ''
+        },
+        candidates: candidates.length,
+        overridden: true
+      };
+    }
+  }
+
+  // 没有多边形命中时退回 bbox 逻辑：只有一个候选才纠正，多候选不猜。
   if (candidates.length === 1) {
     const fixed = candidates[0];
     return {

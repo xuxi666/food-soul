@@ -169,6 +169,7 @@ export default {
       searchOpen: false,
       nearbyBusy: false,
       cardFrame: 0,
+      mapReady: false,
       location: null,
       adminCities: null,
       user: currentUser(),
@@ -291,7 +292,7 @@ export default {
     }
 
     function renderCards() {
-      // 菜品图片标记已由地图引擎原生渲染并参与聚合；这里不再重复画四张悬浮卡，
+      // 菜品图片标记已由地图引擎按缩放层级渐进渲染；这里不再重复画四张悬浮卡，
       // 避免旧卡片遮住真实瓦片、道路和城市标记。
       cardLayer.replaceChildren();
     }
@@ -412,10 +413,10 @@ export default {
       const meta = state.catalog?.meta;
       if (!meta) return;
       dataNote.innerHTML = html`
-        <span>${meta.mappedDishTotal}/${meta.dishTotal} 道菜有城市归属</span>
         ${meta.coverage
-          ? html`<span>${meta.coverage.covered}/${meta.coverage.total} 城有菜 · ${meta.coverage.pending} 城空</span>`
-          : ''}
+          ? html`<span>${meta.coverage.displayable || meta.mappedCityTotal || 0}/${meta.coverage.total} 城有代表图</span>
+              <span>${meta.coverage.coveredCitySpecific || 0} 城专属 · ${meta.coverage.regional || 0} 城区域参考</span>`
+          : html`<span>${meta.mappedDishTotal}/${meta.dishTotal} 道菜有城市归属</span>`}
         <span>未上图 ${meta.unmappedDishTotal} 道</span>
         <button type="button" data-map-about>数据说明</button>
       `;
@@ -426,7 +427,7 @@ export default {
             <div class="map-about">
               <p>${meta.mappingRule}</p>
               ${meta.coverage
-                ? html`<p>全国口径：${meta.coverage.total} 个直辖市/地级行政区中，${meta.coverage.coveredCitySpecific} 城有可核实的城市专属代表菜；${meta.coverage.pending} 城暂未找到可靠城市专属来源，地图上留空，不用同省区域菜硬填。</p>`
+                ? html`<p>全国口径：${meta.coverage.total} 个直辖市/地级行政区/县级市/特别行政区中，${meta.coverage.coveredCitySpecific} 城有可核实的城市专属代表菜；${meta.coverage.regional || 0} 城使用所属地级市或省份代表菜，并明确标注为区域参考；${meta.coverage.pending || 0} 城暂无可展示来源。</p>`
                 : ''}
               ${meta.coverageMeta?.disclaimer ? html`<p class="map-about__muted">${meta.coverageMeta.disclaimer}</p>` : ''}
               <p>${meta.cityCoordNote || '城市坐标是城市中心附近，用于地图锚点，不是餐厅位置。'}</p>
@@ -440,6 +441,9 @@ export default {
     }
 
     function persistView() {
+      // 初始化时 Leaflet 会先 setView 到全国；若这时写 sessionStorage，会覆盖用户
+      // 上次保存的城市视野，导致 page reload 后永远回到全国。
+      if (!state.mapReady) return;
       const view = map?.view;
       if (!view || !Number.isFinite(view.lon) || !Number.isFinite(view.lat) || !Number.isFinite(view.zoom)) return;
       writeSavedView({
@@ -488,7 +492,6 @@ export default {
           onCity: (cityId) => selectCity(cityId),
           onDish: (dishId, dish, samePosition) => openDishPreview(dishId, dish, samePosition),
           onCheckin: (entry, samePosition) => openCheckinPreview(entry, samePosition),
-          onCluster: (dishes) => openDishCluster(dishes),
           onView: updateLevel,
           colorForCategory
         });
@@ -516,6 +519,7 @@ export default {
         } else {
           map.reset();
         }
+        state.mapReady = true;
         renderChips();
         renderLegend();
         renderDataNote();
@@ -582,20 +586,34 @@ export default {
       const stack = Array.isArray(samePosition) ? samePosition : [];
       const overlaps = stack.filter((entry) => entry.id !== item.id);
       const tastes = (item.tasteNames || []).slice(0, 3).join(' · ');
+      const coverageLabel =
+        item.coverageKind === 'city'
+          ? '城市代表菜 · 不是餐厅坐标'
+          : item.coverageKind === 'prefecture'
+            ? '所属地级市代表菜 · 区域参考'
+            : item.coverageKind === 'province'
+              ? '所属省份代表菜 · 区域参考'
+              : item.coverageScope === 'region'
+                ? '区域代表菜 · 同省共享'
+                : '城市代表菜 · 不是餐厅坐标';
       const sheet = openSheet({
         title: item.name,
-        sub: `${item.cityName || '地域代表'} · ${item.cuisineName || '中国菜'}`,
+        sub: `${item.cityName || '地域代表'} · ${
+          item.coverageKind && item.coverageKind !== 'city'
+            ? '区域参考'
+            : item.cuisineName || '中国菜'
+        }`,
         content: html`
           <div class="map-dish-preview">
             ${image(item.image, item.name, { name: item.name, className: 'map-dish-preview__img' })}
             <div class="map-dish-preview__body">
-              <p class="map-dish-preview__badge">${item.coverageScope === 'region' ? '区域代表菜 · 同省共享' : '城市代表菜 · 不是餐厅坐标'}</p>
+              <p class="map-dish-preview__badge">${coverageLabel}</p>
               <p>${item.placeNote || '地图位置取城市/地区中心，仅代表这道菜的传统归属，不代表某一家餐厅。'}</p>
               ${tastes ? html`<p class="map-dish-preview__tastes">${tastes}</p>` : ''}
               ${overlaps.length
                 ? html`<div class="map-dish-preview__stack">
-                    <p class="map-about__muted">同一坐标还有 ${overlaps.length} 道菜，位置重叠；这里单独列出，不移动地图标记。</p>
-                    <div class="map-dish-list">
+                    <p class="map-about__muted">同一坐标还有 ${overlaps.length} 道菜，位置重叠；左右滑动切换，不移动地图标记。</p>
+                    <div class="map-dish-list map-dish-list--swipe">
                       ${overlaps.map(
                         (entry) => html`
                           <button type="button" class="map-dish-list__item" data-stack-dish="${entry.id}">
@@ -624,7 +642,7 @@ export default {
             button.addEventListener('click', () => {
               const next = stack.find((entry) => entry.id === button.dataset.stackDish);
               if (!next) return;
-              map?.selectDish(next.id);
+              map?.selectDish(next.markerId || next.id);
               close();
               openDishPreview(next.id, next, stack);
             });
@@ -674,6 +692,15 @@ export default {
               ? image(currentPhoto, `${title} 打卡照片`, { name: '用户打卡照片', className: 'map-checkin-preview__img' })
               : html`<div class="map-checkin-preview__placeholder">${icon('camera')} 这条打卡没有照片</div>`}
             <div class="map-checkin-preview__body">
+              <div class="map-checkin-preview__author">
+                ${checkin.author?.avatar
+                  ? image(checkin.author.avatar, `${checkin.author?.name || '食客'}头像`, {
+                      name: checkin.author?.name || '食客',
+                      className: 'map-checkin-preview__avatar'
+                    })
+                  : html`<span class="map-checkin-preview__avatar map-checkin-preview__avatar--empty">${(checkin.author?.name || '食').slice(0, 1)}</span>`}
+                <span><strong>${checkin.author?.name || '食客'}</strong><small>${formatTime(checkin.createdAt)}</small></span>
+              </div>
               <p class="map-checkin-preview__badge ${approx ? 'is-approx' : 'is-exact'}">
                 ${approx ? '大致位置 · 城市级（不是门店坐标）' : '用户确认的精确位置'}
               </p>
@@ -684,8 +711,8 @@ export default {
               <p class="map-checkin-preview__note">${approx ? '这条打卡没有公开精确坐标，地图只显示到城市中心。' : '位置来自打卡保存的坐标；不会根据照片内容推断地点。'}</p>
               ${overlaps.length
                 ? html`<div class="map-checkin-preview__stack">
-                    <p class="map-about__muted">同一位置还有 ${overlaps.length} 张打卡照片。标记保持原位、不自动错开，点下面切换：</p>
-                    <div class="map-checkin-list">
+                    <p class="map-about__muted">同一位置还有 ${overlaps.length} 张打卡照片。标记保持原位、不自动错开，左右滑动或点击切换：</p>
+                    <div class="map-checkin-list map-checkin-list--swipe">
                       ${overlaps.map(
                         (item) => html`
                           <button type="button" class="map-checkin-list__item" data-stack-checkin="${item.key}">
@@ -726,39 +753,6 @@ export default {
               map?.selectCheckin(next.key);
               close();
               openCheckinPreview(next, stack);
-            });
-          });
-        }
-      });
-      void sheet;
-    }
-
-    function openDishCluster(dishes) {
-      if (!Array.isArray(dishes) || !dishes.length) return;
-      const cityName = dishes[0]?.cityName || '这座城';
-      const sheet = openSheet({
-        title: `${cityName} · 还有 ${dishes.length} 道菜`,
-        sub: '同城还有这些代表菜，点开选择',
-        content: html`
-          <p class="map-about__muted">这些位置是城市/地区中心锚点，不是餐厅位置。</p>
-          <div class="map-dish-list">
-            ${dishes.map(
-              (dish) => html`
-                <button type="button" class="map-dish-list__item" data-cluster-dish="${dish.id}">
-                  ${image(dish.image, dish.name, { name: dish.name, className: 'map-dish-list__img' })}
-                  <span><strong>${dish.name}</strong><small>${dish.cuisineName || ''}${(dish.tasteNames || []).length ? ` · ${(dish.tasteNames || []).slice(0, 2).join(' · ')}` : ''}</small></span>
-                  ${icon('chevronRight')}
-                </button>
-              `
-            )}
-          </div>
-        `,
-        onMount: (sheetRoot, close) => {
-          qsa('[data-cluster-dish]', sheetRoot).forEach((button) => {
-            button.addEventListener('click', () => {
-              const dish = dishes.find((entry) => entry.id === button.dataset.clusterDish);
-              close();
-              if (dish) openDishPreview(dish.id, dish);
             });
           });
         }

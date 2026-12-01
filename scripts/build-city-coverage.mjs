@@ -99,9 +99,10 @@ for (const [dishId, place] of Object.entries(DISH_PLACES)) {
   dishByAdcode.get(adcode).push({ dishId, place });
 }
 
-const target = universe.filter(
-  (city) => city.level === 'municipality' || city.level === 'prefecture'
-);
+// 第二阶段：4 个直辖市 + 333 个地级行政区 + 393 个县级市 + 港澳两个特别行政区。
+// 县级市只有在有本城专属菜时才标 covered；否则只允许使用“所属地级市/省代表菜”
+// 作为明确标注的 regional fallback，绝不算作本城专属，也不伪造发源地。
+const target = universe;
 
 function imageExists(image) {
   if (!image || !image.startsWith('/')) return false;
@@ -138,13 +139,77 @@ function dishEntry(dishId, place) {
   };
 }
 
-const cities = target.map((city) => {
-  const legacy = adcodeToLegacy.get(city.adcode);
+// 先收集“本城专属菜”。只有这里的条目才算 covered。
+const citySpecificByAdcode = new Map();
+for (const city of target) {
   const mapped = dishByAdcode.get(city.adcode) || [];
   const dishes = mapped
     .map(({ dishId, place }) => dishEntry(dishId, place))
     .filter((entry) => entry.imageExists);
-  const covered = dishes.length > 0;
+  if (dishes.length) citySpecificByAdcode.set(city.adcode, dishes);
+}
+
+// 每个省挑一个菜品最完整的城市作为“省代表菜”来源；只在城市没有本城专属菜、
+// 也没有可用的所属地级市代表菜时使用，并明确标注为 region fallback。
+const provinceRepByProvince = new Map();
+for (const [adcode, dishes] of citySpecificByAdcode) {
+  const city = universeByAdcode.get(adcode);
+  if (!city) continue;
+  const current = provinceRepByProvince.get(city.provinceAdcode);
+  if (!current || dishes.length > current.dishes.length) {
+    provinceRepByProvince.set(city.provinceAdcode, { adcode, dishes, city });
+  }
+}
+
+function regionalFallback(city, source, scope) {
+  if (!source?.dishes?.length) return null;
+  const picked = source.dishes[0];
+  const scopeLabel =
+    scope === 'prefecture'
+      ? `所属地级市「${source.city.name}」`
+      : `所属省份「${source.city.provinceName}」`;
+  const note = `${scopeLabel}代表菜，仅作区域参考；本城专属代表菜待核，不作为本城唯一发源地。`;
+  return {
+    ...picked,
+    scope,
+    confidence: 'regional-fallback',
+    reviewStatus: 'regional-fallback-pending',
+    source: {
+      ...(picked.source || {}),
+      type: 'regional-fallback',
+      fallbackFromAdcode: source.city.adcode,
+      fallbackFromName: source.city.name,
+      placeNote: note
+    },
+    placeNote: note
+  };
+}
+
+const cities = target.map((city) => {
+  const legacy = adcodeToLegacy.get(city.adcode);
+  const specific = citySpecificByAdcode.get(city.adcode) || [];
+  const parent = city.parentAdcode && city.parentAdcode !== city.adcode
+    ? universeByAdcode.get(city.parentAdcode)
+    : null;
+  const parentSource =
+    parent && parent.level === 'prefecture'
+      ? { adcode: parent.adcode, city: parent, dishes: citySpecificByAdcode.get(parent.adcode) || [] }
+      : null;
+  const provinceSource = provinceRepByProvince.get(city.provinceAdcode);
+  const fallback =
+    specific.length > 0
+      ? null
+      : regionalFallback(city, parentSource, 'prefecture') ||
+        regionalFallback(city, provinceSource, 'province');
+  const dishes = specific.length ? specific : fallback ? [fallback] : [];
+  const status = specific.length ? 'covered' : fallback ? 'regional' : 'pending';
+  const coverageKind = specific.length ? 'city' : fallback ? fallback.scope : 'none';
+  let pendingReason = '';
+  if (status === 'regional') {
+    pendingReason = `${fallback.placeNote} 覆盖台账将本城标为待补，不把区域代表菜算作本城专属。`;
+  } else if (status === 'pending') {
+    pendingReason = '暂无可核实的城市专属代表菜，也没有可用的所属地级市/省代表菜；按规则留空，不伪造。';
+  }
   return {
     adcode: city.adcode,
     name: city.name,
@@ -155,17 +220,18 @@ const cities = target.map((city) => {
     parentName: city.parentName,
     center: city.center,
     legacyCityId: legacy?.id || '',
-    status: covered ? 'covered' : 'pending',
-    coverageKind: covered ? 'city' : 'none',
+    status,
+    coverageKind,
     dishes,
-    pendingReason: covered ? '' : '暂无可核实的城市专属代表菜；按规则留空，不用同省区域菜硬填。'
+    pendingReason
   };
 });
 
 const covered = cities.filter((city) => city.status === 'covered');
+const regional = cities.filter((city) => city.status === 'regional');
 const pending = cities.filter((city) => city.status === 'pending');
 const coveredCity = cities.filter((city) => city.coverageKind === 'city').length;
-const coveredRegion = cities.filter((city) => city.coverageKind === 'region').length;
+const coveredRegion = cities.filter((city) => city.status === 'regional').length;
 const byProvinceMap = new Map();
 for (const city of cities) {
   if (!byProvinceMap.has(city.provinceAdcode)) {
@@ -174,16 +240,23 @@ for (const city of cities) {
       provinceName: city.provinceName,
       total: 0,
       covered: 0,
+      regional: 0,
       pending: 0
     });
   }
   const row = byProvinceMap.get(city.provinceAdcode);
   row.total += 1;
   if (city.status === 'covered') row.covered += 1;
+  else if (city.status === 'regional') row.regional += 1;
   else row.pending += 1;
 }
 const byProvince = [...byProvinceMap.values()]
-  .map((row) => ({ ...row, coverageRate: row.total ? Number((row.covered / row.total).toFixed(4)) : 0 }))
+  .map((row) => ({
+    ...row,
+    displayable: row.covered + row.regional,
+    coverageRate: row.total ? Number((row.covered / row.total).toFixed(4)) : 0,
+    displayableRate: row.total ? Number(((row.covered + row.regional) / row.total).toFixed(4)) : 0
+  }))
   .sort((a, b) => a.provinceAdcode.localeCompare(b.provinceAdcode));
 
 const legacyExtras = CITIES.filter((city) => {
@@ -199,11 +272,11 @@ const legacyExtras = CITIES.filter((city) => {
 
 const report = {
   meta: {
-    version: 1,
+    version: 2,
     generatedAt: new Date().toISOString(),
-    scope: 'prefecture-level-and-municipalities',
-    phaseLabel: '第一阶段：337 个直辖市/地级行政区；393 个县级市下一阶段',
-    targetCount: 337,
+    scope: 'all-city-level-units',
+    phaseLabel: '第二阶段：4 个直辖市 + 333 个地级行政区 + 393 个县级市 + 港澳 2 个特别行政区',
+    targetCount: cities.length,
     universeCount: universe.length,
     universeLevels: Object.fromEntries(
       ['municipality', 'prefecture', 'county-city', 'special'].map((level) => [
@@ -215,15 +288,18 @@ const report = {
     geoSource: '阿里云 DataV.GeoAtlas 行政区划边界与中心点',
     dishSource: '站内菜品图鉴 src/data/dishes.js + server/food-map.mjs 城市归属',
     coverageRule:
-      '只计入能明确对应到本城市的城市专属菜 scope=city；没有可靠城市专属来源的城市留空 pending，不使用同省区域代表菜硬填。',
+      'status=covered 只计入能明确对应到本城市的城市专属菜 scope=city；没有本城专属菜时，允许使用所属地级市或所属省份代表菜作为 regional fallback，但单独标记、绝不冒充本城专属；完全没有可靠来源时留空 pending。',
     disclaimer:
-      '本文件是覆盖台账，不是“337 城全部有独有发源菜”的证明；pending 城市表示当前没有可核实的城市专属代表菜。'
+      'displayable 表示地图可展示（含 regional fallback），不等于每城都有本城专属发源菜。coveredCitySpecific 才是城市专属覆盖数；区域代表不宣称唯一发源地。'
   },
   stats: {
     total: cities.length,
     covered: covered.length,
+    regional: regional.length,
     pending: pending.length,
+    displayable: covered.length + regional.length,
     coverageRate: Number((covered.length / cities.length).toFixed(4)),
+    displayableRate: Number(((covered.length + regional.length) / cities.length).toFixed(4)),
     coveredCitySpecific: coveredCity,
     coveredRegional: coveredRegion,
     missingCities: pending.length,
@@ -255,10 +331,15 @@ console.log(
       output: path.relative(ROOT, OUTPUT_FILE),
       total: report.stats.total,
       covered: report.stats.covered,
+      regional: report.stats.regional,
       pending: report.stats.pending,
+      displayable: report.stats.displayable,
       coverageRate: report.stats.coverageRate,
+      displayableRate: report.stats.displayableRate,
       dishAssociations: report.stats.dishAssociations,
-      byProvince: report.byProvince.map((p) => `${p.provinceName} ${p.covered}/${p.total}`)
+      byProvince: report.byProvince.map(
+        (p) => `${p.provinceName} 专属${p.covered} 区域${p.regional} 待补${p.pending}/${p.total}`
+      )
     },
     null,
     2

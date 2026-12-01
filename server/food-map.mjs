@@ -254,6 +254,7 @@ export const DISH_PLACES = {
   'qinghai-niangpi': { cityId: 'xining', placeNote: '西宁酿皮，城市代表之一' },
   'ningxia-shouzhuayangrou': { cityId: 'yinchuan', placeNote: '银川手抓羊肉，城市代表之一' },
   'xinjiang-dapanji': { cityId: 'c654200', placeNote: '塔城地区沙湾大盘鸡代表；以塔城地区为城市锚点，不宣称唯一发源地' },
+  'hainan-wenchangji': { cityId: 'c469005', placeNote: '海南文昌鸡，以文昌市为城市锚点；海南多地共有，不宣称唯一发源地' },
   'aomen-putaodanta': { cityId: 'aomen', placeNote: '澳门葡式蛋挞' }
 };
 
@@ -282,6 +283,7 @@ function dishPublic(dish, place) {
   const province = city ? PROVINCE_BY_ID.get(city.provinceId) : null;
   return {
     id: dish.id,
+    markerId: `${dish.id}@${city?.id || 'unplaced'}`,
     dishId: dish.id,
     name: dish.name,
     nameEn: dish.nameEn || '',
@@ -308,6 +310,7 @@ function coverageDishPublic(dish, city, coverageCity, entry) {
   const province = PROVINCE_BY_ID.get(city.provinceId);
   return {
     id: dish.id,
+    markerId: `${dish.id}@${city.id}`,
     dishId: dish.id,
     name: dish.name,
     nameEn: dish.nameEn || '',
@@ -324,9 +327,9 @@ function coverageDishPublic(dish, city, coverageCity, entry) {
     coordSource: 'city-center',
     provinceId: province?.id || '',
     provinceName: province?.shortName || '',
-    coverageScope: 'city',
+    coverageScope: coverageCity.coverageKind === 'city' ? 'city' : coverageCity.coverageKind,
     coverageKind: coverageCity.coverageKind,
-    coverageNote: entry.source?.placeNote || `${city.name}城市代表菜`,
+    coverageNote: entry.placeNote || entry.source?.placeNote || `${city.name}城市代表菜`,
     source: entry.source || null,
     reviewStatus: entry.reviewStatus || '',
     placeNote: entry.source?.placeNote || `城市代表菜：${city.name}`
@@ -377,15 +380,21 @@ for (const dish of mappedDishes) {
   cityDishCounts.set(dish.cityId, (cityDishCounts.get(dish.cityId) || 0) + 1);
 }
 
+const mappedDishIdSet = new Set(mappedDishes.map((dish) => dish.dishId));
+const mappedCityIdSet = new Set(mappedDishes.map((dish) => dish.cityId).filter(Boolean));
+
 export const MAP_META = {
   dishTotal: DISHES.length,
-  mappedDishTotal: mappedDishes.length,
+  // 109 道图鉴菜是“菜品”口径；791 条是“城市代表图/关联”口径，不能混为一谈。
+  mappedDishTotal: mappedDishIdSet.size,
+  mappedRelationTotal: mappedDishes.length,
+  mappedCityTotal: mappedCityIdSet.size,
   unmappedDishTotal: unmappedDishes.length,
   unmappedDishes,
   coverage: CITY_COVERAGE.stats || {},
   coverageMeta: CITY_COVERAGE.meta || {},
   mappingRule:
-    '只使用能明确对应到本城市的城市专属菜 scope=city；没有可靠城市专属来源的城市留空，不使用同省区域代表菜硬填；无图和无来源的菜不进入地图。',
+    '城市专属菜 scope=city 优先；没有本城专属来源时，使用所属地级市或所属省份代表菜作为明确标注的 regional fallback，不冒充本城专属、不虚构发源地；无图和无来源的记录不进入地图。',
   geoSource:
     '底图：高德地图 GCJ-02 栅格瓦片（当前为未配置正式 key 的内测接入）；行政区划：阿里云 DataV.GeoAtlas；逆地理：BigDataCloud（GeoNames/OpenStreetMap）',
   geoLicenseNote:

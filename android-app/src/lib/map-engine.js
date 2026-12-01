@@ -19,9 +19,15 @@ const TILE_ATTRIBUTION = '底图 © 高德地图 · 行政区划 © 阿里云 Da
 
 // 菜品图卡直接锚定菜品经纬度；同坐标菜品自然重叠，不做避让或聚合。
 const IMAGE_STUB = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-// 地图图片标记使用同一套 64px 设计尺寸；CSS 中的 --map-marker-size 与此保持一致。
+// 地图图片标记使用同一套 64px 图片容器；CSS 中的 --map-marker-size 与此保持一致。
+// 9px 是图片下方的悬浮尖角，锚点落在尖角尖端，保证坐标指向图片底部而不是图片中心。
 const MAP_MARKER_SIZE = 64;
-const MAP_MARKER_ANCHOR = MAP_MARKER_SIZE / 2;
+const MAP_MARKER_TAIL = 9;
+const MAP_MARKER_HEIGHT = MAP_MARKER_SIZE + MAP_MARKER_TAIL;
+const MAP_MARKER_ANCHOR_X = MAP_MARKER_SIZE / 2;
+const MAP_MARKER_ANCHOR_Y = MAP_MARKER_HEIGHT;
+const MAP_MARKER_ICON_SIZE = [MAP_MARKER_SIZE, MAP_MARKER_HEIGHT];
+const MAP_MARKER_ICON_ANCHOR = [MAP_MARKER_ANCHOR_X, MAP_MARKER_ANCHOR_Y];
 
 function markerFallback(symbol, className = '') {
   return `<span class="map-marker-fallback ${className}" aria-hidden="true">${symbol}</span>`;
@@ -107,7 +113,6 @@ export class ChinaMap {
     this.onCity = options.onCity || (() => {});
     this.onDish = options.onDish || (() => {});
     this.onCheckin = options.onCheckin || (() => {});
-    this.onCluster = options.onCluster || (() => {});
     this.onView = options.onView || (() => {});
     this.catalog = null;
     this.map = null;
@@ -151,6 +156,14 @@ export class ChinaMap {
     this.attribution = null;
     this.resizeObserver = null;
     this.loadedCities = false;
+    // 渐进式展示的索引：全国/省级只显示代表图，城市/街道再逐渐放开全部真实坐标。
+    this.dishPositionById = new Map();
+    this.dishProvinceById = new Map();
+    this.catalogDishesById = new Map();
+    this.provinceRepDishId = new Map();
+    this.cityRepDishId = new Map();
+    this.visibleDishIds = new Set();
+    this.visibleCheckinKeys = new Set();
   }
 
   async mount() {
@@ -491,6 +504,163 @@ export class ChinaMap {
     return { lng, lat, key: `${lat.toFixed(6)},${lng.toFixed(6)}` };
   }
 
+  dishMarkerId(dish) {
+    // 图片实例由“菜品 + 城市”共同决定：同一道省代表菜可以服务多个城市，
+    // 但每个城市是一张独立图卡，不能共用一个 dishId 键。
+    return String(dish?.markerId || `${dish?.id || 'dish'}@${dish?.cityId || 'unplaced'}`);
+  }
+
+  dishProvinceKey(dish) {
+    const city = this.cityById.get(dish?.cityId);
+    const provinceId = String(dish?.provinceId || city?.provinceId || '').trim();
+    if (provinceId) return `id:${provinceId}`;
+    const provinceName = String(dish?.provinceName || city?.provinceName || '').trim();
+    return provinceName ? `name:${provinceName}` : 'id:unknown';
+  }
+
+  /**
+   * 代表图优先级只在内存里参与筛选，不会写回菜品记录，也不会改坐标。
+   * 有图、城市专属、城市菜量更大、公开打卡更多的菜品优先，平票保持目录顺序。
+   */
+  dishPriorityScore(dish) {
+    const city = this.cityById.get(dish?.cityId);
+    let score = 0;
+    if (dish?.image) score += 12;
+    if (dish?.coverageScope === 'city' || dish?.coverageKind === 'city') score += 4;
+    // 全国视角优先保留直辖市/省级门户，不能被邻近省份的“菜多”完全挤掉。
+    if (['beijing', 'tianjin', 'shanghai', 'chongqing'].includes(String(dish?.cityId))) score += 10;
+    score += Math.min(Number(city?.dishCount) || 0, 16);
+    score += Math.min(Number(city?.checkinCount) || 0, 6);
+    if (dish?.coordSource === 'city-center') score += 1;
+    return score;
+  }
+
+  /**
+   * 建立三层索引：全国=每省一张代表图，省级=每城一张代表图，城市/街道=显示
+   * 当前视野内全部真实坐标记录。索引只保存 id，不复制、不删除菜品数据。
+   */
+  buildVisibilityIndex() {
+    const positions = new Map();
+    const provinces = new Map();
+    const dishes = new Map();
+    const bestProvince = new Map();
+    const bestCity = new Map();
+    for (const dish of this.filteredDishes()) {
+      const position = this.dishPosition(dish);
+      if (!position) continue;
+      const dishId = this.dishMarkerId(dish);
+      const provinceKey = this.dishProvinceKey(dish);
+      const cityKey = String(dish.cityId || dish.cityName || '');
+      const score = this.dishPriorityScore(dish);
+      positions.set(dishId, position);
+      provinces.set(dishId, provinceKey);
+      dishes.set(dishId, dish);
+      const provinceBest = bestProvince.get(provinceKey);
+      if (!provinceBest || score > provinceBest.score) {
+        bestProvince.set(provinceKey, { id: dishId, score });
+      }
+      if (cityKey) {
+        const cityBest = bestCity.get(cityKey);
+        if (!cityBest || score > cityBest.score) bestCity.set(cityKey, { id: dishId, score });
+      }
+    }
+    this.dishPositionById = positions;
+    this.dishProvinceById = provinces;
+    this.catalogDishesById = dishes;
+    this.provinceRepDishId = new Map([...bestProvince].map(([key, entry]) => [key, entry.id]));
+    this.cityRepDishId = new Map([...bestCity].map(([key, entry]) => [key, entry.id]));
+  }
+
+  /**
+   * 全国层级：每个省只保留一张最高优先级的代表图，但不再为了“无重叠”而把
+   * 整省隐藏。64px 图卡在手机上确实会在东部自然叠压；这里允许重叠，位置仍是
+   * 城市真实坐标，不聚合、不偏移、不删除数据。放大到省级/城市级后，每城代表
+   * 图会按各自真实坐标重新出现。
+   */
+  selectNationalDishes(bounds) {
+    const selectedIds = new Set();
+    for (const [provinceKey, dishId] of this.provinceRepDishId) {
+      const position = this.dishPositionById.get(dishId);
+      if (!position || !bounds.contains([position.lat, position.lng])) continue;
+      selectedIds.add(dishId);
+    }
+    return selectedIds;
+  }
+
+  visibleDishIdsForLevel(level, bounds) {
+    const ids = new Set();
+    if (level === 'national') return this.selectNationalDishes(bounds);
+    if (level === 'regional') {
+      for (const dishId of this.cityRepDishId.values()) {
+        const position = this.dishPositionById.get(dishId);
+        if (position && bounds.contains([position.lat, position.lng])) ids.add(dishId);
+      }
+      return ids;
+    }
+    // 城市与街道层级才显示当前视野内全部菜品；坐标仍完全来自原始记录。
+    for (const [dishId, position] of this.dishPositionById) {
+      if (bounds.contains([position.lat, position.lng])) ids.add(dishId);
+    }
+    return ids;
+  }
+
+  visibleCheckinKeysForLevel(level, bounds) {
+    const keys = new Set();
+    // 明确切到“用户打卡”来源时，任何层级都让用户看到当前视野内的打卡。
+    // 混合展示时，全国/省级先保持画面简洁，城市/街道再逐步加入打卡照片。
+    if (this.sourceFilter !== 'checkin' && level !== 'city' && level !== 'street') return keys;
+    for (const [key, marker] of this.checkinMarkerByKey) {
+      const point = marker.getLatLng?.();
+      if (point && bounds.contains(point)) keys.add(key);
+    }
+    return keys;
+  }
+
+  syncMarkerVisibility(group, markerMap, visibleIds) {
+    if (!group) return;
+    for (const [id, marker] of markerMap) {
+      const shouldShow = visibleIds.has(id);
+      const isShown = group.hasLayer(marker);
+      if (shouldShow && !isShown) group.addLayer(marker);
+      else if (!shouldShow && isShown) group.removeLayer(marker);
+    }
+  }
+
+  /**
+   * marker 被移出再放回时，DOM 会重新按 icon 模板渲染；这里补回当前选中态，
+   * 避免放大/缩小后已选图卡失去描边。
+   */
+  refreshMarkerSelection() {
+    for (const [id, marker] of this.dishMarkerById) {
+      const node = marker.getElement()?.querySelector?.('.map-dish-marker');
+      if (node) node.classList.toggle('is-selected', id === this.selectedDishId);
+      marker.setZIndexOffset(id === this.selectedDishId ? 900 : 0);
+    }
+    for (const [id, marker] of this.checkinMarkerByKey) {
+      const node = marker.getElement()?.querySelector?.('.map-checkin-marker');
+      if (node) node.classList.toggle('is-selected', id === this.selectedCheckinKey);
+      marker.setZIndexOffset(id === this.selectedCheckinKey ? 920 : 0);
+    }
+  }
+
+  /**
+   * 在缩放/拖动结束后更新可见集合。只做图层增删，不销毁 marker、不改坐标、
+   * 不聚合、不避让；隐藏的记录仍完整保留在 dishMarkerById / catalog 中。
+   */
+  updateVisibleMarkers() {
+    if (!this.map) return;
+    const level = levelForZoom(this.map.getZoom());
+    if (this.engineEl) this.engineEl.dataset.mapLevel = level;
+    const bounds = this.map.getBounds().pad(0.035);
+    const dishIds = this.visibleDishIdsForLevel(level, bounds);
+    const checkinKeys = this.visibleCheckinKeysForLevel(level, bounds);
+    this.syncMarkerVisibility(this.dishGroup, this.dishMarkerById, dishIds);
+    this.syncMarkerVisibility(this.checkinGroup, this.checkinMarkerByKey, checkinKeys);
+    this.visibleDishIds = dishIds;
+    this.visibleCheckinKeys = checkinKeys;
+    this.refreshMarkerSelection();
+  }
+
   /**
    * 图片失败时隐藏破图图标，露出背后同尺寸的“食/足迹”占位；
    * 只改变可见性，不改变容器尺寸或 marker 锚点。
@@ -506,10 +676,15 @@ export class ChinaMap {
     });
   }
 
-  dishMarkerHtml(dish) {
+  dishMarkerHtml(dish, relatedCount = 1) {
     const img = this.dishImageTag(dish);
-    return `<span class="map-dish-marker ${this.selectedDishId === dish.id ? 'is-selected' : ''}" data-dish-id="${escapeHtml(dish.id)}" data-city-id="${escapeHtml(dish.cityId || '')}" role="button" aria-label="${escapeHtml(`${dish.name} · ${dish.cityName || ''}，打开菜品信息`)}" title="${escapeHtml(`${dish.name} · ${dish.cityName || ''}`)}">
-      ${img}<span class="map-dish-marker__caption">${escapeHtml(dish.name)}</span>
+    const count = Number(relatedCount) > 1
+      ? `<span class="map-dish-marker__count" title="同坐标共 ${Number(relatedCount)} 道菜">${Number(relatedCount)}</span>`
+      : '';
+    const countLabel = Number(relatedCount) > 1 ? `，同坐标共 ${Number(relatedCount)} 道菜` : '';
+    const markerId = this.dishMarkerId(dish);
+    return `<span class="map-dish-marker ${this.selectedDishId === markerId ? 'is-selected' : ''}" data-dish-id="${escapeHtml(dish.id)}" data-marker-id="${escapeHtml(markerId)}" data-city-id="${escapeHtml(dish.cityId || '')}" data-source="dish" data-coordinate-source="${escapeHtml(dish.coordSource || '')}" data-related-count="${Number(relatedCount)}" role="button" aria-label="${escapeHtml(`${dish.name} · ${dish.cityName || ''}${countLabel}，打开菜品信息`)}" title="${escapeHtml(`${dish.name} · ${dish.cityName || ''}`)}">
+      ${img}${count}<span class="map-dish-marker__caption">${escapeHtml(dish.name)}</span>
     </span>`;
   }
 
@@ -519,46 +694,58 @@ export class ChinaMap {
     this.dishMarkerById.clear();
     this.dishStackByKey.clear();
     this.dishGroup = L.layerGroup();
+
+    // 先建立坐标与同坐标堆叠关系，再把数量写进图卡；不移动任何一条记录。
+    const entries = [];
     for (const dish of this.filteredDishes()) {
       const position = this.dishPosition(dish);
       if (!position) continue;
+      entries.push({ dish, position });
+      const stack = this.dishStackByKey.get(position.key) || [];
+      stack.push(dish);
+      this.dishStackByKey.set(position.key, stack);
+    }
+    this.buildVisibilityIndex();
+
+    for (const { dish, position } of entries) {
+      const relatedCount = this.dishStackByKey.get(position.key)?.length || 1;
       const marker = L.marker([position.lat, position.lng], {
         icon: L.divIcon({
           className: 'map-dish-marker-wrap',
-          html: this.dishMarkerHtml(dish),
-          iconSize: [MAP_MARKER_SIZE, MAP_MARKER_SIZE],
-          iconAnchor: [MAP_MARKER_ANCHOR, MAP_MARKER_ANCHOR]
+          html: this.dishMarkerHtml(dish, relatedCount),
+          iconSize: MAP_MARKER_ICON_SIZE,
+          iconAnchor: MAP_MARKER_ICON_ANCHOR
         }),
         riseOnHover: true,
         keyboard: true
       });
       this.bindMarkerImageFallback(marker);
+      const markerId = this.dishMarkerId(dish);
       marker.options.dish = dish;
+      marker.options.markerId = markerId;
       marker.options.positionKey = position.key;
-      const stack = this.dishStackByKey.get(position.key) || [];
-      stack.push(dish);
-      this.dishStackByKey.set(position.key, stack);
       marker.on('click', () => {
         const samePosition = this.dishStackByKey.get(position.key) || [dish];
-        this.selectDish(dish.id);
+        this.selectDish(markerId);
         this.onDish(dish.id, dish, samePosition);
       });
-      this.dishMarkerById.set(dish.id, marker);
-      this.dishGroup.addLayer(marker);
+      this.dishMarkerById.set(markerId, marker);
+      // 先不挂载，交给 updateVisibleMarkers 只把当前层级需要的图卡放进 DOM。
     }
-    // 菜品图层常驻；缩放时由 Leaflet 用原始经纬度重新投影，不重排、不聚合、不隐藏。
+    // 全部 marker 保留在内存；按缩放级别只把当前层级需要的那部分挂到图层上。
     if (this.sourceFilter !== 'checkin' && !this.map.hasLayer(this.dishGroup)) {
       this.dishGroup.addTo(this.map);
     }
     this.applySourceFilter();
+    this.updateVisibleMarkers();
   }
 
   /**
    * 用户打卡照片图层。
    *
    * 每条照片都是独立 marker，锚点就是打卡保存的坐标；多图打卡共用同一坐标，
-   * 因此自然重叠。不聚合、不避让、不按缩放级别隐藏。城市级打卡由服务端给出
-   * 城市中心坐标，并在 data 与详情里明确标记为近似位置。
+   * 因此自然重叠，不聚合、不避让。全国/省级先隐藏，城市/街道层级按真实坐标
+   * 进入视野后显示；城市级打卡由服务端给出城市中心坐标，并明确标记为近似位置。
    */
   setCheckins(items = []) {
     if (!this.map) return;
@@ -567,6 +754,7 @@ export class ChinaMap {
     this.checkinStackByKey.clear();
     this.checkinGroup = L.layerGroup();
     const list = Array.isArray(items) ? items : [];
+    const entries = [];
 
     for (const checkin of list) {
       const position = this.checkinPosition(checkin);
@@ -575,34 +763,42 @@ export class ChinaMap {
       photos.forEach((photo, photoIndex) => {
         const key = `${checkin.id}:${photoIndex}`;
         const entry = { checkin, photo, photoIndex, key, positionKey: position.key };
-        const marker = L.marker([position.lat, position.lng], {
-          icon: L.divIcon({
-            className: 'map-checkin-marker-wrap',
-            html: this.checkinMarkerHtml(entry),
-            iconSize: [MAP_MARKER_SIZE, MAP_MARKER_SIZE],
-            iconAnchor: [MAP_MARKER_ANCHOR, MAP_MARKER_ANCHOR]
-          }),
-          riseOnHover: true,
-          keyboard: true
-        });
-        this.bindMarkerImageFallback(marker);
-        marker.options.checkin = checkin;
-        marker.options.checkinEntry = entry;
-        marker.options.positionKey = position.key;
+        entries.push(entry);
         const stack = this.checkinStackByKey.get(position.key) || [];
         stack.push(entry);
         this.checkinStackByKey.set(position.key, stack);
-        marker.on('click', () => {
-          const samePosition = this.checkinStackByKey.get(position.key) || [entry];
-          this.selectCheckin(key);
-          this.onCheckin(entry, samePosition);
-        });
-        this.checkinMarkerByKey.set(key, marker);
-        this.checkinGroup.addLayer(marker);
       });
+    }
+
+    for (const entry of entries) {
+      const relatedCount = this.checkinStackByKey.get(entry.positionKey)?.length || 1;
+      const position = this.checkinPosition(entry.checkin);
+      if (!position) continue;
+      const marker = L.marker([position.lat, position.lng], {
+        icon: L.divIcon({
+          className: 'map-checkin-marker-wrap',
+          html: this.checkinMarkerHtml(entry, relatedCount),
+          iconSize: MAP_MARKER_ICON_SIZE,
+          iconAnchor: MAP_MARKER_ICON_ANCHOR
+        }),
+        riseOnHover: true,
+        keyboard: true
+      });
+      this.bindMarkerImageFallback(marker);
+      marker.options.checkin = entry.checkin;
+      marker.options.checkinEntry = entry;
+      marker.options.positionKey = entry.positionKey;
+      marker.on('click', () => {
+        const samePosition = this.checkinStackByKey.get(entry.positionKey) || [entry];
+        this.selectCheckin(entry.key);
+        this.onCheckin(entry, samePosition);
+      });
+      this.checkinMarkerByKey.set(entry.key, marker);
+      // 与菜品图卡一样，只在当前缩放/视野需要时挂载，避免一次性加载所有照片。
     }
     if (this.sourceFilter !== 'dish') this.checkinGroup.addTo(this.map);
     this.applySourceFilter();
+    this.updateVisibleMarkers();
   }
 
   checkinPosition(checkin) {
@@ -621,7 +817,7 @@ export class ChinaMap {
     return `${fallback}<img src="${escapeHtml(initial)}" alt="${escapeHtml(alt || '打卡照片')}" loading="lazy" decoding="async" data-fs-name="${escapeHtml(alt || '打卡照片')}"${bridgeNative ? ' data-fs-native="1"' : ''} data-fs-src="${escapeHtml(resolved)}" />`;
   }
 
-  checkinMarkerHtml(entry) {
+  checkinMarkerHtml(entry, relatedCount = 1) {
     const checkin = entry.checkin;
     const approx = checkin.locationPrecision !== 'exact';
     const title = checkin.dish?.name || checkin.cityName || '美食打卡';
@@ -629,8 +825,11 @@ export class ChinaMap {
     const label = `${author} 在${checkin.cityName || '这里'}打卡${checkin.dish?.name ? ` · ${checkin.dish.name}` : ''}${approx ? '（大致位置）' : ''}`;
     const selected = this.selectedCheckinKey === entry.key ? ' is-selected' : '';
     const img = this.checkinImageTag(entry.photo, `${title} 打卡照片`);
-    return `<span class="map-checkin-marker${selected}" data-checkin-id="${escapeHtml(checkin.id)}" data-photo-index="${entry.photoIndex}" role="button" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">
-      ${img}<span class="map-checkin-marker__badge">${approx ? '大致位置' : '用户打卡'}</span><span class="map-checkin-marker__caption">${escapeHtml(title)}</span>
+    const count = Number(relatedCount) > 1
+      ? `<span class="map-checkin-marker__count" title="同坐标共 ${Number(relatedCount)} 张打卡照片">${Number(relatedCount)}</span>`
+      : '';
+    return `<span class="map-checkin-marker${selected}" data-checkin-id="${escapeHtml(checkin.id)}" data-photo-index="${entry.photoIndex}" data-source="checkin" data-related-count="${Number(relatedCount)}" role="button" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">
+      ${img}${count}<span class="map-checkin-marker__badge">${approx ? '大致位置' : '用户打卡'}</span><span class="map-checkin-marker__caption">${escapeHtml(title)}</span>
     </span>`;
   }
 
@@ -641,6 +840,7 @@ export class ChinaMap {
   setSourceFilter(source = 'all') {
     this.sourceFilter = ['all', 'dish', 'checkin'].includes(source) ? source : 'all';
     this.applySourceFilter();
+    this.updateVisibleMarkers();
   }
 
   applySourceFilter() {
@@ -667,8 +867,15 @@ export class ChinaMap {
     if (this.selectedCheckinKey && this.selectedDishId) this.selectDish('');
   }
 
-  selectDish(dishId) {
-    this.selectedDishId = dishId || '';
+  selectDish(markerId) {
+    let key = String(markerId || '');
+    // 兼容旧调用（传纯 dishId）：优先按 markerId 精确匹配，找不到再回退到
+    // 该菜品的第一个城市图卡；新代码应始终传 markerId。
+    if (key && !this.dishMarkerById.has(key)) {
+      const match = [...this.dishMarkerById.keys()].find((candidate) => candidate.startsWith(`${key}@`));
+      if (match) key = match;
+    }
+    this.selectedDishId = key;
     for (const [id, marker] of this.dishMarkerById) {
       const node = marker.getElement()?.querySelector?.('.map-dish-marker');
       if (node) node.classList.toggle('is-selected', id === this.selectedDishId);
@@ -737,6 +944,7 @@ export class ChinaMap {
         if (layer.feature) layer.setStyle(this.provinceStyle(layer.feature));
       });
     }
+    this.updateVisibleMarkers();
   }
 
   scheduleView() {
@@ -762,6 +970,8 @@ export class ChinaMap {
     const box = this.container.getBoundingClientRect();
     this.width = box.width;
     this.height = box.height;
+    // 横竖屏切换或页面尺寸变化后，按新视野重新筛选当前层级的图卡。
+    this.updateVisibleMarkers();
   }
 
   screenOf(lng, lat) {
