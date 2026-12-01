@@ -8,8 +8,15 @@
  *    通用家常菜没有可靠城市归属时不强行上图。
  * 4. 城市坐标用于地图锚点，不冒充用户 GPS 或餐厅坐标。
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { DISHES } from '../src/data/dishes.js';
 import { CUISINE_BY_ID, CUISINES, TASTE_BY_ID, TASTES } from '../src/data/cuisines.js';
+
+const COVERAGE_FILE = path.join(process.cwd(), 'server/data/city-dish-coverage.json');
+const CITY_COVERAGE = fs.existsSync(COVERAGE_FILE)
+  ? JSON.parse(fs.readFileSync(COVERAGE_FILE, 'utf8'))
+  : { meta: {}, stats: {}, cities: [] };
 
 /** 省级行政区划代码与简称；与 APP 内置 GeoJSON 的 properties.adcode 对齐。 */
 export const PROVINCES = [
@@ -107,6 +114,38 @@ export const CITIES = [
   { id: 'aomen', name: '澳门', provinceId: '820000', coord: [113.5439, 22.1987] }
 ];
 
+function shortCityName(name) {
+  return String(name || '')
+    .replace(/市$|地区$|盟$|特别行政区$/u, '')
+    .replace(/自治州$/u, '')
+    .replace(/(蒙古族|回族|藏族|维吾尔族|苗族|侗族|布依族|彝族|白族|傣族|景颇族|傈僳族|哈尼族|壮族|土家族|朝鲜族|柯尔克孜|哈萨克|羌族)+$/u, '');
+}
+
+const legacyAdcodes = new Set(
+  CITIES.flatMap((city) => {
+    if (city.adcode) return [city.adcode];
+    const match = CITY_COVERAGE.cities.find((entry) => entry.legacyCityId === city.id);
+    return match ? [match.adcode] : [];
+  })
+);
+const addedCoverageCities = CITY_COVERAGE.cities
+  .filter((city) => !legacyAdcodes.has(city.adcode))
+  .map((city) => ({
+    id: `c${city.adcode}`,
+    name: shortCityName(city.name),
+    provinceId: city.provinceAdcode,
+    coord: city.center,
+    adcode: city.adcode,
+    level: city.level
+  }));
+CITIES.push(...addedCoverageCities);
+
+// 给历史城市补上 adcode，区县边界与覆盖台账使用同一套行政区划代码。
+for (const entry of CITY_COVERAGE.cities) {
+  const city = CITIES.find((item) => item.id === entry.legacyCityId || item.adcode === entry.adcode);
+  if (city && !city.adcode) city.adcode = entry.adcode;
+}
+
 /**
  * 菜品 → 城市。规则：
  * - 只用“传统发源地”或“业界公认代表城市”，不做菜系默认省份的机械分配。
@@ -194,7 +233,10 @@ export const DISH_PLACES = {
   'lazhi-chaofan': { cityId: 'guangzhou', placeNote: '广式腊味煲仔饭代表' },
   tangyuan: { cityId: 'ningbo', placeNote: '宁波黑芝麻汤圆' },
   shuangpinai: { cityId: 'shunde', placeNote: '顺德双皮奶' },
-  'hongdou-shayong': { cityId: 'guangzhou', placeNote: '广式红豆沙' }
+  'hongdou-shayong': { cityId: 'guangzhou', placeNote: '广式红豆沙' },
+  'beijing-kaoya': { cityId: 'beijing', placeNote: '北京烤鸭' },
+  'tianjin-jianbing': { cityId: 'tianjin', placeNote: '天津煎饼馃子' },
+  'aomen-putaodanta': { cityId: 'aomen', placeNote: '澳门葡式蛋挞' }
 };
 
 const PROVINCE_BY_ID = new Map(PROVINCES.map((p) => [p.id, p]));
@@ -222,6 +264,7 @@ function dishPublic(dish, place) {
   const province = city ? PROVINCE_BY_ID.get(city.provinceId) : null;
   return {
     id: dish.id,
+    dishId: dish.id,
     name: dish.name,
     nameEn: dish.nameEn || '',
     image: dish.image || '',
@@ -235,21 +278,85 @@ function dishPublic(dish, place) {
     cityName: city?.name || '',
     provinceId: province?.id || '',
     provinceName: province?.shortName || '',
+    coverageScope: 'city',
+    coverageNote: place?.placeNote || '',
     placeNote: place?.placeNote || ''
   };
 }
 
+function coverageDishPublic(dish, city, coverageCity, entry) {
+  const province = PROVINCE_BY_ID.get(city.provinceId);
+  const scope = entry.scope === 'region' ? 'region' : 'city';
+  const id = scope === 'region' ? `${city.id}--${dish.id}` : dish.id;
+  return {
+    id,
+    dishId: dish.id,
+    name: dish.name,
+    nameEn: dish.nameEn || '',
+    image: dish.image || '',
+    alt: dish.alt || dish.name,
+    oneLiner: dish.oneLiner || '',
+    cuisine: dish.cuisine || '',
+    cuisineName: CUISINE_BY_ID[dish.cuisine]?.name || '',
+    tastes: Array.isArray(dish.tastes) ? dish.tastes : [],
+    tasteNames: (dish.tastes || []).map((id) => TASTE_BY_ID[id]?.name).filter(Boolean),
+    cityId: city.id,
+    cityName: city.name,
+    provinceId: province?.id || '',
+    provinceName: province?.shortName || '',
+    coverageScope: scope,
+    coverageKind: coverageCity.coverageKind,
+    coverageNote:
+      scope === 'region'
+        ? entry.appliesToNote || '同省区域代表菜，非城市专属发源地。'
+        : entry.source?.placeNote || `${city.name}城市代表菜`,
+    source: entry.source || null,
+    reviewStatus: entry.reviewStatus || '',
+    placeNote:
+      scope === 'region'
+        ? '区域代表菜：只代表本省/区域饮食特色，不宣称是该城市唯一发源地。'
+        : entry.source?.placeNote || `城市代表菜：${city.name}`
+  };
+}
+
+const allDishById = new Map(DISHES.map((dish) => [dish.id, dish]));
+const coverageCityToCity = new Map();
+for (const entry of CITY_COVERAGE.cities) {
+  const city =
+    CITY_BY_ID.get(entry.legacyCityId) ||
+    CITIES.find((item) => item.adcode === entry.adcode) ||
+    CITY_BY_ID.get(`c${entry.adcode}`);
+  if (city) coverageCityToCity.set(entry.adcode, city);
+}
+
 const mappedDishes = [];
-const unmappedDishes = [];
+const coveredCityIds = new Set();
+for (const entry of CITY_COVERAGE.cities) {
+  const city = coverageCityToCity.get(entry.adcode);
+  if (!city) continue;
+  coveredCityIds.add(city.id);
+  for (const coverageDish of entry.dishes || []) {
+    const dish = allDishById.get(coverageDish.dishId);
+    if (!dish || !coverageDish.imageExists) continue;
+    mappedDishes.push(coverageDishPublic(dish, city, entry, coverageDish));
+  }
+}
+
+// 历史城市/县级单位/特别行政区不在 337 口径内，保留原有归属，避免旧链接失效。
 for (const dish of DISHES) {
   const place = DISH_PLACES[dish.id];
-  const city = place ? CITY_BY_ID.get(place.cityId) : null;
-  if (!place || !city) {
-    unmappedDishes.push({ id: dish.id, name: dish.name, cuisine: dish.cuisine });
-    continue;
-  }
+  if (!place) continue;
+  const city = CITY_BY_ID.get(place.cityId);
+  if (!city || coveredCityIds.has(city.id)) continue;
   mappedDishes.push(dishPublic(dish, place));
 }
+
+const mappedDishIds = new Set(mappedDishes.map((dish) => dish.dishId));
+const unmappedDishes = DISHES.filter((dish) => !mappedDishIds.has(dish.id)).map((dish) => ({
+  id: dish.id,
+  name: dish.name,
+  cuisine: dish.cuisine
+}));
 
 const cityDishCounts = new Map();
 for (const dish of mappedDishes) {
@@ -261,8 +368,10 @@ export const MAP_META = {
   mappedDishTotal: mappedDishes.length,
   unmappedDishTotal: unmappedDishes.length,
   unmappedDishes,
+  coverage: CITY_COVERAGE.stats || {},
+  coverageMeta: CITY_COVERAGE.meta || {},
   mappingRule:
-    '只收录能明确对应传统发源地或公认代表城市的菜品；通用家常菜没有可靠城市归属时不进入地图，也不按菜系默认省份强行分配。',
+    '城市专属菜标 scope=city；没有可靠专属来源的地级市使用同省区域代表菜并标 scope=region，不冒充城市专属发源地；无图和无来源的菜不进入地图。',
   geoSource:
     '底图：高德地图 GCJ-02 栅格瓦片（当前为未配置正式 key 的内测接入）；行政区划：阿里云 DataV.GeoAtlas；逆地理：BigDataCloud（GeoNames/OpenStreetMap）',
   geoLicenseNote:

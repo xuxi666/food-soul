@@ -415,7 +415,10 @@ export default {
       const meta = state.catalog?.meta;
       if (!meta) return;
       dataNote.innerHTML = html`
-        <span>${meta.mappedDishTotal} / ${meta.dishTotal} 道菜有可靠城市归属</span>
+        <span>${meta.mappedDishTotal} / ${meta.dishTotal} 道菜有城市/区域归属</span>
+        ${meta.coverage
+          ? html`<span>${meta.coverage.covered} / ${meta.coverage.total} 个地级市已关联${meta.coverage.coveredRegional ? `（${meta.coverage.coveredRegional} 区域代表）` : ''}</span>`
+          : ''}
         <span>${meta.unmappedDishTotal} 道通用菜未强行上图</span>
         <button type="button" data-map-about>数据说明</button>
       `;
@@ -425,6 +428,10 @@ export default {
           content: html`
             <div class="map-about">
               <p>${meta.mappingRule}</p>
+              ${meta.coverage
+                ? html`<p>全国口径：${meta.coverage.total} 个直辖市/地级行政区已关联代表菜；其中 ${meta.coverage.coveredCitySpecific} 城为城市专属，${meta.coverage.coveredRegional} 城使用同省区域代表菜并已标注。</p>`
+                : ''}
+              ${meta.coverageMeta?.disclaimer ? html`<p class="map-about__muted">${meta.coverageMeta.disclaimer}</p>` : ''}
               <p>${meta.cityCoordNote || '城市坐标是城市中心附近，用于地图锚点，不是餐厅位置。'}</p>
               <p>${meta.reverseGeoNote || ''}</p>
               <p>${meta.geoLicenseNote}</p>
@@ -570,11 +577,11 @@ export default {
           <div class="map-dish-preview">
             ${image(item.image, item.name, { name: item.name, className: 'map-dish-preview__img' })}
             <div class="map-dish-preview__body">
-              <p class="map-dish-preview__badge">地域代表菜品 · 不是餐厅坐标</p>
+              <p class="map-dish-preview__badge">${item.coverageScope === 'region' ? '区域代表菜 · 同省共享' : '城市代表菜 · 不是餐厅坐标'}</p>
               <p>${item.placeNote || '地图位置取城市/地区中心，仅代表这道菜的传统归属，不代表某一家餐厅。'}</p>
               ${tastes ? html`<p class="map-dish-preview__tastes">${tastes}</p>` : ''}
               <div class="sheet-actions">
-                <button class="btn btn--primary" type="button" data-dish-detail="${item.id}">查看菜品详情</button>
+                <button class="btn btn--primary" type="button" data-dish-detail="${item.dishId || item.id}">查看菜品详情</button>
                 <button class="btn btn--ghost" type="button" data-sheet-close>继续看地图</button>
               </div>
             </div>
@@ -583,7 +590,7 @@ export default {
         onMount: (sheetRoot, close) => {
           qs('[data-dish-detail]', sheetRoot)?.addEventListener('click', () => {
             close();
-            ctx.navigate(`/dishes/${encodeURIComponent(item.id)}`);
+            ctx.navigate(`/dishes/${encodeURIComponent(item.dishId || item.id)}`);
           });
         }
       });
@@ -594,8 +601,8 @@ export default {
       if (!Array.isArray(dishes) || !dishes.length) return;
       const cityName = dishes[0]?.cityName || '这座城';
       const sheet = openSheet({
-        title: `${cityName} · ${dishes.length} 道地域代表菜`,
-        sub: '同一城市的多道菜叠在一起，点开选择',
+        title: `${cityName} · 还有 ${dishes.length} 道菜`,
+        sub: '同城还有这些代表菜，点开选择',
         content: html`
           <p class="map-about__muted">这些位置是城市/地区中心锚点，不是餐厅位置。</p>
           <div class="map-dish-list">

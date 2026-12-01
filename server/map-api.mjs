@@ -31,6 +31,7 @@ import {
 } from './checkin-store.mjs';
 import { addPost, findPost, findPostByCheckin, softDeletePost, syncCheckinPost } from './community.mjs';
 import { reverseGeocode, wgs84ToGcj02 } from './geo.mjs';
+import { coverageSummary, listCoverageCities } from './map-coverage.mjs';
 
 function send(res, status, payload) {
   res.statusCode = status;
@@ -243,6 +244,21 @@ function ensureIdempotentPost(checkin, user) {
 
 async function handleCatalog(req, res) {
   return send(res, 200, publicOnlyCatalog());
+}
+
+function handleCoverage(res, url) {
+  const include = url.searchParams.get('include') || '';
+  const payload = coverageSummary();
+  if (include === 'cities' || url.searchParams.get('cities') === '1') {
+    payload.cities = listCoverageCities({
+      province: url.searchParams.get('province') || '',
+      status: url.searchParams.get('status') || '',
+      kind: url.searchParams.get('kind') || '',
+      limit: url.searchParams.get('limit') || 100,
+      offset: url.searchParams.get('offset') || 0
+    });
+  }
+  return send(res, 200, payload);
 }
 
 async function handleCity(req, res, cityId) {
@@ -620,6 +636,7 @@ export async function handleMapApi(req, res, url) {
   try {
     if (req.method === 'GET' && !parts.length) return send(res, 200, publicOnlyCatalog());
     if (req.method === 'GET' && parts[0] === 'catalog') return await handleCatalog(req, res);
+    if (req.method === 'GET' && parts[0] === 'coverage' && !parts[1]) return handleCoverage(res, url);
     if (req.method === 'GET' && parts[0] === 'reverse') return await handleReverse(req, res, url);
     if (req.method === 'GET' && parts[0] === 'districts') return await handleDistricts(req, res, url);
     if (req.method === 'GET' && parts[0] === 'cities' && parts[1]) return await handleCity(req, res, parts[1]);

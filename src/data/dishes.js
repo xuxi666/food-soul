@@ -1,6 +1,7 @@
 // 菜品身份配置：菜系、味型、食材、技法、文化背景、人格 ID、专属知识。
 // 菜系 ≠ 人格：人格由 tastes 的主味型决定。
 import { LIBRARY_DISHES } from './library-dishes.js';
+import { REGIONAL_DISHES } from './regional-dishes.js';
 import {
   DISH_ALIASES,
   MERGED_DISHES,
@@ -611,6 +612,7 @@ function withDishMeta(d) {
 export const DISHES = [
   ...CURATED_DISHES,
   ...LIBRARY_DISHES.filter((d) => !curatedIds.has(d.id)).map((d) => ({ nameEn: '', ...d })),
+  ...REGIONAL_DISHES,
 ]
   .filter((d) => !MERGED_DISHES[d.id])
   .map(withDishMeta);

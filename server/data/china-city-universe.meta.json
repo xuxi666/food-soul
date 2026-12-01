@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-01",
+  "coordinateSystem": "GCJ-02",
+  "source": "阿里云 DataV.GeoAtlas areas_v3",
+  "sourceEndpoints": [
+    "https://geo.datav.aliyun.com/areas_v3/bound/100000_full.json",
+    "https://geo.datav.aliyun.com/areas_v3/bound/{provinceAdcode}_full.json"
+  ],
+  "total": 732,
+  "levels": {
+    "municipality": 4,
+    "prefecture": 333,
+    "county-city": 393,
+    "special": 2
+  },
+  "phaseScope": {
+    "label": "第一阶段：337 个直辖市/地级行政区",
+    "includedLevels": ["municipality", "prefecture"],
+    "excludedLevels": ["county-city", "special"],
+    "countyCityNote": "393 个县级市留在底表，下一阶段再建立城市—菜品覆盖；香港、澳门单列为 special，不并入 337 分母。"
+  },
+  "provinceCounts": {
+    "110000": 1,
+    "120000": 1,
+    "130000": 11,
+    "140000": 11,
+    "150000": 12,
+    "210000": 14,
+    "220000": 9,
+    "230000": 13,
+    "310000": 1,
+    "320000": 13,
+    "330000": 11,
+    "340000": 16,
+    "350000": 9,
+    "360000": 11,
+    "370000": 16,
+    "410000": 17,
+    "420000": 13,
+    "430000": 14,
+    "440000": 21,
+    "450000": 14,
+    "460000": 4,
+    "500000": 1,
+    "510000": 21,
+    "520000": 9,
+    "530000": 16,
+    "540000": 7,
+    "610000": 10,
+    "620000": 14,
+    "630000": 8,
+    "640000": 5,
+    "650000": 14
+  },
+  "validation": {
+    "adcodePattern": "^\\d{6}$",
+    "coordinateRule": "center 为 [lng, lat]，经纬度在合法范围内",
+    "duplicateRule": "adcode 唯一",
+    "knownGap": "DataV 对东莞等不设县级区划的地级市返回 404，抓取器以空 FeatureCollection 兜底；城市中心仍来自省级/地级边界目录。"
+  },
+  "licenseNote": "DataV.GeoAtlas 是展示级行政区划数据，未附审图号；正式商用前需替换为有审图号的标准地图并取得授权。"
+}

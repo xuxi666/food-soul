@@ -2506,6 +2506,7 @@ body.map-search-open {
 .map-geo-label-wrap,
 .map-city-pin-wrap,
 .map-dish-marker-wrap,
+.map-dish-overflow-wrap,
 .map-dish-cluster-wrap,
 .map-city-cluster-wrap,
 .map-user-marker-wrap {
@@ -2613,8 +2614,11 @@ body.map-search-open {
 }
 
 .map-dish-marker-wrap {
-  width: 50px;
-  height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 54px;
+  height: 54px;
 }
 
 .map-dish-marker {
@@ -2628,11 +2632,13 @@ body.map-search-open {
   border-radius: 13px;
   box-shadow: 0 4px 14px rgba(64, 48, 34, 0.26);
   cursor: pointer;
-  transition: transform 0.16s, box-shadow 0.16s;
+  transform: translate3d(var(--dish-dx, 0px), var(--dish-dy, 0px), 0);
+  will-change: transform;
+  transition: transform 0.16s ease-out, box-shadow 0.16s;
 }
 
 .map-dish-marker:active {
-  transform: scale(0.94);
+  transform: translate3d(var(--dish-dx, 0px), var(--dish-dy, 0px), 0) scale(0.94);
 }
 
 .map-dish-marker img {
@@ -2667,6 +2673,42 @@ body.map-search-open {
   text-overflow: ellipsis;
   transform: translateX(-50%);
   white-space: nowrap;
+}
+
+.map-dish-overflow-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+}
+
+.map-dish-overflow {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 1px;
+  width: 36px;
+  height: 36px;
+  padding-top: 8px;
+  color: #fffefa;
+  background: var(--map-brand);
+  border: 2px solid #fffefa;
+  border-radius: 50%;
+  box-shadow: 0 4px 12px rgba(87, 43, 33, 0.3);
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.map-dish-overflow b {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.map-dish-overflow small {
+  font-size: 6px;
+  opacity: 0.8;
 }
 
 .map-dish-cluster {
@@ -2951,6 +2993,7 @@ body.map-search-open {
 .map-dish-marker.is-selected {
   border-color: var(--map-brand);
   box-shadow: 0 0 0 2px rgba(185, 65, 50, 0.36), 0 6px 18px rgba(87, 43, 33, 0.3);
+  transform: translate3d(var(--dish-dx, 0px), var(--dish-dy, 0px), 0) scale(1.06);
 }
 
 .map-dish-marker.is-selected .map-dish-marker__caption {
