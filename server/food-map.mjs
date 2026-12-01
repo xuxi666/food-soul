@@ -407,7 +407,10 @@ export function listCities() {
 
 export function findCity(id) {
   const city = CITY_BY_ID.get(String(id || ''));
-  return city ? cityPublic(city) : null;
+  if (!city) return null;
+  const item = cityPublic(city);
+  item.dishCount = cityDishCounts.get(city.id) || 0;
+  return item;
 }
 
 export function findProvince(id) {
