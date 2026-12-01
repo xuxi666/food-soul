@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DISHES } from '../src/data/dishes.js';
 import { CUISINE_BY_ID, CUISINES, TASTE_BY_ID, TASTES } from '../src/data/cuisines.js';
+import { dishIdentityKeys, normalizeDishName } from './dish-identity.mjs';
 
 const COVERAGE_FILE = path.join(process.cwd(), 'server/data/city-dish-coverage.json');
 const CITY_COVERAGE = fs.existsSync(COVERAGE_FILE)
@@ -301,6 +302,7 @@ function dishPublic(dish, place) {
     provinceId: province?.id || '',
     provinceName: province?.shortName || '',
     coverageScope: 'city',
+    coverageKind: 'city',
     coverageNote: place?.placeNote || '',
     placeNote: place?.placeNote || ''
   };
@@ -346,27 +348,153 @@ for (const entry of CITY_COVERAGE.cities) {
   if (city) coverageCityToCity.set(entry.adcode, city);
 }
 
-const mappedDishes = [];
-const coveredCityIds = new Set();
+/**
+ * 严格代表菜候选只接受“本城专属”记录：
+ * - status=covered 且 coverageKind=city；
+ * - 菜品有图、有明确城市锚点；
+ * - 不再把所属地级市/省份的 fallback 当成该城代表菜。
+ *
+ * 历史县级锚点（绩溪、顺德）保留原有明确归属，但不计入 732 目标城市覆盖率。
+ */
+function strictCandidateScore(candidate) {
+  const { dish, city, entry, coverageDish, place } = candidate;
+  let score = 0;
+  // 编辑维护的显式归属优先于台账里的泛化候选。
+  if (place?.cityId === city.id) score += 10000;
+  if (coverageDish?.confidence === 'high') score += 500;
+  if (coverageDish?.reviewStatus) score += 50;
+  if (coverageDish?.source?.type) score += 10;
+  if (entry?.coverageKind === 'city') score += 5;
+  if (dish.image) score += 2;
+  return score;
+}
+
+const strictCandidates = [];
+const strictCandidateDishIds = new Set();
+
 for (const entry of CITY_COVERAGE.cities) {
+  if (entry.status !== 'covered' || entry.coverageKind !== 'city') continue;
   const city = coverageCityToCity.get(entry.adcode);
   if (!city) continue;
-  coveredCityIds.add(city.id);
   for (const coverageDish of entry.dishes || []) {
     const dish = allDishById.get(coverageDish.dishId);
     if (!dish || !coverageDish.imageExists) continue;
-    mappedDishes.push(coverageDishPublic(dish, city, entry, coverageDish));
+    // 如果一条显式记录被标成了 regional/prefecture，不能借 covered 外壳进入严格地图。
+    if (coverageDish.scope && coverageDish.scope !== 'city') continue;
+    if (strictCandidateDishIds.has(dish.id)) continue;
+    strictCandidateDishIds.add(dish.id);
+    strictCandidates.push({
+      dish,
+      city,
+      entry,
+      coverageDish,
+      place: DISH_PLACES[dish.id] || null,
+      origin: 'coverage'
+    });
   }
 }
 
-// 历史城市/县级单位/特别行政区不在 337 口径内，保留原有归属，避免旧链接失效。
+// 历史城市/县级单位/特别行政区不在 732 口径内，保留明确归属，避免旧链接失效。
 for (const dish of DISHES) {
   const place = DISH_PLACES[dish.id];
-  if (!place) continue;
+  if (!place || strictCandidateDishIds.has(dish.id)) continue;
   const city = CITY_BY_ID.get(place.cityId);
-  if (!city || coveredCityIds.has(city.id)) continue;
-  mappedDishes.push(dishPublic(dish, place));
+  if (!city || !dish.image) continue;
+  strictCandidateDishIds.add(dish.id);
+  strictCandidates.push({
+    dish,
+    city,
+    entry: null,
+    coverageDish: null,
+    place,
+    origin: 'legacy'
+  });
 }
+
+/**
+ * 用“菜品身份”而不是单纯 dishId 做唯一性分组：
+ * 同一 dishId、同一菜名、别名、不同全半角/空格/标点写法，都会进入同一组。
+ * 每组只保留一个最有可靠归属的候选，其他候选只记录冲突，不进入地图。
+ */
+const identityBuckets = new Map();
+for (const candidate of strictCandidates) {
+  const keys = new Set(dishIdentityKeys(candidate.dish));
+  keys.add(`id:${candidate.dish.id}`);
+  for (const key of keys) {
+    const bucket = identityBuckets.get(key) || [];
+    bucket.push(candidate);
+    identityBuckets.set(key, bucket);
+  }
+}
+
+const visitedCandidates = new Set();
+const strictWinnerCandidates = [];
+const strictRejectedCandidates = [];
+const orderedCandidates = strictCandidates.slice().sort((a, b) => {
+  const diff = strictCandidateScore(b) - strictCandidateScore(a);
+  if (diff) return diff;
+  return String(a.city.id).localeCompare(String(b.city.id));
+});
+
+for (const candidate of orderedCandidates) {
+  if (visitedCandidates.has(candidate)) continue;
+  // 收集所有通过菜名/别名/id 连通的候选，避免 A-B、B-C 的间接重复漏掉。
+  const group = [];
+  const queue = [candidate];
+  const seenGroup = new Set();
+  while (queue.length) {
+    const current = queue.shift();
+    if (seenGroup.has(current)) continue;
+    seenGroup.add(current);
+    group.push(current);
+    for (const key of dishIdentityKeys(current.dish)) {
+      for (const linked of identityBuckets.get(key) || []) {
+        if (!seenGroup.has(linked)) queue.push(linked);
+      }
+    }
+    for (const linked of identityBuckets.get(`id:${current.dish.id}`) || []) {
+      if (!seenGroup.has(linked)) queue.push(linked);
+    }
+  }
+  for (const member of group) visitedCandidates.add(member);
+  const winner = group.slice().sort((a, b) => {
+    const diff = strictCandidateScore(b) - strictCandidateScore(a);
+    if (diff) return diff;
+    return String(a.city.id).localeCompare(String(b.city.id));
+  })[0];
+  strictWinnerCandidates.push(winner);
+  for (const member of group) {
+    if (member !== winner) {
+      strictRejectedCandidates.push({
+        dishId: member.dish.id,
+        name: member.dish.name,
+        cityId: member.city.id,
+        cityName: member.city.name,
+        winnerCityId: winner.city.id,
+        winnerCityName: winner.city.name,
+        reason: 'dish-identity-already-owned'
+      });
+    }
+  }
+}
+
+const mappedDishes = strictWinnerCandidates.map((candidate) =>
+  candidate.entry && candidate.coverageDish
+    ? coverageDishPublic(
+        candidate.dish,
+        candidate.city,
+        candidate.entry,
+        {
+          ...candidate.coverageDish,
+          confidence: candidate.coverageDish.confidence || 'high',
+          reviewStatus: candidate.coverageDish.reviewStatus || 'strict-city-owner'
+        }
+      )
+    : dishPublic(candidate.dish, {
+        ...candidate.place,
+        placeNote: candidate.place?.placeNote || `明确城市归属：${candidate.city.name}`
+      })
+);
 
 const mappedDishIds = new Set(mappedDishes.map((dish) => dish.dishId));
 const unmappedDishes = DISHES.filter((dish) => !mappedDishIds.has(dish.id)).map((dish) => ({
@@ -383,18 +511,86 @@ for (const dish of mappedDishes) {
 const mappedDishIdSet = new Set(mappedDishes.map((dish) => dish.dishId));
 const mappedCityIdSet = new Set(mappedDishes.map((dish) => dish.cityId).filter(Boolean));
 
+const targetCoverageCities = new Set(
+  CITY_COVERAGE.cities.map((entry) => coverageCityToCity.get(entry.adcode)?.id).filter(Boolean)
+);
+const filledTargetCityIds = new Set(
+  strictWinnerCandidates
+    .map((candidate) => candidate.city.id)
+    .filter((cityId) => targetCoverageCities.has(cityId))
+);
+const legacyExtraCandidates = strictWinnerCandidates.filter(
+  (candidate) => !targetCoverageCities.has(candidate.city.id)
+);
+
+/**
+ * 严格覆盖率：只统计 732 个目标城市中有“本城专属、唯一归属”记录的城市。
+ * 688 个没有可靠本城菜的城市保持空白，不用区域 fallback 填满。
+ */
+export const STRICT_COVERAGE = {
+  total: CITY_COVERAGE.cities.length,
+  covered: filledTargetCityIds.size,
+  coveredRegional: 0,
+  coveredCitySpecific: filledTargetCityIds.size,
+  filled: filledTargetCityIds.size,
+  blank: CITY_COVERAGE.cities.length - filledTargetCityIds.size,
+  pending: CITY_COVERAGE.cities.length - filledTargetCityIds.size,
+  regional: 0,
+  displayable: filledTargetCityIds.size,
+  uniqueDishTotal: mappedDishIdSet.size,
+  representativeRelations: mappedDishes.length,
+  representableCityTotal: mappedCityIdSet.size,
+  legacyExtras: legacyExtraCandidates.length,
+  duplicateDishConflicts: strictRejectedCandidates.length,
+  duplicateRemoved: strictRejectedCandidates.length,
+  aliasCollisionCount: 0,
+  coverageRate: Number((filledTargetCityIds.size / Math.max(CITY_COVERAGE.cities.length, 1)).toFixed(4)),
+  displayableRate: Number((filledTargetCityIds.size / Math.max(CITY_COVERAGE.cities.length, 1)).toFixed(4)),
+  previousRelationTotal: Number(CITY_COVERAGE.stats?.dishAssociations || 0),
+  fallbackRemoved: Math.max(0, Number(CITY_COVERAGE.stats?.dishAssociations || 0) - mappedDishes.length)
+};
+
+export const STRICT_REPRESENTATIVES = {
+  stats: STRICT_COVERAGE,
+  dishes: mappedDishes.map((dish) => ({
+    dishId: dish.dishId,
+    name: dish.name,
+    cityId: dish.cityId,
+    cityName: dish.cityName,
+    markerId: dish.markerId
+  })),
+  rejected: strictRejectedCandidates
+};
+
+const strictCoverageMeta = {
+  ...(CITY_COVERAGE.meta || {}),
+  representativeMode: 'strict-unique-city-owner',
+  representativeRule:
+    '只接收 status=covered 且 coverageKind=city 的本城专属记录；按 NFKC 归一化菜名、app aliases 与 dishId 三路校验唯一归属；同一道菜只在一个城市作为代表菜展示。没有可靠本城来源的城市留白。',
+  coverageRule:
+    '严格模式：status=covered 且 coverageKind=city 才进入地图；不做地级市/省份 fallback。每道菜只保留一个最有可靠依据的城市归属。',
+  disclaimer:
+    '严格代表菜模式：44 个目标城市有本城专属代表菜，688 个目标城市没有可靠本城来源，保持空白；普通菜品图鉴仍完整保留，未被删除。',
+  blankReason: '没有通过城市专属来源校验的代表菜，保持空白，不使用所属地级市/省份 fallback 填充。',
+  updatedAt: '2026-12-01'
+};
+
 export const MAP_META = {
   dishTotal: DISHES.length,
-  // 109 道图鉴菜是“菜品”口径；791 条是“城市代表图/关联”口径，不能混为一谈。
+  // 109 道图鉴菜是“菜品”口径；103 条是严格唯一归属后的“城市代表图”口径。
   mappedDishTotal: mappedDishIdSet.size,
   mappedRelationTotal: mappedDishes.length,
   mappedCityTotal: mappedCityIdSet.size,
   unmappedDishTotal: unmappedDishes.length,
   unmappedDishes,
-  coverage: CITY_COVERAGE.stats || {},
-  coverageMeta: CITY_COVERAGE.meta || {},
+  coverage: STRICT_COVERAGE,
+  coverageMeta: strictCoverageMeta,
   mappingRule:
-    '城市专属菜 scope=city 优先；没有本城专属来源时，使用所属地级市或所属省份代表菜作为明确标注的 regional fallback，不冒充本城专属、不虚构发源地；无图和无来源的记录不进入地图。',
+    '严格城市代表菜：每道菜只归属一个最有可靠依据的城市；全国统一按菜名、别名、不同写法与 dishId 校验唯一性；没有可靠本城来源的城市保持空白，不使用地区 fallback 冒充本城代表。',
+  representativeRule:
+    '同一道菜不能因关联多个城市而重复展示；多地域特色菜保留地域标签，但地图只在一个城市展示。',
+  noFallbackNote:
+    '所属地级市/省份代表菜不再作为城市代表菜上图；普通菜品图鉴仍完整保留。',
   geoSource:
     '底图：高德地图 GCJ-02 栅格瓦片（当前为未配置正式 key 的内测接入）；行政区划：阿里云 DataV.GeoAtlas；逆地理：BigDataCloud（GeoNames/OpenStreetMap）',
   geoLicenseNote:

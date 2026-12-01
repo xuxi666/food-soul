@@ -1,0 +1,393 @@
+{
+  "errors": [],
+  "national": {
+    "zoom": 4,
+    "level": "national",
+    "catalogDishes": 103,
+    "catalogCities": 735,
+    "markers": 103,
+    "checkinMarkers": 0,
+    "visibleDishes": 97,
+    "visibleCheckins": 0,
+    "domDishes": 97,
+    "domCheckins": 0,
+    "visualStackNodes": 89,
+    "maxVisualStack": 12,
+    "first": {
+      "markerId": "aomen-putaodanta@aomen",
+      "cityId": "aomen",
+      "visualStack": 12,
+      "countBadge": "12",
+      "transform": "none",
+      "rect": {
+        "x": 269,
+        "y": 585,
+        "w": 64,
+        "h": 64
+      },
+      "rawLatLng": {
+        "lat": 22.1987,
+        "lng": 113.5439
+      },
+      "catalogCoord": [
+        113.5439,
+        22.1987
+      ],
+      "catalogCity": "澳门",
+      "transformed": {
+        "markerId": "beijing-kaoya@beijing",
+        "transform": "matrix(1, 0, 0, 1, 5, -3)",
+        "rawLatLng": {
+          "lat": 39.9042,
+          "lng": 116.4074
+        }
+      }
+    },
+    "labels": {
+      "footer": "",
+      "level": "北京天津河北山西内蒙古辽宁吉林黑龙江上海江苏浙江安徽福建江西山东河南湖北湖南广东广西海南重庆四川贵州云南西藏陕西甘肃青海宁夏新疆台湾香港澳门\n      食葡式蛋挞\n    12\n      食北京烤鸭\n    12\n      食驴肉火烧\n    12\n      食刀削面\n    12\n      食手把肉\n    \n      食桂林米粉\n    12\n      食文昌鸡\n    12\n      食酸汤鱼\n    12\n      食过桥米线\n    \n      食12剁椒鱼头\n    \n      食12小炒黄牛肉\n    \n      食12农家小炒肉\n    \n      食12辣椒炒肉\n    \n      食12腊味合蒸\n    \n      食12口味虾\n    \n      食12臭豆腐\n    \n      食11麻婆豆腐\n    \n      食11回锅肉\n    \n      食11宫保鸡丁\n    \n      食11鱼香肉丝\n    \n      食11夫妻肺片\n    \n      食11鱼香茄子\n    \n      食11水煮鱼\n    \n      食11重庆火锅\n    \n      食11辣子鸡\n    \n      食11酸菜鱼\n    \n      食11酸辣粉\n    \n      食德州扒鸡\n    12\n      食10佛跳墙\n    \n      食10荔枝肉\n    \n      食10醉排骨\n    \n      食10红糟鱼\n    \n      食10福建鱼丸\n    \n      食10鸡汤汆海蚌\n    \n      食10淡糟香螺片\n    \n      食10太极芋泥\n    \n      食10福州线面\n    \n      食12白切鸡\n    \n      食12广式烧鹅\n    \n      食12老火靓汤\n    \n      食12蜜汁叉烧\n    \n      食12虾饺\n    \n      食12干炒牛河\n    \n      食12腊味煲仔饭\n    \n      食12红豆沙\n    \n      食7西湖醋鱼\n    \n      食7龙井虾仁\n    \n      食7杭州酱鸭\n    \n      食7干炸响铃\n    \n      食7宋嫂鱼羹\n    \n      食7片儿川\n    \n      食7东坡肉\n    \n      食李鸿章杂烩\n    10\n      食12臭鳜鱼\n    \n      食12黄山炖鸽\n    \n      食12毛豆腐\n    \n      食12徽州红烧肉\n    \n      食12问政山笋\n    \n      食12刀板香\n    \n      食12徽州圆子\n    \n      食12火腿炖甲鱼\n    \n      食12糖醋鲤鱼\n    \n      食12葱烧海参\n    \n      食12九转大肠\n    \n      食12奶汤蒲菜\n    \n      食12四喜丸子\n    \n      食12锅塌豆腐\n    \n      食12把子肉\n    \n      食兰州牛肉面\n    3\n      食糌粑\n    \n      食南昌拌粉\n    10\n      食盐水鸭\n    10\n      食油焖大虾\n    \n      食12葱油拌面\n    \n      食12小笼包\n    \n      食12腌笃鲜\n    \n      食松鼠鳜鱼\n    10\n      食天津煎饼馃子\n    \n      食热干面\n    12\n      食海蛎煎\n    10\n      食肉夹馍\n    \n      食杨枝甘露\n    12\n      食毛氏红烧肉\n    12\n      食湘西外婆菜\n    \n      食酿皮\n    3\n      食10狮子头\n    \n      食10大煮干丝\n    \n      食10扬州炒饭\n    \n      食10文思豆腐\n    \n      食10蟹粉狮子头\n    \n      食手抓羊肉\n    3\n      食12东安子鸡\n    \n      食12永州血鸭\n    \n      食河南烩面\n    \n      食博山酥锅\n    12\n      食胡适一品锅\n    10\n      食双皮奶\n    12"
+    }
+  },
+  "province": {
+    "zoom": 6.6,
+    "level": "regional",
+    "catalogDishes": 103,
+    "catalogCities": 735,
+    "markers": 103,
+    "checkinMarkers": 0,
+    "visibleDishes": 21,
+    "visibleCheckins": 0,
+    "domDishes": 21,
+    "domCheckins": 0,
+    "visualStackNodes": 20,
+    "maxVisualStack": 9,
+    "first": {
+      "markerId": "fo-tiao-qiang@fuzhou",
+      "cityId": "fuzhou",
+      "visualStack": 9,
+      "countBadge": "9",
+      "transform": "matrix(1, 0, 0, 1, 4, -2)",
+      "rect": {
+        "x": 167,
+        "y": 384,
+        "w": 64,
+        "h": 64
+      },
+      "rawLatLng": {
+        "lat": 26.0745,
+        "lng": 119.2965
+      },
+      "catalogCoord": [
+        119.2965,
+        26.0745
+      ],
+      "catalogCity": "福州",
+      "transformed": {
+        "markerId": "fo-tiao-qiang@fuzhou",
+        "transform": "matrix(1, 0, 0, 1, 4, -2)",
+        "rawLatLng": {
+          "lat": 26.0745,
+          "lng": 119.2965
+        }
+      }
+    },
+    "labels": {
+      "footer": "",
+      "level": "食9佛跳墙\n    \n      食9荔枝肉\n    \n      食9醉排骨\n    \n      食9红糟鱼\n    \n      食9福建鱼丸\n    \n      食9鸡汤汆海蚌\n    \n      食9淡糟香螺片\n    \n      食9太极芋泥\n    \n      食9福州线面\n    \n      食9臭鳜鱼\n    \n      食9黄山炖鸽\n    \n      食9毛豆腐\n    \n      食9徽州红烧肉\n    \n      食9问政山笋\n    \n      食9刀板香\n    \n      食9徽州圆子\n    \n      食9火腿炖甲鱼\n    \n      食海蛎煎\n    \n      食胡适一品锅\n    9\n      食2雪菜大汤黄鱼\n    \n      食2黑芝麻汤圆"
+    }
+  },
+  "city": {
+    "zoom": 10.5,
+    "level": "city",
+    "catalogDishes": 103,
+    "catalogCities": 735,
+    "markers": 103,
+    "checkinMarkers": 0,
+    "visibleDishes": 9,
+    "visibleCheckins": 0,
+    "domDishes": 9,
+    "domCheckins": 0,
+    "visualStackNodes": 9,
+    "maxVisualStack": 9,
+    "first": {
+      "markerId": "fo-tiao-qiang@fuzhou",
+      "cityId": "fuzhou",
+      "visualStack": 9,
+      "countBadge": "9",
+      "transform": "matrix(1, 0, 0, 1, 2, -1)",
+      "rect": {
+        "x": 165,
+        "y": 384,
+        "w": 64,
+        "h": 64
+      },
+      "rawLatLng": {
+        "lat": 26.0745,
+        "lng": 119.2965
+      },
+      "catalogCoord": [
+        119.2965,
+        26.0745
+      ],
+      "catalogCity": "福州",
+      "transformed": {
+        "markerId": "fo-tiao-qiang@fuzhou",
+        "transform": "matrix(1, 0, 0, 1, 2, -1)",
+        "rawLatLng": {
+          "lat": 26.0745,
+          "lng": 119.2965
+        }
+      }
+    },
+    "labels": {
+      "footer": "",
+      "level": "食9佛跳墙\n    \n      食9荔枝肉\n    \n      食9醉排骨\n    \n      食9红糟鱼\n    \n      食9福建鱼丸\n    \n      食9鸡汤汆海蚌\n    \n      食9淡糟香螺片\n    \n      食9太极芋泥\n    \n      食9福州线面"
+    }
+  },
+  "street": {
+    "zoom": 16,
+    "level": "street",
+    "catalogDishes": 103,
+    "catalogCities": 735,
+    "markers": 103,
+    "checkinMarkers": 0,
+    "visibleDishes": 9,
+    "visibleCheckins": 0,
+    "domDishes": 9,
+    "domCheckins": 0,
+    "visualStackNodes": 9,
+    "maxVisualStack": 9,
+    "first": {
+      "markerId": "fo-tiao-qiang@fuzhou",
+      "cityId": "fuzhou",
+      "visualStack": 9,
+      "countBadge": "9",
+      "transform": "none",
+      "rect": {
+        "x": 163,
+        "y": 386,
+        "w": 64,
+        "h": 64
+      },
+      "rawLatLng": {
+        "lat": 26.0745,
+        "lng": 119.2965
+      },
+      "catalogCoord": [
+        119.2965,
+        26.0745
+      ],
+      "catalogCity": "福州",
+      "transformed": null
+    },
+    "labels": {
+      "footer": "",
+      "level": "食9佛跳墙\n    \n      食9荔枝肉\n    \n      食9醉排骨\n    \n      食9红糟鱼\n    \n      食9福建鱼丸\n    \n      食9鸡汤汆海蚌\n    \n      食9淡糟香螺片\n    \n      食9太极芋泥\n    \n      食9福州线面"
+    }
+  },
+  "coordProof": {
+    "checked": 103,
+    "mismatches": []
+  },
+  "results": {
+    "national": {
+      "zoom": 4,
+      "level": "national",
+      "catalogDishes": 103,
+      "catalogCities": 735,
+      "markers": 103,
+      "checkinMarkers": 0,
+      "visibleDishes": 97,
+      "visibleCheckins": 0,
+      "domDishes": 97,
+      "domCheckins": 0,
+      "visualStackNodes": 89,
+      "maxVisualStack": 12,
+      "first": {
+        "markerId": "aomen-putaodanta@aomen",
+        "cityId": "aomen",
+        "visualStack": 12,
+        "countBadge": "12",
+        "transform": "none",
+        "rect": {
+          "x": 269,
+          "y": 585,
+          "w": 64,
+          "h": 64
+        },
+        "rawLatLng": {
+          "lat": 22.1987,
+          "lng": 113.5439
+        },
+        "catalogCoord": [
+          113.5439,
+          22.1987
+        ],
+        "catalogCity": "澳门",
+        "transformed": {
+          "markerId": "beijing-kaoya@beijing",
+          "transform": "matrix(1, 0, 0, 1, 5, -3)",
+          "rawLatLng": {
+            "lat": 39.9042,
+            "lng": 116.4074
+          }
+        }
+      },
+      "labels": {
+        "footer": "",
+        "level": "北京天津河北山西内蒙古辽宁吉林黑龙江上海江苏浙江安徽福建江西山东河南湖北湖南广东广西海南重庆四川贵州云南西藏陕西甘肃青海宁夏新疆台湾香港澳门\n      食葡式蛋挞\n    12\n      食北京烤鸭\n    12\n      食驴肉火烧\n    12\n      食刀削面\n    12\n      食手把肉\n    \n      食桂林米粉\n    12\n      食文昌鸡\n    12\n      食酸汤鱼\n    12\n      食过桥米线\n    \n      食12剁椒鱼头\n    \n      食12小炒黄牛肉\n    \n      食12农家小炒肉\n    \n      食12辣椒炒肉\n    \n      食12腊味合蒸\n    \n      食12口味虾\n    \n      食12臭豆腐\n    \n      食11麻婆豆腐\n    \n      食11回锅肉\n    \n      食11宫保鸡丁\n    \n      食11鱼香肉丝\n    \n      食11夫妻肺片\n    \n      食11鱼香茄子\n    \n      食11水煮鱼\n    \n      食11重庆火锅\n    \n      食11辣子鸡\n    \n      食11酸菜鱼\n    \n      食11酸辣粉\n    \n      食德州扒鸡\n    12\n      食10佛跳墙\n    \n      食10荔枝肉\n    \n      食10醉排骨\n    \n      食10红糟鱼\n    \n      食10福建鱼丸\n    \n      食10鸡汤汆海蚌\n    \n      食10淡糟香螺片\n    \n      食10太极芋泥\n    \n      食10福州线面\n    \n      食12白切鸡\n    \n      食12广式烧鹅\n    \n      食12老火靓汤\n    \n      食12蜜汁叉烧\n    \n      食12虾饺\n    \n      食12干炒牛河\n    \n      食12腊味煲仔饭\n    \n      食12红豆沙\n    \n      食7西湖醋鱼\n    \n      食7龙井虾仁\n    \n      食7杭州酱鸭\n    \n      食7干炸响铃\n    \n      食7宋嫂鱼羹\n    \n      食7片儿川\n    \n      食7东坡肉\n    \n      食李鸿章杂烩\n    10\n      食12臭鳜鱼\n    \n      食12黄山炖鸽\n    \n      食12毛豆腐\n    \n      食12徽州红烧肉\n    \n      食12问政山笋\n    \n      食12刀板香\n    \n      食12徽州圆子\n    \n      食12火腿炖甲鱼\n    \n      食12糖醋鲤鱼\n    \n      食12葱烧海参\n    \n      食12九转大肠\n    \n      食12奶汤蒲菜\n    \n      食12四喜丸子\n    \n      食12锅塌豆腐\n    \n      食12把子肉\n    \n      食兰州牛肉面\n    3\n      食糌粑\n    \n      食南昌拌粉\n    10\n      食盐水鸭\n    10\n      食油焖大虾\n    \n      食12葱油拌面\n    \n      食12小笼包\n    \n      食12腌笃鲜\n    \n      食松鼠鳜鱼\n    10\n      食天津煎饼馃子\n    \n      食热干面\n    12\n      食海蛎煎\n    10\n      食肉夹馍\n    \n      食杨枝甘露\n    12\n      食毛氏红烧肉\n    12\n      食湘西外婆菜\n    \n      食酿皮\n    3\n      食10狮子头\n    \n      食10大煮干丝\n    \n      食10扬州炒饭\n    \n      食10文思豆腐\n    \n      食10蟹粉狮子头\n    \n      食手抓羊肉\n    3\n      食12东安子鸡\n    \n      食12永州血鸭\n    \n      食河南烩面\n    \n      食博山酥锅\n    12\n      食胡适一品锅\n    10\n      食双皮奶\n    12"
+      }
+    },
+    "province": {
+      "zoom": 6.6,
+      "level": "regional",
+      "catalogDishes": 103,
+      "catalogCities": 735,
+      "markers": 103,
+      "checkinMarkers": 0,
+      "visibleDishes": 21,
+      "visibleCheckins": 0,
+      "domDishes": 21,
+      "domCheckins": 0,
+      "visualStackNodes": 20,
+      "maxVisualStack": 9,
+      "first": {
+        "markerId": "fo-tiao-qiang@fuzhou",
+        "cityId": "fuzhou",
+        "visualStack": 9,
+        "countBadge": "9",
+        "transform": "matrix(1, 0, 0, 1, 4, -2)",
+        "rect": {
+          "x": 167,
+          "y": 384,
+          "w": 64,
+          "h": 64
+        },
+        "rawLatLng": {
+          "lat": 26.0745,
+          "lng": 119.2965
+        },
+        "catalogCoord": [
+          119.2965,
+          26.0745
+        ],
+        "catalogCity": "福州",
+        "transformed": {
+          "markerId": "fo-tiao-qiang@fuzhou",
+          "transform": "matrix(1, 0, 0, 1, 4, -2)",
+          "rawLatLng": {
+            "lat": 26.0745,
+            "lng": 119.2965
+          }
+        }
+      },
+      "labels": {
+        "footer": "",
+        "level": "食9佛跳墙\n    \n      食9荔枝肉\n    \n      食9醉排骨\n    \n      食9红糟鱼\n    \n      食9福建鱼丸\n    \n      食9鸡汤汆海蚌\n    \n      食9淡糟香螺片\n    \n      食9太极芋泥\n    \n      食9福州线面\n    \n      食9臭鳜鱼\n    \n      食9黄山炖鸽\n    \n      食9毛豆腐\n    \n      食9徽州红烧肉\n    \n      食9问政山笋\n    \n      食9刀板香\n    \n      食9徽州圆子\n    \n      食9火腿炖甲鱼\n    \n      食海蛎煎\n    \n      食胡适一品锅\n    9\n      食2雪菜大汤黄鱼\n    \n      食2黑芝麻汤圆"
+      }
+    },
+    "city": {
+      "zoom": 10.5,
+      "level": "city",
+      "catalogDishes": 103,
+      "catalogCities": 735,
+      "markers": 103,
+      "checkinMarkers": 0,
+      "visibleDishes": 9,
+      "visibleCheckins": 0,
+      "domDishes": 9,
+      "domCheckins": 0,
+      "visualStackNodes": 9,
+      "maxVisualStack": 9,
+      "first": {
+        "markerId": "fo-tiao-qiang@fuzhou",
+        "cityId": "fuzhou",
+        "visualStack": 9,
+        "countBadge": "9",
+        "transform": "matrix(1, 0, 0, 1, 2, -1)",
+        "rect": {
+          "x": 165,
+          "y": 384,
+          "w": 64,
+          "h": 64
+        },
+        "rawLatLng": {
+          "lat": 26.0745,
+          "lng": 119.2965
+        },
+        "catalogCoord": [
+          119.2965,
+          26.0745
+        ],
+        "catalogCity": "福州",
+        "transformed": {
+          "markerId": "fo-tiao-qiang@fuzhou",
+          "transform": "matrix(1, 0, 0, 1, 2, -1)",
+          "rawLatLng": {
+            "lat": 26.0745,
+            "lng": 119.2965
+          }
+        }
+      },
+      "labels": {
+        "footer": "",
+        "level": "食9佛跳墙\n    \n      食9荔枝肉\n    \n      食9醉排骨\n    \n      食9红糟鱼\n    \n      食9福建鱼丸\n    \n      食9鸡汤汆海蚌\n    \n      食9淡糟香螺片\n    \n      食9太极芋泥\n    \n      食9福州线面"
+      }
+    },
+    "street": {
+      "zoom": 16,
+      "level": "street",
+      "catalogDishes": 103,
+      "catalogCities": 735,
+      "markers": 103,
+      "checkinMarkers": 0,
+      "visibleDishes": 9,
+      "visibleCheckins": 0,
+      "domDishes": 9,
+      "domCheckins": 0,
+      "visualStackNodes": 9,
+      "maxVisualStack": 9,
+      "first": {
+        "markerId": "fo-tiao-qiang@fuzhou",
+        "cityId": "fuzhou",
+        "visualStack": 9,
+        "countBadge": "9",
+        "transform": "none",
+        "rect": {
+          "x": 163,
+          "y": 386,
+          "w": 64,
+          "h": 64
+        },
+        "rawLatLng": {
+          "lat": 26.0745,
+          "lng": 119.2965
+        },
+        "catalogCoord": [
+          119.2965,
+          26.0745
+        ],
+        "catalogCity": "福州",
+        "transformed": null
+      },
+      "labels": {
+        "footer": "",
+        "level": "食9佛跳墙\n    \n      食9荔枝肉\n    \n      食9醉排骨\n    \n      食9红糟鱼\n    \n      食9福建鱼丸\n    \n      食9鸡汤汆海蚌\n    \n      食9淡糟香螺片\n    \n      食9太极芋泥\n    \n      食9福州线面"
+      }
+    },
+    "click": {
+      "beforeClick": {
+        "dishId": "fo-tiao-qiang",
+        "count": 9,
+        "rawLatLng": null,
+        "transform": "none"
+      },
+      "sheet": {
+        "open": true,
+        "stackText": "这个视觉堆叠位置还有 8 道菜；原始经纬度未改，左右滑动切换，不会永久移动标记。",
+        "stackItems": 8,
+        "title": ""
+      }
+    }
+  }
+}

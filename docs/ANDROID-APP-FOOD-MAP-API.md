@@ -17,18 +17,22 @@
   "meta": {
     "dishTotal": 109,
     "mappedDishTotal": 103,
-    "mappedRelationTotal": 791,
-    "mappedCityTotal": 734,
+    "mappedRelationTotal": 103,
+    "mappedCityTotal": 46,
     "unmappedDishTotal": 6,
     "publicCheckinTotal": 1,
     "coverage": {
       "total": 732,
-      "covered": 44,
-      "regional": 688,
-      "pending": 0,
-      "displayable": 732,
+      "filled": 44,
+      "blank": 688,
       "coveredCitySpecific": 44,
-      "coveredRegional": 688
+      "regional": 0,
+      "pending": 688,
+      "displayable": 44,
+      "uniqueDishTotal": 103,
+      "representativeRelations": 103,
+      "representableCityTotal": 46,
+      "legacyExtras": 2
     }
   },
   "provinces": [{ "id": "510000", "name": "四川省", "shortName": "四川", "region": "西南" }],
@@ -54,10 +58,11 @@
 
 说明：
 
-- `dishTotal` 是图鉴菜品数；`mappedRelationTotal` 是“菜品 × 城市”的图片关联条目数，二者不能混用。
-- `markerId` 是地图图片实例的唯一键，格式 `dishId@cityId`。同一道省代表菜服务多个城市时，`id/dishId` 仍指向同一道菜，但 `markerId` 不同，避免图卡互相覆盖。
-- `coverageKind=city` 表示本城专属；`prefecture/province` 表示区域参考，详情必须显示“区域参考”，不能宣传为本城唯一发源地。
-- `cities[].coord` 为 `[longitude, latitude]`；`dishes[].cityId` 是唯一跳转依据。
+- `dishTotal` 是图鉴菜品数；`mappedRelationTotal` 是严格去重后的“菜品 × 城市”图片关联条目数，二者不能混用。
+- `markerId` 是地图图片实例的唯一键，格式 `dishId@cityId`。严格模式下每道菜只保留一个城市归属，因此不会再用同一道菜生成多个城市 `markerId`。
+- `coverageKind=city` 表示本城专属，严格模式下地图中的 103 条记录全部是 `city`；不再返回 `prefecture/province` 区域参考。
+- `cities[].coord` 为 `[longitude, latitude]`；`dishes[].cityId` 是唯一跳转依据。没有可靠本城菜的城市仍在 `cities` 中可搜索，但不会出现在 `dishes` 代表图里。
+- 688 个空白城市的完整名单见 [STRICT-CITY-REPRESENTATIVES.md](./STRICT-CITY-REPRESENTATIVES.md)。
 - 公开打卡数只统计 `visibility='public'` 且未软删除的记录。
 
 ## 2. 城市详情
@@ -238,7 +243,11 @@
 
 ### `GET /api/map/coverage`
 
-覆盖台账汇总；支持 `include=cities`、`status=covered|regional|pending`、`kind=city|prefecture|province|none`、`provinceAdcode`、`limit`。
+严格覆盖汇总；支持 `include=cities`、`status=filled|blank`、`kind=city|none`、`provinceAdcode`、`limit`。
+
+- `stats`：`total=732`、`filled=44`、`blank=688`、`regional=0`、`representativeRelations=103`、`uniqueDishTotal=103`。
+- `include=cities&status=blank` 返回空白城市和 `pendingReason`，不再返回区域 fallback 菜品。
+- 旧的 `status=covered|regional|pending` 查询已不再使用。
 
 ## 11. 数据库迁移
 
@@ -272,5 +281,5 @@ CREATE TABLE IF NOT EXISTS checkin_photos (
 
 - 地图 GeoJSON 来自公开数据源，**没有审图号**；正式上架前必须替换为合规标准地图，代码层不声称已满足审图要求。
 - 高德栅格瓦片当前为内测接入；正式上架前必须取得底图授权或替换为有审图号的标准底图。
-- 44 城有城市专属菜，688 城是明确标注的区域参考；区域参考不是“本城专属发源菜”。
+- 44 城有可核实的本城专属代表菜；688 城没有可靠本城数据，保持空白。严格模式不使用区域 fallback 填充，普通菜品图鉴仍保留 109 道菜。
 - 没有餐厅、评分或热度数据；不编造门店坐标。

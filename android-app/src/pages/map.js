@@ -414,8 +414,8 @@ export default {
       if (!meta) return;
       dataNote.innerHTML = html`
         ${meta.coverage
-          ? html`<span>${meta.coverage.displayable || meta.mappedCityTotal || 0}/${meta.coverage.total} 城有代表图</span>
-              <span>${meta.coverage.coveredCitySpecific || 0} 城专属 · ${meta.coverage.regional || 0} 城区域参考</span>`
+          ? html`<span>${meta.coverage.filled || meta.coverage.coveredCitySpecific || 0}/${meta.coverage.total} 城有唯一城市代表菜</span>
+              <span>${meta.coverage.blank || meta.coverage.pending || 0} 城留白 · ${meta.coverage.uniqueDishTotal || 0} 道唯一代表</span>`
           : html`<span>${meta.mappedDishTotal}/${meta.dishTotal} 道菜有城市归属</span>`}
         <span>未上图 ${meta.unmappedDishTotal} 道</span>
         <button type="button" data-map-about>数据说明</button>
@@ -427,7 +427,7 @@ export default {
             <div class="map-about">
               <p>${meta.mappingRule}</p>
               ${meta.coverage
-                ? html`<p>全国口径：${meta.coverage.total} 个直辖市/地级行政区/县级市/特别行政区中，${meta.coverage.coveredCitySpecific} 城有可核实的城市专属代表菜；${meta.coverage.regional || 0} 城使用所属地级市或省份代表菜，并明确标注为区域参考；${meta.coverage.pending || 0} 城暂无可展示来源。</p>`
+                ? html`<p>严格口径：${meta.coverage.total} 个直辖市/地级行政区/县级市/特别行政区中，${meta.coverage.filled || meta.coverage.coveredCitySpecific} 城有可核实的本城专属代表菜；${meta.coverage.blank || meta.coverage.pending || 0} 城没有可靠本城来源，保持空白，不使用所属地级市/省份代表菜填充。普通菜品图鉴仍完整保留。</p>`
                 : ''}
               ${meta.coverageMeta?.disclaimer ? html`<p class="map-about__muted">${meta.coverageMeta.disclaimer}</p>` : ''}
               <p>${meta.cityCoordNote || '城市坐标是城市中心附近，用于地图锚点，不是餐厅位置。'}</p>
@@ -490,8 +490,10 @@ export default {
             toast(`${name} · 正在展开`, 'info', 1200);
           },
           onCity: (cityId) => selectCity(cityId),
-          onDish: (dishId, dish, samePosition) => openDishPreview(dishId, dish, samePosition),
-          onCheckin: (entry, samePosition) => openCheckinPreview(entry, samePosition),
+          onDish: (dishId, dish, samePosition, stackCheckins) =>
+            openDishPreview(dishId, dish, samePosition, stackCheckins),
+          onCheckin: (entry, samePosition, stackDishes) =>
+            openCheckinPreview(entry, samePosition, stackDishes),
           onView: updateLevel,
           colorForCategory
         });
@@ -625,14 +627,20 @@ export default {
       });
     }
 
-    function openDishPreview(dishId, dish = null, samePosition = []) {
+    function openDishPreview(dishId, dish = null, samePosition = [], stackCheckins = []) {
       const item = dish || state.catalog?.dishes?.find((entry) => entry.id === dishId);
       if (!item) return;
       const stack = Array.isArray(samePosition) ? samePosition : [];
       const overlaps = stack.filter((entry) => entry.id !== item.id);
       const coord = Array.isArray(item.coord) ? item.coord : [];
-      const mixedCheckins =
-        coord.length >= 2 ? checkinEntriesAt(coord[0], coord[1], item.cityId) : [];
+      const mergedCheckins = new Map();
+      for (const entry of [
+        ...(Array.isArray(stackCheckins) ? stackCheckins : []),
+        ...(coord.length >= 2 ? checkinEntriesAt(coord[0], coord[1], item.cityId) : [])
+      ]) {
+        if (entry?.key) mergedCheckins.set(entry.key, entry);
+      }
+      const mixedCheckins = [...mergedCheckins.values()];
       const tastes = (item.tasteNames || []).slice(0, 3).join(' · ');
       const coverageLabel =
         item.coverageKind === 'city'
@@ -660,13 +668,13 @@ export default {
               ${tastes ? html`<p class="map-dish-preview__tastes">${tastes}</p>` : ''}
               ${overlaps.length
                 ? html`<div class="map-dish-preview__stack">
-                    <p class="map-about__muted">同一坐标还有 ${overlaps.length} 道菜，位置重叠；左右滑动切换，不移动地图标记。</p>
+                    <p class="map-about__muted">这个视觉堆叠位置还有 ${overlaps.length} 道菜；原始经纬度未改，左右滑动切换，不会永久移动标记。</p>
                     <div class="map-dish-list map-dish-list--swipe">
                       ${overlaps.map(
                         (entry) => html`
                           <button type="button" class="map-dish-list__item" data-stack-dish="${entry.id}">
                             ${image(entry.image, entry.name, { name: entry.name, className: 'map-dish-list__img' })}
-                            <span><strong>${entry.name}</strong><small>${entry.cuisineName || '中国菜'}</small></span>
+                            <span><strong>${entry.name}</strong><small>${entry.cityName || ''} · ${entry.cuisineName || '中国菜'}</small></span>
                             ${icon('chevronRight')}
                           </button>
                         `
@@ -676,7 +684,7 @@ export default {
                 : ''}
               ${mixedCheckins.length
                 ? html`<div class="map-dish-preview__stack">
-                    <p class="map-about__muted">同一位置还有 ${mixedCheckins.length} 条公开打卡；标记保持原位，左右滑动或点击切换：</p>
+                    <p class="map-about__muted">这个视觉堆叠位置还有 ${mixedCheckins.length} 条公开打卡；标记保持原始坐标，左右滑动或点击切换：</p>
                     <div class="map-checkin-list map-checkin-list--swipe">
                       ${mixedCheckins.map(
                         (entry) => html`
@@ -727,7 +735,7 @@ export default {
       void sheet;
     }
 
-    function openCheckinPreview(entry, samePosition = []) {
+    function openCheckinPreview(entry, samePosition = [], stackDishes = []) {
       const checkin = entry?.checkin || entry;
       if (!checkin?.id) return;
       const currentPhoto = entry?.photo || checkin.photos?.[0] || '';
@@ -754,12 +762,19 @@ export default {
       const overlaps = stack.filter(
         (item) => !(item.checkin.id === checkin.id && item.photo === currentPhoto)
       );
-      const mixedDishes = dishesAt(
-        checkin.mapLng,
-        checkin.mapLat,
-        checkin.cityId,
-        checkin.locationPrecision !== 'exact'
-      );
+      const mixedDishMap = new Map();
+      for (const item of [
+        ...(Array.isArray(stackDishes) ? stackDishes : []),
+        ...dishesAt(
+          checkin.mapLng,
+          checkin.mapLat,
+          checkin.cityId,
+          checkin.locationPrecision !== 'exact'
+        )
+      ]) {
+        if (item?.id) mixedDishMap.set(item.id, item);
+      }
+      const mixedDishes = [...mixedDishMap.values()];
       const approx = checkin.locationPrecision !== 'exact';
       const postActive = Boolean(checkin.postId && !checkin.postDeleted);
       const dishName = checkin.dish?.name || '';
@@ -792,7 +807,7 @@ export default {
               <p class="map-checkin-preview__note">${approx ? '这条打卡没有公开精确坐标，地图只显示到城市中心。' : '位置来自打卡保存的坐标；不会根据照片内容推断地点。'}</p>
               ${overlaps.length
                 ? html`<div class="map-checkin-preview__stack">
-                    <p class="map-about__muted">同一位置还有 ${overlaps.length} 张打卡照片。标记保持原位、不自动错开，左右滑动或点击切换：</p>
+                    <p class="map-about__muted">这个视觉堆叠位置还有 ${overlaps.length} 张打卡照片；标记保持原始坐标，左右滑动或点击切换：</p>
                     <div class="map-checkin-list map-checkin-list--swipe">
                       ${overlaps.map(
                         (item) => html`
@@ -810,7 +825,7 @@ export default {
                 : ''}
               ${mixedDishes.length
                 ? html`<div class="map-checkin-preview__stack">
-                    <p class="map-about__muted">同一位置还有 ${mixedDishes.length} 道城市代表菜；图片标记保持原位，点选查看：</p>
+                    <p class="map-about__muted">这个视觉堆叠位置还有 ${mixedDishes.length} 道城市代表菜；图片标记保持原始坐标，点选查看：</p>
                     <div class="map-dish-list map-dish-list--swipe">
                       ${mixedDishes.map(
                         (entry) => html`

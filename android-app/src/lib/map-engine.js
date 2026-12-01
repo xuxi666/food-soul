@@ -29,6 +29,12 @@ const MAP_MARKER_ANCHOR_Y = MAP_MARKER_HEIGHT;
 const MAP_MARKER_ICON_SIZE = [MAP_MARKER_SIZE, MAP_MARKER_HEIGHT];
 const MAP_MARKER_ICON_ANCHOR = [MAP_MARKER_ANCHOR_X, MAP_MARKER_ANCHOR_Y];
 
+// 视觉堆叠的屏幕距离阈值随 zoom 连续缩小；原始 LatLng 从不改写。
+// 全国约 50px、省级约 38px、城市约 28px、街道约 10px，街道不再做视觉偏移。
+const VISUAL_STACK_MIN_RADIUS = 10;
+const VISUAL_STACK_MAX_RADIUS = 50;
+const VISUAL_STACK_ZOOM_MAX = 14;
+
 function markerFallback(symbol, className = '') {
   return `<span class="map-marker-fallback ${className}" aria-hidden="true">${symbol}</span>`;
 }
@@ -141,6 +147,10 @@ export class ChinaMap {
     this.dishStackByKey = new Map();
     this.dishGroup = null;
     this.selectedDishId = '';
+    // 仅用于屏幕视觉层叠：id -> { dishes, checkins, items, z }；不写回坐标。
+    this.visualStackByDishId = new Map();
+    this.visualStackByCheckinKey = new Map();
+    this.visualZByItemKey = new Map();
     // 打卡照片是独立图层：与城市代表菜共用底图，但数据、标记和筛选完全分开。
     this.checkinGroup = null;
     this.checkinMarkerByKey = new Map();
@@ -152,6 +162,7 @@ export class ChinaMap {
     this.height = 0;
     this.geoLoaded = false;
     this.viewFrame = 0;
+    this.visualFrame = 0;
     this.tileWarning = null;
     this.attribution = null;
     this.resizeObserver = null;
@@ -216,6 +227,8 @@ export class ChinaMap {
 
     this.userLayer = L.layerGroup().addTo(this.map);
     this.map.on('move zoom resize', () => this.scheduleView());
+    // 缩放过程中只重算视觉层叠位置，不增删图层、不改 LatLng；避免整张地图重建。
+    this.map.on('zoom', () => this.scheduleVisualStacks());
     this.map.on('zoomend moveend', () => this.updateZoomLayers());
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -572,32 +585,24 @@ export class ChinaMap {
   }
 
   /**
-   * 全国层级：每个省只保留一张最高优先级的代表图，但不再为了“无重叠”而把
-   * 整省隐藏。64px 图卡在手机上确实会在东部自然叠压；这里允许重叠，位置仍是
-   * 城市真实坐标，不聚合、不偏移、不删除数据。放大到省级/城市级后，每城代表
-   * 图会按各自真实坐标重新出现。
+   * 所有层级都把当前视野内的严格代表菜交给视觉堆叠层。
+   *
+   * 不再是“全国每省一张、省级每城一张”的硬筛选：全国也保留所有唯一代表，
+   * 由屏幕距离决定哪些图片叠成一叠；放大后同一批 marker 按原始 LatLng 散开。
+   * 坐标不改、记录不合并，隐藏记录仍保留在 catalog / marker map 中。
    */
   selectNationalDishes(bounds) {
     const selectedIds = new Set();
-    for (const [provinceKey, dishId] of this.provinceRepDishId) {
-      const position = this.dishPositionById.get(dishId);
-      if (!position || !bounds.contains([position.lat, position.lng])) continue;
-      selectedIds.add(dishId);
+    for (const [dishId, position] of this.dishPositionById) {
+      if (bounds.contains([position.lat, position.lng])) selectedIds.add(dishId);
     }
     return selectedIds;
   }
 
   visibleDishIdsForLevel(level, bounds) {
+    // 全国/省级/城市/街道的差异由视觉堆叠半径和打卡图层控制；
+    // 代表菜本身不因 zoom 被删掉，避免缩小时数据消失。
     const ids = new Set();
-    if (level === 'national') return this.selectNationalDishes(bounds);
-    if (level === 'regional') {
-      for (const dishId of this.cityRepDishId.values()) {
-        const position = this.dishPositionById.get(dishId);
-        if (position && bounds.contains([position.lat, position.lng])) ids.add(dishId);
-      }
-      return ids;
-    }
-    // 城市与街道层级才显示当前视野内全部菜品；坐标仍完全来自原始记录。
     for (const [dishId, position] of this.dishPositionById) {
       if (bounds.contains([position.lat, position.lng])) ids.add(dishId);
     }
@@ -626,20 +631,203 @@ export class ChinaMap {
     }
   }
 
+  /** 视觉堆叠半径：随 zoom 连续缩小，14 级后只保留真实同位重叠。 */
+  visualStackRadius() {
+    const zoom = Number(this.map?.getZoom?.() ?? 4);
+    const scale = clamp((VISUAL_STACK_ZOOM_MAX - zoom) / (VISUAL_STACK_ZOOM_MAX - 4), 0, 1);
+    return VISUAL_STACK_MIN_RADIUS + (VISUAL_STACK_MAX_RADIUS - VISUAL_STACK_MIN_RADIUS) * scale;
+  }
+
+  visualStackOffset(rank, count) {
+    if (count < 2) return { x: 0, y: 0 };
+    const zoom = Number(this.map?.getZoom?.() ?? 4);
+    const scale = clamp((VISUAL_STACK_ZOOM_MAX - zoom) / (VISUAL_STACK_ZOOM_MAX - 4), 0, 1);
+    const step = Math.round(scale * 5);
+    if (!step) return { x: 0, y: 0 };
+    const index = Math.min(rank, 7);
+    return { x: index * step, y: -index * Math.max(1, Math.round(step * 0.6)) };
+  }
+
+  setStackBadge(node, count, kind) {
+    if (!node) return;
+    const selector = kind === 'checkin' ? '.map-checkin-marker__count' : '.map-dish-marker__count';
+    let badge = node.querySelector(selector);
+    if (Number(count) <= 1) {
+      if (badge) badge.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = kind === 'checkin' ? 'map-checkin-marker__count' : 'map-dish-marker__count';
+      node.appendChild(badge);
+    }
+    badge.textContent = String(Number(count));
+    badge.title = kind === 'checkin' ? `视觉堆叠 ${Number(count)} 张打卡照片` : `视觉堆叠 ${Number(count)} 道菜`;
+    badge.setAttribute('aria-label', badge.title);
+  }
+
+  resetVisualStackItem(item) {
+    const node = item?.node;
+    if (!node) return;
+    node.style.transform = '';
+    node.style.willChange = '';
+    node.classList.remove('is-visually-stacked');
+    node.removeAttribute('data-visual-stack');
+    this.setStackBadge(node, item.relatedCount, item.kind);
+  }
+
+  /**
+   * 只计算“屏幕上靠得多近”，不修改 marker.getLatLng()。
+   * 同一组图仍保留各自原始坐标、各自 DOM、各自点击目标和各自详情。
+   */
+  applyVisualStacks(level = 'national') {
+    if (!this.map) return;
+    this.visualStackByDishId.clear();
+    this.visualStackByCheckinKey.clear();
+    this.visualZByItemKey.clear();
+
+    const items = [];
+    for (const dishId of this.visibleDishIds || []) {
+      const marker = this.dishMarkerById.get(dishId);
+      const point = marker?.getLatLng?.();
+      if (!marker || !point) continue;
+      items.push({
+        kind: 'dish',
+        id: dishId,
+        itemKey: `dish:${dishId}`,
+        marker,
+        point: this.map.latLngToContainerPoint(point),
+        coordKey: `${point.lat.toFixed(6)},${point.lng.toFixed(6)}`,
+        dish: this.catalogDishesById.get(dishId) || marker.options?.dish,
+        relatedCount: Number(marker.options?.relatedCount) || 1,
+        node: marker.getElement()?.querySelector?.('.map-dish-marker') || null
+      });
+    }
+    for (const key of this.visibleCheckinKeys || []) {
+      const marker = this.checkinMarkerByKey.get(key);
+      const point = marker?.getLatLng?.();
+      if (!marker || !point) continue;
+      items.push({
+        kind: 'checkin',
+        id: key,
+        itemKey: `checkin:${key}`,
+        marker,
+        point: this.map.latLngToContainerPoint(point),
+        coordKey: `${point.lat.toFixed(6)},${point.lng.toFixed(6)}`,
+        checkinEntry: marker.options?.checkinEntry,
+        relatedCount: Number(marker.options?.relatedCount) || 1,
+        node: marker.getElement()?.querySelector?.('.map-checkin-marker') || null
+      });
+    }
+
+    for (const item of items) this.resetVisualStackItem(item);
+
+    const radius = this.visualStackRadius();
+    // 先按真实坐标做“同位组”，保证同一城市中心的全部记录永远在同一组；
+    // 再只在组锚点 radius 内合并邻近组，且限制合并后的视觉数量。
+    // 不用并查集链式扩张，避免全国视图把 70 多张图吸成一个巨堆。
+    const exactGroups = new Map();
+    for (const item of items) {
+      const group = exactGroups.get(item.coordKey) || [];
+      group.push(item);
+      exactGroups.set(item.coordKey, group);
+    }
+    const exactGroupList = [...exactGroups.values()].sort((a, b) => {
+      const aSelected = a.some((item) => (item.kind === 'dish' && item.id === this.selectedDishId) || (item.kind === 'checkin' && item.id === this.selectedCheckinKey));
+      const bSelected = b.some((item) => (item.kind === 'dish' && item.id === this.selectedDishId) || (item.kind === 'checkin' && item.id === this.selectedCheckinKey));
+      if (aSelected !== bSelected) return aSelected ? -1 : 1;
+      return a[0].itemKey.localeCompare(b[0].itemKey);
+    });
+    const maxVisualGroupSize = 12;
+    const groups = [];
+    for (const exactGroup of exactGroupList) {
+      const anchor = exactGroup[0].point;
+      let best = null;
+      let bestDistance = Infinity;
+      for (const group of groups) {
+        if (group.items.length + exactGroup.length > maxVisualGroupSize) continue;
+        const dx = anchor.x - group.anchor.x;
+        const dy = anchor.y - group.anchor.y;
+        const distance = dx * dx + dy * dy;
+        if (distance <= radius * radius && distance < bestDistance) {
+          best = group;
+          bestDistance = distance;
+        }
+      }
+      if (best) {
+        best.items.push(...exactGroup);
+      } else {
+        groups.push({ anchor, items: exactGroup.slice() });
+      }
+    }
+
+    for (const visualGroup of groups) {
+      const group = visualGroup.items;
+      if (group.length < 2) continue;
+      const ordered = group.slice().sort((a, b) => {
+        const aSelected = (a.kind === 'dish' && a.id === this.selectedDishId) || (a.kind === 'checkin' && a.id === this.selectedCheckinKey);
+        const bSelected = (b.kind === 'dish' && b.id === this.selectedDishId) || (b.kind === 'checkin' && b.id === this.selectedCheckinKey);
+        if (aSelected !== bSelected) return aSelected ? -1 : 1;
+        return a.itemKey.localeCompare(b.itemKey);
+      });
+      const dishes = ordered.filter((item) => item.kind === 'dish').map((item) => item.dish).filter(Boolean);
+      const checkins = ordered.filter((item) => item.kind === 'checkin').map((item) => item.checkinEntry).filter(Boolean);
+      ordered.forEach((item, rank) => {
+        const offset = this.visualStackOffset(rank, ordered.length);
+        if (item.node) {
+          item.node.style.transform = offset.x || offset.y ? `translate3d(${offset.x}px, ${offset.y}px, 0)` : '';
+          item.node.style.willChange = offset.x || offset.y ? 'transform' : '';
+          item.node.classList.toggle('is-visually-stacked', ordered.length > 1);
+          item.node.dataset.visualStack = String(ordered.length);
+          this.setStackBadge(item.node, ordered.length, item.kind);
+        }
+        const z = 300 + (ordered.length - rank) * 5;
+        item.marker.setZIndexOffset(z);
+        this.visualZByItemKey.set(item.itemKey, z);
+        const stack = { dishes, checkins, items: ordered, count: ordered.length };
+        if (item.kind === 'dish') this.visualStackByDishId.set(item.id, stack);
+        else this.visualStackByCheckinKey.set(item.id, stack);
+      });
+    }
+
+    // 单张图也记录自己的 stack，方便点击路径统一读取；不产生视觉偏移。
+    for (const item of items) {
+      if (this.visualZByItemKey.has(item.itemKey)) continue;
+      const stack = {
+        dishes: item.kind === 'dish' ? [item.dish].filter(Boolean) : [],
+        checkins: item.kind === 'checkin' ? [item.checkinEntry].filter(Boolean) : [],
+        items: [item],
+        count: 1
+      };
+      if (item.kind === 'dish') this.visualStackByDishId.set(item.id, stack);
+      else this.visualStackByCheckinKey.set(item.id, stack);
+    }
+  }
+
+  scheduleVisualStacks() {
+    if (this.visualFrame) return;
+    this.visualFrame = requestAnimationFrame(() => {
+      this.visualFrame = 0;
+      if (!this.map) return;
+      this.applyVisualStacks(levelForZoom(this.map.getZoom()));
+      this.refreshMarkerSelection();
+    });
+  }
+
   /**
    * marker 被移出再放回时，DOM 会重新按 icon 模板渲染；这里补回当前选中态，
-   * 避免放大/缩小后已选图卡失去描边。
+   * 避免放大/缩小后已选图卡失去描边。视觉堆叠的 z-index 也在这里保留。
    */
   refreshMarkerSelection() {
     for (const [id, marker] of this.dishMarkerById) {
       const node = marker.getElement()?.querySelector?.('.map-dish-marker');
       if (node) node.classList.toggle('is-selected', id === this.selectedDishId);
-      marker.setZIndexOffset(id === this.selectedDishId ? 900 : 0);
+      marker.setZIndexOffset(id === this.selectedDishId ? 900 : this.visualZByItemKey.get(`dish:${id}`) || 0);
     }
     for (const [id, marker] of this.checkinMarkerByKey) {
       const node = marker.getElement()?.querySelector?.('.map-checkin-marker');
       if (node) node.classList.toggle('is-selected', id === this.selectedCheckinKey);
-      marker.setZIndexOffset(id === this.selectedCheckinKey ? 920 : 0);
+      marker.setZIndexOffset(id === this.selectedCheckinKey ? 920 : this.visualZByItemKey.get(`checkin:${id}`) || 0);
     }
   }
 
@@ -658,6 +846,7 @@ export class ChinaMap {
     this.syncMarkerVisibility(this.checkinGroup, this.checkinMarkerByKey, checkinKeys);
     this.visibleDishIds = dishIds;
     this.visibleCheckinKeys = checkinKeys;
+    this.applyVisualStacks(level);
     this.refreshMarkerSelection();
   }
 
@@ -724,10 +913,15 @@ export class ChinaMap {
       marker.options.dish = dish;
       marker.options.markerId = markerId;
       marker.options.positionKey = position.key;
+      marker.options.relatedCount = relatedCount;
       marker.on('click', () => {
-        const samePosition = this.dishStackByKey.get(position.key) || [dish];
+        const visual = this.visualStackByDishId.get(markerId);
+        const samePosition = visual?.dishes?.length
+          ? visual.dishes
+          : this.dishStackByKey.get(position.key) || [dish];
+        const stackCheckins = visual?.checkins || [];
         this.selectDish(markerId);
-        this.onDish(dish.id, dish, samePosition);
+        this.onDish(dish.id, dish, samePosition, stackCheckins);
       });
       this.dishMarkerById.set(markerId, marker);
       // 先不挂载，交给 updateVisibleMarkers 只把当前层级需要的图卡放进 DOM。
@@ -788,10 +982,15 @@ export class ChinaMap {
       marker.options.checkin = entry.checkin;
       marker.options.checkinEntry = entry;
       marker.options.positionKey = entry.positionKey;
+      marker.options.relatedCount = relatedCount;
       marker.on('click', () => {
-        const samePosition = this.checkinStackByKey.get(entry.positionKey) || [entry];
+        const visual = this.visualStackByCheckinKey.get(entry.key);
+        const samePosition = visual?.checkins?.length
+          ? visual.checkins
+          : this.checkinStackByKey.get(entry.positionKey) || [entry];
+        const stackDishes = visual?.dishes || [];
         this.selectCheckin(entry.key);
-        this.onCheckin(entry, samePosition);
+        this.onCheckin(entry, samePosition, stackDishes);
       });
       this.checkinMarkerByKey.set(entry.key, marker);
       // 与菜品图卡一样，只在当前缩放/视野需要时挂载，避免一次性加载所有照片。
@@ -862,7 +1061,7 @@ export class ChinaMap {
     for (const [id, marker] of this.checkinMarkerByKey) {
       const node = marker.getElement()?.querySelector?.('.map-checkin-marker');
       if (node) node.classList.toggle('is-selected', id === this.selectedCheckinKey);
-      marker.setZIndexOffset(id === this.selectedCheckinKey ? 920 : 0);
+      marker.setZIndexOffset(id === this.selectedCheckinKey ? 920 : this.visualZByItemKey.get(`checkin:${id}`) || 0);
     }
     if (this.selectedCheckinKey && this.selectedDishId) this.selectDish('');
   }
@@ -879,14 +1078,14 @@ export class ChinaMap {
     for (const [id, marker] of this.dishMarkerById) {
       const node = marker.getElement()?.querySelector?.('.map-dish-marker');
       if (node) node.classList.toggle('is-selected', id === this.selectedDishId);
-      marker.setZIndexOffset(id === this.selectedDishId ? 900 : 0);
+      marker.setZIndexOffset(id === this.selectedDishId ? 900 : this.visualZByItemKey.get(`dish:${id}`) || 0);
     }
     // 菜品与打卡是两个来源；选中其一时清掉另一来源的高亮，避免两个图卡同时发红。
     if (this.selectedDishId && this.selectedCheckinKey) {
       this.selectedCheckinKey = '';
-      for (const [, marker] of this.checkinMarkerByKey) {
+      for (const [id, marker] of this.checkinMarkerByKey) {
         marker.getElement()?.querySelector?.('.map-checkin-marker')?.classList.remove('is-selected');
-        marker.setZIndexOffset(0);
+        marker.setZIndexOffset(this.visualZByItemKey.get(`checkin:${id}`) || 0);
       }
     }
   }
