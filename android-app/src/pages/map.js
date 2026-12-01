@@ -580,11 +580,59 @@ export default {
       }
     }
 
+    function sameMapPoint(aLng, aLat, bLng, bLat) {
+      const lng = Number(aLng);
+      const lat = Number(aLat);
+      const bLngN = Number(bLng);
+      const bLatN = Number(bLat);
+      return (
+        Number.isFinite(lng) &&
+        Number.isFinite(lat) &&
+        Number.isFinite(bLngN) &&
+        Number.isFinite(bLatN) &&
+        Math.abs(lng - bLngN) <= 0.00005 &&
+        Math.abs(lat - bLatN) <= 0.00005
+      );
+    }
+
+    function checkinEntriesAt(lng, lat, cityId = '') {
+      return state.checkins
+        .filter(
+          (checkin) =>
+            sameMapPoint(lng, lat, checkin.mapLng, checkin.mapLat) ||
+            // 城市级打卡只公开到城市中心，和服务端菜品城市锚点可能差几百米；
+            // 二者都明确标为“大致位置”时才按同城合并，精确打卡仍必须同坐标。
+            (cityId &&
+              checkin.locationPrecision !== 'exact' &&
+              String(checkin.cityId || '') === String(cityId))
+        )
+        .flatMap((checkin) => {
+          const photos = Array.isArray(checkin.photos) ? checkin.photos.filter(Boolean) : [];
+          return (photos.length ? photos : ['']).map((photo, photoIndex) => ({
+            checkin,
+            photo,
+            photoIndex,
+            key: `${checkin.id}:${photoIndex}`
+          }));
+        });
+    }
+
+    function dishesAt(lng, lat, cityId = '', approx = false) {
+      return (state.catalog?.dishes || []).filter((entry) => {
+        if (!Array.isArray(entry.coord)) return false;
+        if (sameMapPoint(lng, lat, entry.coord[0], entry.coord[1])) return true;
+        return Boolean(approx && cityId && String(entry.cityId || '') === String(cityId));
+      });
+    }
+
     function openDishPreview(dishId, dish = null, samePosition = []) {
       const item = dish || state.catalog?.dishes?.find((entry) => entry.id === dishId);
       if (!item) return;
       const stack = Array.isArray(samePosition) ? samePosition : [];
       const overlaps = stack.filter((entry) => entry.id !== item.id);
+      const coord = Array.isArray(item.coord) ? item.coord : [];
+      const mixedCheckins =
+        coord.length >= 2 ? checkinEntriesAt(coord[0], coord[1], item.cityId) : [];
       const tastes = (item.tasteNames || []).slice(0, 3).join(' · ');
       const coverageLabel =
         item.coverageKind === 'city'
@@ -626,6 +674,24 @@ export default {
                     </div>
                   </div>`
                 : ''}
+              ${mixedCheckins.length
+                ? html`<div class="map-dish-preview__stack">
+                    <p class="map-about__muted">同一位置还有 ${mixedCheckins.length} 条公开打卡；标记保持原位，左右滑动或点击切换：</p>
+                    <div class="map-checkin-list map-checkin-list--swipe">
+                      ${mixedCheckins.map(
+                        (entry) => html`
+                          <button type="button" class="map-checkin-list__item" data-mixed-checkin="${entry.key}">
+                            ${entry.photo
+                              ? image(entry.photo, '打卡照片', { name: '打卡照片', className: 'map-checkin-list__img' })
+                              : html`<span class="map-checkin-list__img map-checkin-list__img--empty">${icon('camera')}</span>`}
+                            <span><strong>${entry.checkin.author?.name || '食客'}${entry.checkin.dish?.name ? ` · ${entry.checkin.dish.name}` : ''}</strong><small>${formatTime(entry.checkin.createdAt)} · ${entry.checkin.locationPrecision === 'exact' ? '精确位置' : '大致位置'}</small></span>
+                            ${icon('chevronRight')}
+                          </button>
+                        `
+                      )}
+                    </div>
+                  </div>`
+                : ''}
               <div class="sheet-actions">
                 <button class="btn btn--primary" type="button" data-dish-detail="${item.dishId || item.id}">查看菜品详情</button>
                 <button class="btn btn--ghost" type="button" data-sheet-close>继续看地图</button>
@@ -645,6 +711,15 @@ export default {
               map?.selectDish(next.markerId || next.id);
               close();
               openDishPreview(next.id, next, stack);
+            });
+          });
+          qsa('[data-mixed-checkin]', sheetRoot).forEach((button) => {
+            button.addEventListener('click', () => {
+              const next = mixedCheckins.find((entry) => entry.key === button.dataset.mixedCheckin);
+              if (!next) return;
+              map?.selectCheckin(next.key);
+              close();
+              openCheckinPreview(next, mixedCheckins);
             });
           });
         }
@@ -678,6 +753,12 @@ export default {
       }
       const overlaps = stack.filter(
         (item) => !(item.checkin.id === checkin.id && item.photo === currentPhoto)
+      );
+      const mixedDishes = dishesAt(
+        checkin.mapLng,
+        checkin.mapLat,
+        checkin.cityId,
+        checkin.locationPrecision !== 'exact'
       );
       const approx = checkin.locationPrecision !== 'exact';
       const postActive = Boolean(checkin.postId && !checkin.postDeleted);
@@ -727,6 +808,22 @@ export default {
                     </div>
                   </div>`
                 : ''}
+              ${mixedDishes.length
+                ? html`<div class="map-checkin-preview__stack">
+                    <p class="map-about__muted">同一位置还有 ${mixedDishes.length} 道城市代表菜；图片标记保持原位，点选查看：</p>
+                    <div class="map-dish-list map-dish-list--swipe">
+                      ${mixedDishes.map(
+                        (entry) => html`
+                          <button type="button" class="map-dish-list__item" data-mixed-dish="${entry.markerId || entry.id}">
+                            ${image(entry.image, entry.name, { name: entry.name, className: 'map-dish-list__img' })}
+                            <span><strong>${entry.name}</strong><small>${entry.cityName || ''} · ${entry.coverageKind && entry.coverageKind !== 'city' ? '区域参考' : entry.cuisineName || '中国菜'}</small></span>
+                            ${icon('chevronRight')}
+                          </button>
+                        `
+                      )}
+                    </div>
+                  </div>`
+                : ''}
               <div class="sheet-actions">
                 <button class="btn btn--primary" type="button" data-checkin-detail="${checkin.id}">查看打卡详情</button>
                 ${postActive
@@ -753,6 +850,17 @@ export default {
               map?.selectCheckin(next.key);
               close();
               openCheckinPreview(next, stack);
+            });
+          });
+          qsa('[data-mixed-dish]', sheetRoot).forEach((button) => {
+            button.addEventListener('click', () => {
+              const next = mixedDishes.find(
+                (entry) => (entry.markerId || entry.id) === button.dataset.mixedDish
+              );
+              if (!next) return;
+              map?.selectDish(next.markerId || next.id);
+              close();
+              openDishPreview(next.id, next, dishesAt(next.coord?.[0], next.coord?.[1]));
             });
           });
         }
