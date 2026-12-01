@@ -153,6 +153,43 @@
   display: none;
 }
 
+/* 来源筛选只切换图层可见性，不改变任何标记坐标。 */
+.map-source-filter {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 16px 8px;
+}
+
+.map-source-filter__label {
+  flex: none;
+  color: rgba(48, 39, 31, 0.48);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.map-source-filter button {
+  min-height: 27px;
+  padding: 0 10px;
+  color: var(--map-muted);
+  background: rgba(255, 254, 250, 0.72);
+  border: 1px solid rgba(48, 39, 31, 0.08);
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.map-source-filter button.is-active {
+  color: #fffefa;
+  background: var(--map-brand, #b94132);
+  border-color: var(--map-brand, #b94132);
+  box-shadow: 0 3px 10px rgba(87, 43, 33, 0.18);
+}
+
 .map-chip {
   display: inline-flex;
   flex: none;
@@ -2506,6 +2543,7 @@ body.map-search-open {
 .map-geo-label-wrap,
 .map-city-pin-wrap,
 .map-dish-marker-wrap,
+.map-checkin-marker-wrap,
 .map-user-marker-wrap {
   background: none;
   border: 0;
@@ -2651,6 +2689,96 @@ body.map-search-open {
 }
 
 
+
+/* 用户打卡照片：与城市代表菜同样固定 46px、白边、圆角、阴影；
+   左上角“用户打卡/大致位置”徽标是唯一来源区分，不改变锚点与堆叠。 */
+.map-checkin-marker-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 54px;
+  height: 54px;
+}
+
+.map-checkin-marker {
+  position: relative;
+  display: block;
+  width: 46px;
+  height: 46px;
+  overflow: visible;
+  background: #fffefa;
+  border: 3px solid #fffefa;
+  border-radius: 13px;
+  box-shadow: 0 4px 14px rgba(64, 48, 34, 0.3);
+  cursor: pointer;
+  transition: transform 0.16s ease-out, box-shadow 0.16s;
+}
+
+.map-checkin-marker:active {
+  transform: scale(0.94);
+}
+
+.map-checkin-marker img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
+.map-checkin-marker__empty {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  color: var(--map-gold);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.map-checkin-marker__badge {
+  position: absolute;
+  top: -8px;
+  left: -7px;
+  max-width: 66px;
+  overflow: hidden;
+  padding: 1px 4px;
+  color: #fffefa;
+  background: rgba(185, 65, 50, 0.94);
+  border: 1px solid rgba(255, 254, 250, 0.92);
+  border-radius: 4px;
+  font-size: 6.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-checkin-marker__caption {
+  position: absolute;
+  bottom: -15px;
+  left: 50%;
+  max-width: 74px;
+  overflow: hidden;
+  padding: 1px 4px;
+  color: var(--map-ink);
+  background: rgba(255, 254, 250, 0.92);
+  border-radius: 3px;
+  font-size: 7.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.map-checkin-marker.is-selected {
+  box-shadow: 0 0 0 2px rgba(185, 65, 50, 0.55), 0 6px 18px rgba(87, 43, 33, 0.34);
+  transform: scale(1.06);
+}
+
+.map-checkin-marker.is-selected .map-checkin-marker__caption {
+  color: var(--map-brand, #b94132);
+}
 
 .map-user-marker {
   position: relative;
@@ -2813,6 +2941,131 @@ body.map-search-open {
   font-size: 12px;
 }
 
+.map-checkin-preview {
+  display: grid;
+  gap: 10px;
+}
+
+.map-checkin-preview__img {
+  width: 100%;
+  max-height: 240px;
+  object-fit: cover;
+  border-radius: 14px;
+  background: #efe7d9;
+}
+
+.map-checkin-preview__placeholder {
+  display: grid;
+  min-height: 120px;
+  place-items: center;
+  gap: 4px;
+  color: rgba(48, 39, 31, 0.46);
+  background: #f4eee3;
+  border-radius: 14px;
+  font-size: 11px;
+}
+
+.map-checkin-preview__body h3 {
+  margin: 2px 0;
+  color: var(--map-ink);
+  font-size: 17px;
+}
+
+.map-checkin-preview__badge {
+  display: inline-block;
+  margin: 0 0 6px;
+  padding: 2px 7px;
+  color: var(--map-brand);
+  background: rgba(185, 65, 50, 0.08);
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.map-checkin-preview__badge.is-approx {
+  color: #8a6a2f;
+  background: rgba(184, 154, 99, 0.16);
+}
+
+.map-checkin-preview__meta,
+.map-checkin-preview__copy,
+.map-checkin-preview__tastes,
+.map-checkin-preview__note {
+  margin: 0 0 7px;
+  color: rgba(48, 39, 31, 0.66);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.map-checkin-preview__tastes {
+  color: var(--map-gold);
+  font-weight: 600;
+}
+
+.map-checkin-preview__note {
+  color: rgba(48, 39, 31, 0.5);
+  font-size: 10px;
+}
+
+.map-checkin-preview__stack {
+  margin: 3px 0 5px;
+}
+
+.map-checkin-list {
+  display: grid;
+  gap: 7px;
+  max-height: 28vh;
+  overflow-y: auto;
+}
+
+.map-checkin-list__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px;
+  text-align: left;
+  background: #fffdf8;
+  border: 1px solid rgba(48, 39, 31, 0.08);
+  border-radius: 10px;
+}
+
+.map-checkin-list__item span:nth-child(2) {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.map-checkin-list__item strong {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-checkin-list__item small {
+  margin-top: 2px;
+  color: rgba(48, 39, 31, 0.5);
+  font-size: 9px;
+}
+
+.map-checkin-list__img {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  place-items: center;
+  object-fit: cover;
+  background: #efe7d9;
+  border-radius: 8px;
+}
+
+.map-checkin-list__img--empty {
+  color: var(--map-gold);
+}
+
 .map-dish-preview {
   display: grid;
   gap: 10px;
@@ -2903,4 +3156,103 @@ body.map-search-open {
 
 .map-dish-marker.is-selected .map-dish-marker__caption {
   color: var(--map-brand);
+}
+
+/* ---------------- 打卡地图选点器 ---------------- */
+.map-picker {
+  display: grid;
+  gap: 9px;
+}
+
+.map-picker__canvas {
+  height: min(52vh, 360px);
+  min-height: 220px;
+  overflow: hidden;
+  background: #f1eadf;
+  border: 1px solid rgba(48, 39, 31, 0.1);
+  border-radius: 14px;
+}
+
+.map-picker__canvas .leaflet-container {
+  width: 100%;
+  height: 100%;
+  background: #f1eadf;
+  border-radius: 14px;
+  font: inherit;
+}
+
+.map-picker__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: rgba(48, 39, 31, 0.62);
+  font-size: 10px;
+}
+
+.map-picker__bar [data-map-picker-coords] {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.map-picker__hint {
+  max-width: 48%;
+  color: rgba(48, 39, 31, 0.42);
+  font-size: 9px;
+  text-align: right;
+}
+
+.map-picker-pin {
+  position: relative;
+  display: block;
+  width: 30px;
+  height: 38px;
+}
+
+.map-picker-pin::before {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  background: #b94132;
+  border: 3px solid #fffefa;
+  border-radius: 50%;
+  box-shadow: 0 3px 10px rgba(87, 43, 33, 0.32);
+  content: '';
+  transform: translateX(-50%);
+}
+
+.map-picker-pin::after {
+  position: absolute;
+  top: 19px;
+  left: 50%;
+  border-top: 14px solid #b94132;
+  border-right: 7px solid transparent;
+  border-left: 7px solid transparent;
+  content: '';
+  transform: translateX(-50%);
+}
+
+.map-picker-pin span {
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  z-index: 1;
+  width: 6px;
+  height: 6px;
+  background: #fffefa;
+  border-radius: 50%;
+  transform: translateX(-50%);
+}
+
+.map-picker__canvas .leaflet-control-zoom {
+  border: 0;
+  box-shadow: 0 3px 10px rgba(48, 39, 31, 0.14);
+}
+
+.map-picker__canvas .leaflet-control-zoom a {
+  color: #30271f;
+  background: #fffefa;
+  border-color: rgba(48, 39, 31, 0.08);
 }

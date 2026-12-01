@@ -15,6 +15,8 @@ import {
   toast
 } from '../lib/ui.js';
 import { TASTES } from '../data/taxonomy.js';
+import { openLocationPicker } from '../lib/map-picker.js';
+import { wgs84ToGcj02 } from '../lib/geo.js';
 import {
   findCatalogCity,
   formatAccuracy,
@@ -56,6 +58,7 @@ export default {
         precision: 'city'
       },
       locationLabel: '',
+      locationLabelAuto: false,
       busy: false,
       clientId: newClientId(),
       loaded: false
@@ -152,7 +155,10 @@ export default {
         return {
           tone: 'exact',
           title: '精确位置已记录',
-          text: `本次定位精度${formatAccuracy(loc.accuracy) || '未知'}。公开打卡会显示精确坐标，请确认你真的愿意公开。`
+          text:
+            loc.source === 'manual'
+              ? '这是你在图上手动选定的位置。公开打卡会显示这个精确坐标，发布前会再次确认。'
+              : `本次定位精度${formatAccuracy(loc.accuracy) || '未知'}。公开打卡会显示精确坐标，请确认你真的愿意公开。`
         };
       }
       if (loc.source === 'gps' && Number.isFinite(loc.latitude)) {
@@ -180,6 +186,7 @@ export default {
         </div>
         <div class="checkin-location__actions">
           <button class="btn btn--ghost btn--sm" type="button" data-use-gps>${icon('mapPin')} 使用当前位置</button>
+          <button class="btn btn--ghost btn--sm" type="button" data-pick-map>${icon('globe')} 在地图上选点</button>
           ${state.location.precision === 'exact'
             ? html`<button class="btn btn--ghost btn--sm" type="button" data-use-city>只记录到城市</button>`
             : html`<button class="btn btn--ghost btn--sm" type="button" data-use-exact ${Number.isFinite(state.location.latitude) ? '' : 'disabled'}>精确到店</button>`}
@@ -187,6 +194,7 @@ export default {
         <p class="checkin-location__hint">当前位置 ≠ 吃饭地点。你可以修改城市；精确坐标只有你主动确认后才会公开。</p>
       `;
       qs('[data-use-gps]', box)?.addEventListener('click', useGps);
+      qs('[data-pick-map]', box)?.addEventListener('click', pickOnMap);
       qs('[data-use-city]', box)?.addEventListener('click', useCityPrecision);
       qs('[data-use-exact]', box)?.addEventListener('click', useExactLocation);
     }
@@ -342,6 +350,12 @@ export default {
         state.location.accuracy = null;
         state.location.source = 'manual';
         state.location.precision = 'city';
+        if (state.locationLabelAuto) {
+          state.locationLabel = '';
+          state.locationLabelAuto = false;
+          const labelInput = qs('[data-location-label]', root);
+          if (labelInput) labelInput.value = '';
+        }
         renderLocation();
       });
       const dishSelect = qs('[data-dish-select]', root);
@@ -364,6 +378,7 @@ export default {
       });
       qs('[data-location-label]', root)?.addEventListener('input', (event) => {
         state.locationLabel = event.target.value;
+        state.locationLabelAuto = false;
       });
       qsa('[data-visibility]', root).forEach((radio) => {
         radio.addEventListener('change', () => {
@@ -411,7 +426,7 @@ export default {
         state.photos.push(photo);
         renderPhotos();
         try {
-          photo.localUrl = await compressImage(file, 1600, 0.82);
+          photo.localUrl = await compressImage(file, 1600, 0.82, true);
           renderPhotos();
           const uploaded = await api.upload(photo.localUrl);
           photo.url = uploaded.url;
@@ -444,11 +459,70 @@ export default {
       renderPhotos();
     }
 
+    async function pickOnMap() {
+      const city = state.catalog?.cities?.find((item) => item.id === state.cityId);
+      let center = null;
+      if (Number.isFinite(state.location.latitude) && Number.isFinite(state.location.longitude)) {
+        const gcj = wgs84ToGcj02(state.location.longitude, state.location.latitude);
+        if (Number.isFinite(gcj.lat)) center = { lat: gcj.lat, lng: gcj.lng };
+      } else if (Array.isArray(city?.coord) && city.coord.length >= 2) {
+        // 城市中心是 WGS84，选点底图是 GCJ-02；不转换会让初始视野偏到隔壁街区。
+        const gcj = wgs84ToGcj02(city.coord[0], city.coord[1]);
+        if (Number.isFinite(gcj.lat)) center = { lat: gcj.lat, lng: gcj.lng };
+      }
+      const picked = await openLocationPicker({
+        lat: center?.lat ?? 35.4,
+        lng: center?.lng ?? 104.2,
+        zoom: center ? 13 : 4,
+        initial: state.location.precision === 'exact' && Number.isFinite(state.location.latitude)
+          ? { lat: state.location.latitude, lng: state.location.longitude }
+          : null
+      });
+      if (!picked) return;
+      try {
+        // 选点得到的是 GCJ-02 底图坐标，openLocationPicker 已转回 WGS84。
+        // 仍要逆地理确认城市，避免把 A 城点选记到 B 城。
+        const address = await reverseGeocode(picked.lat, picked.lng);
+        const matched = findCatalogCity(state.catalog?.cities || [], address);
+        if (!matched) {
+          throw new Error(
+            `这个位置解析为${[address.city, address.district].filter(Boolean).join('·') || '未知城市'}，站内暂未收录该城市，请先手动选择实际吃饭城市`
+          );
+        }
+        state.cityId = matched.id;
+        const citySelect = qs('[data-city-select]', root);
+        if (citySelect) citySelect.value = matched.id;
+        state.location = {
+          latitude: picked.lat,
+          longitude: picked.lng,
+          accuracy: null,
+          source: 'manual',
+          precision: 'exact'
+        };
+        if (!state.locationLabel.trim()) {
+          state.locationLabel = [address.district, address.street].filter(Boolean).join(' · ');
+          state.locationLabelAuto = Boolean(state.locationLabel);
+          const labelInput = qs('[data-location-label]', root);
+          if (labelInput) labelInput.value = state.locationLabel;
+        }
+        renderLocation();
+        toast('已选定地图位置；发布前会再次确认是否公开精确坐标', 'success', 3600);
+      } catch (error) {
+        toast(error?.message || '这个位置暂时无法确认城市，请换一个点', 'err', 4200);
+      }
+    }
+
     function useCityPrecision() {
       state.location.precision = 'city';
       state.location.latitude = null;
       state.location.longitude = null;
       state.location.accuracy = null;
+      if (state.locationLabelAuto) {
+        state.locationLabel = '';
+        state.locationLabelAuto = false;
+        const labelInput = qs('[data-location-label]', root);
+        if (labelInput) labelInput.value = '';
+      }
       renderLocation();
       toast('只记录到城市，不再公开精确坐标', 'info', 2200);
     }

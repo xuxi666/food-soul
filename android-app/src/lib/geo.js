@@ -41,6 +41,28 @@ export function wgs84ToGcj02(lng, lat) {
   return { lng: x + dLng, lat: y + dLat };
 }
 
+/**
+ * GCJ-02 → WGS84。
+ *
+ * 高德底图上用户点选得到的是 GCJ-02；数据库按既有约定保存 WGS84，
+ * 显示时再由 serializeCheckin / setUserLocation 转回 GCJ-02。这里用迭代
+ * 反解，避免把底图坐标当 GPS 坐标再偏移一次（市中心会差几百米）。
+ */
+export function gcj02ToWgs84(lng, lat) {
+  const gcjLng = Number(lng);
+  const gcjLat = Number(lat);
+  if (!Number.isFinite(gcjLng) || !Number.isFinite(gcjLat)) return { lng: NaN, lat: NaN };
+  if (outOfChina(gcjLng, gcjLat)) return { lng: gcjLng, lat: gcjLat };
+  let wgsLng = gcjLng;
+  let wgsLat = gcjLat;
+  for (let i = 0; i < 6; i += 1) {
+    const back = wgs84ToGcj02(wgsLng, wgsLat);
+    wgsLng += gcjLng - back.lng;
+    wgsLat += gcjLat - back.lat;
+  }
+  return { lng: wgsLng, lat: wgsLat };
+}
+
 export function normalizeAdminName(value) {
   return String(value || '')
     .replace(/[\s·]/g, '')

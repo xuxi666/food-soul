@@ -29,7 +29,14 @@ import {
   statsForUser,
   updateCheckin
 } from './checkin-store.mjs';
-import { addPost, findPost, findPostByCheckin, softDeletePost, syncCheckinPost } from './community.mjs';
+import {
+  addPost,
+  detachPostFromCheckin,
+  findPost,
+  findPostByCheckin,
+  softDeletePost,
+  syncCheckinPost
+} from './community.mjs';
 import { reverseGeocode, wgs84ToGcj02 } from './geo.mjs';
 import { coverageSummary, listCoverageCities } from './map-coverage.mjs';
 
@@ -105,8 +112,11 @@ function serializeCheckin(c, { viewerId = '', postCache = new Map() } = {}) {
   if (c.postId && !postCache.has(c.postId)) postCache.set(c.postId, post);
   const exact = c.locationPrecision === 'exact' && c.latitude != null && c.longitude != null;
   const exactGcj = exact ? wgs84ToGcj02(c.longitude, c.latitude) : null;
-  const mapLat = exact ? exactGcj.lat : city?.coord?.[1] ?? null;
-  const mapLng = exact ? exactGcj.lng : city?.coord?.[0] ?? null;
+  // 城市中心坐标按 WGS84 维护；公开地图底图是 GCJ-02，城市级打卡也必须先转换，
+  // 否则“大致位置”会偏移到真实城市中心几百米外。
+  const cityGcj = !exact && Array.isArray(city?.coord) ? wgs84ToGcj02(city.coord[0], city.coord[1]) : null;
+  const mapLat = exact ? exactGcj.lat : cityGcj?.lat ?? null;
+  const mapLng = exact ? exactGcj.lng : cityGcj?.lng ?? null;
   return {
     id: c.id,
     dishId: c.dishId || '',
@@ -267,8 +277,12 @@ async function handleCity(req, res, cityId) {
   const viewer = getCurrentUser(req);
   const rows = listCheckins({ cityId, publicOnly: true, limit: 30 });
   const postCache = new Map();
-  detail.checkins = rows.map((c) => serializeCheckin(c, { viewerId: viewer?.id || '', postCache }));
-  detail.city.checkinCount = rows.length;
+  // 关联社区帖子被作者/管理员删除后，城市面板不再展示这条公开打卡；
+  // 打卡本身与作者足迹保持不变，不会偷偷复活帖子。
+  detail.checkins = rows
+    .map((c) => serializeCheckin(c, { viewerId: viewer?.id || '', postCache }))
+    .filter((c) => !c.postDeleted);
+  detail.city.checkinCount = detail.checkins.length;
   return send(res, 200, detail);
 }
 
@@ -281,6 +295,7 @@ async function handleListCheckins(req, res, url) {
   if (userId && viewer?.id === userId) rows = listCheckins({ userId, limit });
   else rows = listCheckins({ publicOnly: true, cityId, limit });
   if (userId && viewer?.id !== userId) rows = rows.filter((c) => c.userId === userId);
+  const ownerList = Boolean(userId && viewer?.id === userId);
 
   let bbox = null;
   const bboxRaw = String(url.searchParams.get('bbox') || '');
@@ -290,6 +305,9 @@ async function handleListCheckins(req, res, url) {
   }
   const postCache = new Map();
   let items = rows.map((c) => serializeCheckin(c, { viewerId: viewer?.id || '', postCache }));
+  // 公开地图/社区列表：关联帖子被删除或隐藏时，打卡照片立即从公开地图下线。
+  // 作者自己的足迹列表不过滤，仍可在个人页看到这条记录。
+  if (!ownerList) items = items.filter((c) => !c.postDeleted);
   if (bbox) {
     const [minLng, minLat, maxLng, maxLat] = bbox;
     items = items.filter(
@@ -492,6 +510,9 @@ async function handleDeleteCheckin(req, res, url, id) {
   if (postAction === 'delete' && current.postId) {
     const result = softDeletePost(current.postId, { by: user.id, reason: '打卡作者删除打卡并选择删除关联帖子' });
     postDeleted = Boolean(result.ok);
+  } else if (postAction === 'keep' && current.postId) {
+    // 保留帖子时解除引用；帖子不再指向一条已删除的打卡。
+    detachPostFromCheckin(current.postId);
   }
   const deleted = softDeleteCheckin(id, user.id);
   if (!deleted) return send(res, 404, { error: '打卡不存在' });

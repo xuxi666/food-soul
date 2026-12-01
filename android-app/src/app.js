@@ -141,6 +141,11 @@ function bindNativeBack() {
 function showFirstRunNote() {
   try {
     if (localStorage.getItem('foodsoul.android.v1.introSeen') === 'true') return;
+    // 深链（例如社区帖子 → ?checkin=）可能已经先打开了打卡预览；
+    // 首次引导不能把它顶掉，否则用户以为链接没生效。下次启动再展示引导。
+    if (document.body.classList.contains('sheet-open')) return;
+    // 打卡深链需要保留地图预览，不被首次引导遮挡。
+    if (new URLSearchParams(location.search).has('checkin')) return;
     localStorage.setItem('foodsoul.android.v1.introSeen', 'true');
   } catch {
     return;

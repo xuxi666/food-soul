@@ -606,10 +606,17 @@ export function readFileAsDataURL(file) {
   });
 }
 
-/** 压缩到适合上传的 dataURL；服务端上限 4MB，这里留余量。 */
-export async function compressImage(file, maxSize = 1400, quality = 0.82) {
+/**
+ * 压缩到适合上传的 dataURL；服务端上限 4MB，这里留余量。
+ * 打卡照片额外要求 stripMetadata=true。
+ * 重新走 canvas 编码会丢掉 EXIF（包括 GPS），避免原图小于 900KB 时把
+ * 拍摄地元数据原样传到公开地图。stripMetadata 解码失败时宁可报错，也不
+ * 退回带 EXIF 的原图。
+ */
+export async function compressImage(file, maxSize = 1400, quality = 0.82, stripMetadata = false) {
   const dataUrl = await readFileAsDataURL(file);
-  if (!/^image\//.test(file.type) || file.size <= 900_000) return dataUrl;
+  if (!/^image\//.test(file.type)) return dataUrl;
+  if (!stripMetadata && file.size <= 900_000) return dataUrl;
   try {
     const img = await new Promise((resolve, reject) => {
       const image = new Image();
@@ -623,7 +630,8 @@ export async function compressImage(file, maxSize = 1400, quality = 0.82) {
     canvas.height = Math.max(1, Math.round(img.height * scale));
     canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
     return canvas.toDataURL('image/jpeg', quality);
-  } catch {
+  } catch (error) {
+    if (stripMetadata) throw new Error('照片处理失败，请换一张图片');
     return dataUrl;
   }
 }

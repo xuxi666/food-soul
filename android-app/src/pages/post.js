@@ -78,7 +78,11 @@ export default {
                   <small>${post.locationLabel || '城市级位置'}${post.locationPrecision === 'exact' ? ' · 精确位置' : ''}</small>
                 </div>
                 ${post.checkinId ? html`<a class="chip" href="/checkins/${encodeURIComponent(post.checkinId)}" data-nav>查看打卡 ${icon('chevronRight')}</a>` : ''}
-                ${post.cityId ? html`<a class="chip" href="/map?city=${encodeURIComponent(post.cityId)}" data-nav>${icon('globe')} 地图</a>` : ''}
+                ${post.checkinId
+                  ? html`<a class="chip" href="/map?checkin=${encodeURIComponent(post.checkinId)}" data-nav>${icon('mapPin')} 地图位置</a>`
+                  : post.cityId
+                    ? html`<a class="chip" href="/map?city=${encodeURIComponent(post.cityId)}" data-nav>${icon('globe')} 地图</a>`
+                    : ''}
               </div>`
             : ''}
           ${post.dishId || post.cuisineId || post.tasteId

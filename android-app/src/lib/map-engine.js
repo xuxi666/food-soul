@@ -99,6 +99,7 @@ export class ChinaMap {
     this.onProvince = options.onProvince || (() => {});
     this.onCity = options.onCity || (() => {});
     this.onDish = options.onDish || (() => {});
+    this.onCheckin = options.onCheckin || (() => {});
     this.onCluster = options.onCluster || (() => {});
     this.onView = options.onView || (() => {});
     this.catalog = null;
@@ -128,6 +129,12 @@ export class ChinaMap {
     this.dishStackByKey = new Map();
     this.dishGroup = null;
     this.selectedDishId = '';
+    // 打卡照片是独立图层：与城市代表菜共用底图，但数据、标记和筛选完全分开。
+    this.checkinGroup = null;
+    this.checkinMarkerByKey = new Map();
+    this.checkinStackByKey = new Map();
+    this.selectedCheckinKey = '';
+    this.sourceFilter = 'all';
     this.view = { lon: 104.2, lat: 35.4, zoom: 4, level: 'national', selectedCityId: '' };
     this.width = 0;
     this.height = 0;
@@ -518,7 +525,124 @@ export class ChinaMap {
       this.dishGroup.addLayer(marker);
     }
     // 菜品图层常驻；缩放时由 Leaflet 用原始经纬度重新投影，不重排、不聚合、不隐藏。
-    if (!this.map.hasLayer(this.dishGroup)) this.dishGroup.addTo(this.map);
+    if (this.sourceFilter !== 'checkin' && !this.map.hasLayer(this.dishGroup)) {
+      this.dishGroup.addTo(this.map);
+    }
+    this.applySourceFilter();
+  }
+
+  /**
+   * 用户打卡照片图层。
+   *
+   * 每条照片都是独立 marker，锚点就是打卡保存的坐标；多图打卡共用同一坐标，
+   * 因此自然重叠。不聚合、不避让、不按缩放级别隐藏。城市级打卡由服务端给出
+   * 城市中心坐标，并在 data 与详情里明确标记为近似位置。
+   */
+  setCheckins(items = []) {
+    if (!this.map) return;
+    if (this.checkinGroup) this.map.removeLayer(this.checkinGroup);
+    this.checkinMarkerByKey.clear();
+    this.checkinStackByKey.clear();
+    this.checkinGroup = L.layerGroup();
+    const list = Array.isArray(items) ? items : [];
+
+    for (const checkin of list) {
+      const position = this.checkinPosition(checkin);
+      if (!position) continue;
+      const photos = Array.isArray(checkin.photos) ? checkin.photos.filter(Boolean) : [];
+      photos.forEach((photo, photoIndex) => {
+        const key = `${checkin.id}:${photoIndex}`;
+        const entry = { checkin, photo, photoIndex, key, positionKey: position.key };
+        const marker = L.marker([position.lat, position.lng], {
+          icon: L.divIcon({
+            className: 'map-checkin-marker-wrap',
+            html: this.checkinMarkerHtml(entry),
+            iconSize: [54, 54],
+            iconAnchor: [27, 27]
+          }),
+          riseOnHover: true,
+          keyboard: true
+        });
+        marker.options.checkin = checkin;
+        marker.options.checkinEntry = entry;
+        marker.options.positionKey = position.key;
+        const stack = this.checkinStackByKey.get(position.key) || [];
+        stack.push(entry);
+        this.checkinStackByKey.set(position.key, stack);
+        marker.on('click', () => {
+          const samePosition = this.checkinStackByKey.get(position.key) || [entry];
+          this.selectCheckin(key);
+          this.onCheckin(entry, samePosition);
+        });
+        this.checkinMarkerByKey.set(key, marker);
+        this.checkinGroup.addLayer(marker);
+      });
+    }
+    if (this.sourceFilter !== 'dish') this.checkinGroup.addTo(this.map);
+    this.applySourceFilter();
+  }
+
+  checkinPosition(checkin) {
+    const lng = Number(checkin?.mapLng);
+    const lat = Number(checkin?.mapLat);
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) return null;
+    return { lng, lat, key: `${lat.toFixed(6)},${lng.toFixed(6)}` };
+  }
+
+  checkinImageTag(photo, alt = '') {
+    const resolved = mediaUrl(photo);
+    if (!resolved) return '<span class="map-checkin-marker__empty">足迹</span>';
+    const bridgeNative = IS_NATIVE && /^http:\/\//i.test(resolved);
+    const initial = bridgeNative ? IMAGE_STUB : resolved;
+    return `<img src="${escapeHtml(initial)}" alt="${escapeHtml(alt || '打卡照片')}" loading="lazy" decoding="async" data-fs-name="${escapeHtml(alt || '打卡照片')}"${bridgeNative ? ' data-fs-native="1"' : ''} data-fs-src="${escapeHtml(resolved)}" />`;
+  }
+
+  checkinMarkerHtml(entry) {
+    const checkin = entry.checkin;
+    const approx = checkin.locationPrecision !== 'exact';
+    const title = checkin.dish?.name || checkin.cityName || '美食打卡';
+    const author = checkin.author?.name || '食客';
+    const label = `${author} 在${checkin.cityName || '这里'}打卡${checkin.dish?.name ? ` · ${checkin.dish.name}` : ''}${approx ? '（大致位置）' : ''}`;
+    const selected = this.selectedCheckinKey === entry.key ? ' is-selected' : '';
+    const img = entry.photo
+      ? this.checkinImageTag(entry.photo, `${title} 打卡照片`)
+      : '<span class="map-checkin-marker__empty">足迹</span>';
+    return `<span class="map-checkin-marker${selected}" data-checkin-id="${escapeHtml(checkin.id)}" data-photo-index="${entry.photoIndex}" role="button" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">
+      ${img}<span class="map-checkin-marker__badge">${approx ? '大致位置' : '用户打卡'}</span><span class="map-checkin-marker__caption">${escapeHtml(title)}</span>
+    </span>`;
+  }
+
+  /**
+   * 只切换图层可见性，绝不修改任何 marker 的坐标或堆叠关系。
+   * all = 城市代表菜 + 用户打卡；dish / checkin 为单一来源。
+   */
+  setSourceFilter(source = 'all') {
+    this.sourceFilter = ['all', 'dish', 'checkin'].includes(source) ? source : 'all';
+    this.applySourceFilter();
+  }
+
+  applySourceFilter() {
+    if (!this.map) return;
+    const showDish = this.sourceFilter !== 'checkin';
+    const showCheckin = this.sourceFilter !== 'dish';
+    if (this.dishGroup) {
+      if (showDish && !this.map.hasLayer(this.dishGroup)) this.dishGroup.addTo(this.map);
+      if (!showDish && this.map.hasLayer(this.dishGroup)) this.map.removeLayer(this.dishGroup);
+    }
+    if (this.checkinGroup) {
+      if (showCheckin && !this.map.hasLayer(this.checkinGroup)) this.checkinGroup.addTo(this.map);
+      if (!showCheckin && this.map.hasLayer(this.checkinGroup)) this.map.removeLayer(this.checkinGroup);
+    }
+  }
+
+  selectCheckin(key) {
+    this.selectedCheckinKey = key || '';
+    for (const [id, marker] of this.checkinMarkerByKey) {
+      const node = marker.getElement()?.querySelector?.('.map-checkin-marker');
+      if (node) node.classList.toggle('is-selected', id === this.selectedCheckinKey);
+      marker.setZIndexOffset(id === this.selectedCheckinKey ? 920 : 0);
+    }
+    if (this.selectedCheckinKey && this.selectedDishId) this.selectDish('');
   }
 
   selectDish(dishId) {
@@ -527,6 +651,14 @@ export class ChinaMap {
       const node = marker.getElement()?.querySelector?.('.map-dish-marker');
       if (node) node.classList.toggle('is-selected', id === this.selectedDishId);
       marker.setZIndexOffset(id === this.selectedDishId ? 900 : 0);
+    }
+    // 菜品与打卡是两个来源；选中其一时清掉另一来源的高亮，避免两个图卡同时发红。
+    if (this.selectedDishId && this.selectedCheckinKey) {
+      this.selectedCheckinKey = '';
+      for (const [, marker] of this.checkinMarkerByKey) {
+        marker.getElement()?.querySelector?.('.map-checkin-marker')?.classList.remove('is-selected');
+        marker.setZIndexOffset(0);
+      }
     }
   }
 
@@ -568,7 +700,12 @@ export class ChinaMap {
       if (zoom < 6.4 && !this.map.hasLayer(this.provinceLabels)) this.provinceLabels.addTo(this.map);
       if (zoom >= 6.4 && this.map.hasLayer(this.provinceLabels)) this.map.removeLayer(this.provinceLabels);
     }
-    if (this.dishGroup && !this.map.hasLayer(this.dishGroup)) this.dishGroup.addTo(this.map);
+    if (this.dishGroup && this.sourceFilter !== 'checkin' && !this.map.hasLayer(this.dishGroup)) {
+      this.dishGroup.addTo(this.map);
+    }
+    if (this.checkinGroup && this.sourceFilter !== 'dish' && !this.map.hasLayer(this.checkinGroup)) {
+      this.checkinGroup.addTo(this.map);
+    }
     if (this.districtLayer) {
       if (zoom >= 8.4 && !this.map.hasLayer(this.districtLayer)) this.districtLayer.addTo(this.map);
       if (zoom < 8.4 && this.map.hasLayer(this.districtLayer)) this.map.removeLayer(this.districtLayer);
@@ -623,6 +760,16 @@ export class ChinaMap {
     this.map.setView([city.coord[1], city.coord[0]], zoom, { animate: true });
     void this.ensureDistricts(city);
     this.updateZoomLayers();
+  }
+
+  focusPoint(lng, lat, zoom = 13) {
+    if (!this.map) return false;
+    const x = Number(lng);
+    const y = Number(lat);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    // mapLng/mapLat 已经是 GCJ-02，底图同样使用 GCJ-02，直接定位即可。
+    this.map.setView([y, x], clamp(Number(zoom) || 13, 3.2, 18), { animate: true });
+    return true;
   }
 
   focusAdminCity(adcode, coord, zoom = 10.5) {

@@ -112,6 +112,13 @@ export default {
           <div class="map-chips" data-map-chips></div>
         </div>
 
+        <div class="map-source-filter" data-map-source-filter role="group" aria-label="地图内容来源">
+          <span class="map-source-filter__label">显示</span>
+          <button type="button" class="is-active" data-map-source="all">全部</button>
+          <button type="button" data-map-source="dish">城市代表菜</button>
+          <button type="button" data-map-source="checkin">用户打卡</button>
+        </div>
+
         <div class="map-stage" data-map-stage>
           <div class="map-loading" data-map-loading>
             <span class="map-loading__ring"></span>
@@ -128,7 +135,6 @@ export default {
           </div>
           <div class="map-legend" data-map-legend></div>
           <div class="map-card-layer" data-map-card-layer></div>
-          <div class="map-checkin-layer" data-map-checkin-layer></div>
           <button class="map-checkin-fab" type="button" data-map-checkin>
             ${icon('camera')}<span>打卡</span>
           </button>
@@ -143,7 +149,6 @@ export default {
     const page = qs('[data-map-page]', root);
     const stage = qs('[data-map-stage]', root);
     const cardLayer = qs('[data-map-card-layer]', root);
-    const checkinLayer = qs('[data-map-checkin-layer]', root);
     const panel = qs('[data-map-city-panel]', root);
     const searchPanel = qs('[data-map-search-panel]', root);
     const chips = qs('[data-map-chips]', root);
@@ -160,7 +165,7 @@ export default {
       cityDetail: null,
       view: { zoom: 1, level: 'national' },
       checkins: [],
-      myCheckins: [],
+      sourceFilter: 'all',
       searchOpen: false,
       nearbyBusy: false,
       cardFrame: 0,
@@ -292,31 +297,23 @@ export default {
     }
 
     function renderCheckinPins() {
-      checkinLayer.replaceChildren();
-      const user = state.user;
-      const pins = [...state.checkins, ...state.myCheckins];
-      const seen = new Set();
-      for (const item of pins) {
-        if (!item?.id || seen.has(item.id)) continue;
-        seen.add(item.id);
-        if (!Number.isFinite(item.mapLat) || !Number.isFinite(item.mapLng)) continue;
-        if (state.view.zoom < 7.4 && item.author?.id !== user?.id) continue;
-        const p = map?.screenOf(item.mapLng, item.mapLat);
-        if (!p || p.x < 10 || p.y < 10 || p.x > stage.clientWidth - 10 || p.y > stage.clientHeight - 10) continue;
-        const pin = document.createElement('button');
-        pin.type = 'button';
-        pin.className = `map-checkin-pin ${item.author?.id === user?.id ? 'is-mine' : ''}`;
-        pin.style.left = `${p.x}px`;
-        pin.style.top = `${p.y}px`;
-        pin.title = `${item.dish?.name || item.cityName || '美食打卡'} · ${clampText(item.content, 36)}`;
-        pin.setAttribute('aria-label', pin.title);
-        pin.innerHTML = '<span></span>';
-        pin.addEventListener('click', (event) => {
-          event.stopPropagation();
-          ctx.navigate(`/checkins/${encodeURIComponent(item.id)}`);
-        });
-        checkinLayer.append(pin);
-      }
+      // 打卡照片由地图引擎作为独立图层渲染：每张照片一个 marker，按真实坐标锚定；
+      // 不再用屏幕坐标画 DOM pin，因此拖拽/缩放时不会漂移，也不会在低缩放级别消失。
+      map?.setCheckins(state.checkins);
+    }
+
+    function setSourceFilter(source) {
+      state.sourceFilter = ['all', 'dish', 'checkin'].includes(source) ? source : 'all';
+      qsa('[data-map-source]', root).forEach((button) => {
+        button.classList.toggle('is-active', button.dataset.mapSource === state.sourceFilter);
+      });
+      map?.setSourceFilter(state.sourceFilter);
+      const text = state.sourceFilter === 'dish'
+        ? '只看城市代表菜'
+        : state.sourceFilter === 'checkin'
+          ? '只看用户打卡照片'
+          : '同时显示城市代表菜与用户打卡';
+      toast(text, 'info', 1600);
     }
 
     function closeCityPanel() {
@@ -466,7 +463,6 @@ export default {
         if (map?.selectedCityId) map.setSelectedCity('');
       }
       scheduleCards();
-      renderCheckinPins();
     }
 
     function renderMapError(error) {
@@ -491,6 +487,7 @@ export default {
           },
           onCity: (cityId) => selectCity(cityId),
           onDish: (dishId, dish, samePosition) => openDishPreview(dishId, dish, samePosition),
+          onCheckin: (entry, samePosition) => openCheckinPreview(entry, samePosition),
           onCluster: (dishes) => openDishCluster(dishes),
           onView: updateLevel,
           colorForCategory
@@ -529,18 +526,38 @@ export default {
           const city = catalog.cities.find((x) => x.id === String(query.city));
           if (city) selectCity(city.id, { focus: true, open: true });
         }
+        let focusCheckin = null;
         if (query.checkin) {
           try {
             const { checkin } = await api.map.checkin(query.checkin);
-            if (checkin?.cityId) {
-              await selectCity(checkin.cityId, { focus: true, open: true });
-              map.focusCity(checkin.cityId, 11);
+            // 私密打卡属于个人足迹，不在地图上定位或弹出精确位置；作者从详情页
+            // 误点地图链接时只回到城市面板。
+            if (checkin && checkin.visibility === 'public' && !checkin.postDeleted) {
+              focusCheckin = checkin;
+              if (checkin.cityId) await selectCity(checkin.cityId, { focus: false, open: true });
+            } else if (checkin?.cityId) {
+              await selectCity(checkin.cityId, { focus: false, open: true });
             }
           } catch {
             /* 打卡不存在时保留地图 */
           }
         }
         await refreshCheckins();
+        map.setSourceFilter(state.sourceFilter);
+        if (focusCheckin) {
+          // 社区帖子 → 地图：优先定位到打卡保存的坐标；城市级打卡则定位到城市中心，
+          // 并在详情里明确标注“大致位置”，不把城市中心伪装成门店地址。
+          map.focusPoint(focusCheckin.mapLng, focusCheckin.mapLat, focusCheckin.locationPrecision === 'exact' ? 13 : 10.5);
+          openCheckinPreview(
+            {
+              checkin: focusCheckin,
+              photo: focusCheckin.photos?.[0] || '',
+              photoIndex: 0,
+              key: `${focusCheckin.id}:0`
+            },
+            []
+          );
+        }
       } catch (error) {
         if (disposed) return;
         console.error('[map] load failed', error);
@@ -550,16 +567,9 @@ export default {
 
     async function refreshCheckins() {
       try {
-        const publicData = await api.map.checkins({ limit: 200 });
+        // 地图只读取公开打卡。私密打卡留在个人足迹里，绝不因为本人登录就泄漏到公开地图。
+        const publicData = await api.map.checkins({ limit: 300 });
         state.checkins = publicData.items || [];
-        if (state.user) {
-          try {
-            const own = await api.map.footprints({ pageSize: 100 });
-            state.myCheckins = own.items || [];
-          } catch {
-            state.myCheckins = [];
-          }
-        }
         renderCheckinPins();
       } catch {
         /* 打卡图层失败不影响地图浏览；用户仍可搜索与查看菜品 */
@@ -617,6 +627,105 @@ export default {
               map?.selectDish(next.id);
               close();
               openDishPreview(next.id, next, stack);
+            });
+          });
+        }
+      });
+      void sheet;
+    }
+
+    function openCheckinPreview(entry, samePosition = []) {
+      const checkin = entry?.checkin || entry;
+      if (!checkin?.id) return;
+      const currentPhoto = entry?.photo || checkin.photos?.[0] || '';
+      const rawStack = Array.isArray(samePosition) ? samePosition : [];
+      const stack = rawStack
+        .filter((item) => item?.checkin || item?.id)
+        .map((item, index) => {
+          const c = item.checkin || item;
+          return {
+            checkin: c,
+            photo: item.photo || c.photos?.[index] || c.photos?.[0] || '',
+            photoIndex: Number.isFinite(item.photoIndex) ? item.photoIndex : index,
+            key: item.key || `${c.id}:${item.photoIndex ?? index}`
+          };
+        });
+      if (!stack.some((item) => item.checkin.id === checkin.id && item.photo === currentPhoto)) {
+        stack.unshift({
+          checkin,
+          photo: currentPhoto,
+          photoIndex: 0,
+          key: entry?.key || `${checkin.id}:0`
+        });
+      }
+      const overlaps = stack.filter(
+        (item) => !(item.checkin.id === checkin.id && item.photo === currentPhoto)
+      );
+      const approx = checkin.locationPrecision !== 'exact';
+      const postActive = Boolean(checkin.postId && !checkin.postDeleted);
+      const dishName = checkin.dish?.name || '';
+      const title = dishName || checkin.cityName || '美食打卡';
+      const sheet = openSheet({
+        title: '用户打卡',
+        sub: `${checkin.author?.name || '食客'} · ${formatTime(checkin.createdAt)}`,
+        content: html`
+          <div class="map-checkin-preview">
+            ${currentPhoto
+              ? image(currentPhoto, `${title} 打卡照片`, { name: '用户打卡照片', className: 'map-checkin-preview__img' })
+              : html`<div class="map-checkin-preview__placeholder">${icon('camera')} 这条打卡没有照片</div>`}
+            <div class="map-checkin-preview__body">
+              <p class="map-checkin-preview__badge ${approx ? 'is-approx' : 'is-exact'}">
+                ${approx ? '大致位置 · 城市级（不是门店坐标）' : '用户确认的精确位置'}
+              </p>
+              <h3>${title}</h3>
+              <p class="map-checkin-preview__meta">${checkin.cityName || '城市未记录'}${checkin.locationLabel ? ` · ${checkin.locationLabel}` : ''}</p>
+              <p class="map-checkin-preview__copy">${clampText(checkin.content, 140)}</p>
+              ${checkin.tasteNames?.length ? html`<p class="map-checkin-preview__tastes">${checkin.tasteNames.slice(0, 3).join(' · ')}</p>` : ''}
+              <p class="map-checkin-preview__note">${approx ? '这条打卡没有公开精确坐标，地图只显示到城市中心。' : '位置来自打卡保存的坐标；不会根据照片内容推断地点。'}</p>
+              ${overlaps.length
+                ? html`<div class="map-checkin-preview__stack">
+                    <p class="map-about__muted">同一位置还有 ${overlaps.length} 张打卡照片。标记保持原位、不自动错开，点下面切换：</p>
+                    <div class="map-checkin-list">
+                      ${overlaps.map(
+                        (item) => html`
+                          <button type="button" class="map-checkin-list__item" data-stack-checkin="${item.key}">
+                            ${item.photo
+                              ? image(item.photo, '打卡照片', { name: '打卡照片', className: 'map-checkin-list__img' })
+                              : html`<span class="map-checkin-list__img map-checkin-list__img--empty">${icon('camera')}</span>`}
+                            <span><strong>${item.checkin.author?.name || '食客'}${item.checkin.dish?.name ? ` · ${item.checkin.dish.name}` : ''}</strong><small>${formatTime(item.checkin.createdAt)} · ${item.checkin.locationPrecision === 'exact' ? '精确位置' : '大致位置'}</small></span>
+                            ${icon('chevronRight')}
+                          </button>
+                        `
+                      )}
+                    </div>
+                  </div>`
+                : ''}
+              <div class="sheet-actions">
+                <button class="btn btn--primary" type="button" data-checkin-detail="${checkin.id}">查看打卡详情</button>
+                ${postActive
+                  ? html`<button class="btn btn--ghost" type="button" data-checkin-post="${checkin.postId}">看社区帖子</button>`
+                  : ''}
+                <button class="btn btn--ghost" type="button" data-sheet-close>继续看地图</button>
+              </div>
+            </div>
+          </div>
+        `,
+        onMount: (sheetRoot, close) => {
+          qs('[data-checkin-detail]', sheetRoot)?.addEventListener('click', () => {
+            close();
+            ctx.navigate(`/checkins/${encodeURIComponent(checkin.id)}`);
+          });
+          qs('[data-checkin-post]', sheetRoot)?.addEventListener('click', () => {
+            close();
+            ctx.navigate(`/community/${encodeURIComponent(checkin.postId)}`);
+          });
+          qsa('[data-stack-checkin]', sheetRoot).forEach((button) => {
+            button.addEventListener('click', () => {
+              const next = stack.find((item) => item.key === button.dataset.stackCheckin);
+              if (!next) return;
+              map?.selectCheckin(next.key);
+              close();
+              openCheckinPreview(next, stack);
             });
           });
         }
@@ -904,7 +1013,7 @@ export default {
           image: d.image,
           action: '菜品详情'
         }));
-      const checkinItems = state.myCheckins
+      const checkinItems = state.checkins
         .filter((c) => !q || `${c.content}${c.dish?.name || ''}${c.cityName}`.toLowerCase().includes(q))
         .slice(0, 8)
         .map((c) => ({
@@ -912,14 +1021,14 @@ export default {
           id: c.id,
           title: c.dish?.name || `在${c.cityName}的打卡`,
           sub: `${c.cityName} · ${formatTime(c.createdAt)}`,
-          action: '我的打卡'
+          action: '在地图查看'
         }));
       if (provinceItems.length) groups.push({ label: '省份', items: provinceItems });
       if (cityItems.length) groups.push({ label: '城市', items: cityItems });
       if (cuisineItems.length) groups.push({ label: '菜系', items: cuisineItems });
       if (tasteItems.length) groups.push({ label: '味型', items: tasteItems });
       if (dishItems.length) groups.push({ label: '菜品', items: dishItems });
-      if (checkinItems.length) groups.push({ label: '我的打卡', items: checkinItems });
+      if (checkinItems.length) groups.push({ label: '用户打卡', items: checkinItems });
       return groups;
     }
 
@@ -930,7 +1039,7 @@ export default {
           <button class="icon-button" type="button" data-map-search-close aria-label="关闭搜索">${icon('arrowLeft')}</button>
           <label class="map-search-box">
             ${icon('search')}
-            <input type="search" data-map-search-input placeholder="搜省份、城市、菜系、味型、菜品或我的打卡" value="${query}" autocomplete="off" enterkeyhint="search" />
+            <input type="search" data-map-search-input placeholder="搜省份、城市、菜系、味型、菜品或用户打卡" value="${query}" autocomplete="off" enterkeyhint="search" />
           </label>
         </div>
         <div class="map-search-quick">
@@ -1009,7 +1118,11 @@ export default {
           } else if (type === 'dish') {
             ctx.navigate(`/dishes/${encodeURIComponent(id)}`);
           } else if (type === 'checkin') {
-            ctx.navigate(`/checkins/${encodeURIComponent(id)}`);
+            const checkin = state.checkins.find((item) => item.id === id);
+            if (!checkin) return;
+            setSourceFilter('checkin');
+            map?.focusPoint(checkin.mapLng, checkin.mapLat, checkin.locationPrecision === 'exact' ? 13 : 10.5);
+            openCheckinPreview({ checkin, photo: checkin.photos?.[0] || '', photoIndex: 0, key: `${checkin.id}:0` }, []);
           }
         });
       });
@@ -1147,6 +1260,9 @@ export default {
     qs('[data-map-reset]', root)?.addEventListener('click', () => {
       closeCityPanel();
       map?.reset();
+    });
+    qsa('[data-map-source]', root).forEach((button) => {
+      button.addEventListener('click', () => setSourceFilter(button.dataset.mapSource));
     });
     qs('[data-map-locate]', root)?.addEventListener('click', requestNearby);
     qs('[data-map-checkin]', root)?.addEventListener('click', () => {

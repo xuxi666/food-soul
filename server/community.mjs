@@ -128,6 +128,23 @@ export function findPostByCheckin(checkinId) {
   return posts.find((p) => p.checkinId === id) || null;
 }
 
+/**
+ * 删除打卡但保留社区帖子时，解除帖子到打卡的引用。
+ * 帖子本身继续存在；之后从帖子进入地图会退回城市页，而不是打开一个已删除的打卡。
+ */
+export function detachPostFromCheckin(postId) {
+  const id = String(postId || '');
+  if (!id) return null;
+  const state = read();
+  const p = state.posts.find((x) => x.id === id);
+  if (!p) return null;
+  p.checkinId = '';
+  p.checkinDetachedAt = Date.now();
+  p.editedAt = Date.now();
+  write(state);
+  return p;
+}
+
 
 /** 把 Epicure 厨房生成的菜谱压成帖子可存储的结构；不合法就丢弃，不写半成品 */
 function cleanRecipe(raw) {

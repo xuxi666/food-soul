@@ -50,7 +50,6 @@ export default {
       const user = currentUser();
       const isOwner = Boolean(user && c.author?.id === user.id);
       const postActive = Boolean(c.postId && !c.postDeleted);
-      const cityQuery = c.cityId ? `?city=${encodeURIComponent(c.cityId)}` : '';
       root.innerHTML = html`
         ${pageHeader({
           title: '美食打卡',
@@ -84,7 +83,7 @@ export default {
               <strong>${c.cityName || '城市未记录'}</strong>
               <p>${c.locationLabel || c.provinceName || '城市级位置'}${c.locationPrecision === 'exact' ? ' · 精确位置' : ' · 城市级位置'}</p>
             </div>
-            <a class="checkin-detail__map-link" href="/map${cityQuery}" data-nav>${icon('globe')} 看地图</a>
+            <a class="checkin-detail__map-link" href="${c.visibility === 'public' ? `/map?checkin=${encodeURIComponent(c.id)}` : `/map?city=${encodeURIComponent(c.cityId || '')}`}" data-nav>${icon('globe')} 看地图</a>
           </div>
 
           ${c.dish
