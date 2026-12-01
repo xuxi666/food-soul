@@ -4,12 +4,12 @@
 > 审计基线：网页端 `f6ae0fc`（线上功能代码 `3da9444`）  
 > 审计范围：`src/`、`server/`、`public/`、`data/`、根构建配置、实际 API 行为  
 > 结论：网页端是「画册外壳 + 站内视图 + Node API」；APP 不复用画册交互，独立实现移动端页面，复用 `/api/`、账号、内容和 AI/Epicure 服务。  
-> 交付快照（2026-12-01 12:20）：APP 前端、Android 工程与 Debug APK 已生成；浏览器端 23 条路由完成竖屏/横屏巡检；APK 已在 **Android 15（API 35）Pixel 6 模拟器**和 **OPPO PEYM00（Android 13 / API 33）真机**安装，跑通原生启动、五栏导航、深路径重载、系统返回键、横竖屏、真实账号只读浏览和本地隔离后端写路径（生产写未验收）。详细证据见 [`ANDROID-APP-TEST-REPORT.md`](./ANDROID-APP-TEST-REPORT.md)。
+> 交付快照（2026-12-01）：APP 前端、Android 工程与 Debug APK 已生成；浏览器端 22 条路由完成竖屏/横屏巡检；APK 已在 **Android 15（API 35）Pixel 6 模拟器**和 **OPPO PEYM00（Android 13 / API 33）真机**安装，跑通原生启动、五栏导航、深路径重载、系统返回键、横竖屏、真实账号只读浏览和本地隔离后端写路径（生产写未验收）。按产品要求，APP 已移除全部做菜视频功能与背景音乐；详细证据见 [`ANDROID-APP-TEST-REPORT.md`](./ANDROID-APP-TEST-REPORT.md)。
 
 ## 1. 审计结论
 
 - 网页端入口是 `index.html` → `src/main.js` → `src/book/index.js`；站内页面由 `src/router.js` 和 `src/book/chapters.js` 管理，不能直接作为 APP 路由复用。
-- 业务数据主要来自 `server/api.mjs`、`server/community.mjs`、`server/epicure-*.mjs`、`server/recommendations.mjs`、`server/videos.mjs`。
+- 业务数据主要来自 `server/api.mjs`、`server/community.mjs`、`server/epicure-*.mjs`、`server/recommendations.mjs`；`server/videos.mjs` 仅服务网页端，APP 已不调用。
 - 网页端很多交互是画册专属（封面、开合、书签、左右纸页、流体转场）；APP 明确不复用，改为五栏底部导航和卡片页面。
 - 网页端并未实现提示词中列出的全部个人中心能力：**收藏、浏览历史、我的菜谱/帖子/评论、消息通知、全局搜索、头像/个人介绍编辑、用户协议/隐私政策页面目前没有对应服务端接口或页面**。APP 已用本地存储实现收藏与历史，并新增搜索、通知空态和关于页；但“双端账号同步”仍无接口，不能标记为已完成。
 - 网页端写接口普遍有 `sameOrigin()` 校验，登录还依赖 HttpOnly Cookie。APP 已用 Capacitor 原生 HTTP 桥接手动携带 `fs_session` Cookie，开发环境另有 Vite 代理剥离 `Origin/Referer`；这解决了联调，但也意味着原生请求不带 `Origin` 会被服务端视为同源，正式发布前应评估更严格的来源校验方案。
@@ -21,12 +21,12 @@
 | --- | --- | --- |
 | 项目审计与隔离架构 | 完成 | 独立 `android-app/`、Vite 配置、路由、设计 Token、组件、Android 工程；未改网页 `src/`、`index.html`、根构建配置 |
 | 设计系统 | 完成 | 东方美学 Token、响应式竖/横屏、五栏底部导航、页面缓存与旋转状态保留 |
-| 内容系统 | 基本完成 | 首页/发现/图鉴/菜系/口味/菜品/搜索/视频/关于；图鉴“全部”实测 93 道（八大菜系 + 6 道 AI 菜）；原生包连正式 API 显示 87 道、20 条食客记录；视频真实搜索结果未验证 |
+| 内容系统 | 基本完成 | 首页/发现/图鉴/菜系/口味/菜品/搜索/关于；图鉴“全部”实测 93 道（八大菜系 + 6 道 AI 菜）；原生包连正式 API 显示 87 道、20 条食客记录；视频与背景音乐已按产品要求从 APP 移除 |
 | AI / 厨房 | 基本完成 | 推荐真实生成、菜品对话真实 SSE、AI 推荐菜 `ai_dish` 对话、Epicure 食材搭配真实返回；图鉴菜谱与营养分析真实完成一次，厨房 AI 创作一次 120 秒超时并显示中文错误。原生端 AI 对话未用可用模型账号复测 |
 | 社区 / 用户 | 浏览器与原生写路径均已本地验收；生产写未验收 | 本地隔离后端测试账号完成注册、登录、退出、发帖、评论；浏览器 DEV 与 Android 原生 `CapacitorHttp` 各跑通一次。未注册生产账号、未写入生产内容 |
 | Android 原生体验 | 已在模拟器与真机验收 | Android 15（API 35）Pixel 6 AVD：安装、冷启动、五栏导航、深路径重载、系统返回键、横竖屏、安全区、原生 Cookie 会话、发帖/评论均通过。OPPO PEYM00（Android 13 / API 33）：安装包哈希一致、真实账号登录态保持、360×748 竖屏、764×308 横屏、系统返回、深路径、首页/图鉴/菜品/社区/帖子/管理只读页面通过；原生 HTTP 图片桥接后图片正常显示。品牌图标/splash 已替换；`versionName 0.1.0`；Debug 证书 |
-| 双端回归 | 通过 | 网页源码零改动（`git diff -- src/ index.html vite.config.js` 为空）；网页根构建通过；网页画册封面开合、翻页、目录、合上已回归；APP 浏览器 23 路由 + 原生模拟器/真机巡检通过 |
-| Debug APK | 已生成并在模拟器、真机安装 | `android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,552 字节，SHA-256 `1477D9798F75D47BC9011D61511706BA2A340960FBDEFAFFC1C451068BAB83B1` |
+| 双端回归 | 通过 | 网页源码零改动（`git diff -- src/ index.html vite.config.js` 为空）；网页根构建通过；网页画册封面开合、翻页、目录、合上已回归；APP 浏览器 22 路由 + 原生模拟器/真机巡检通过 |
+| Debug APK | 已生成并在模拟器、真机安装 | `android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,554 字节，SHA-256 `609BFCFE47AFF8FA76D6A2F01FF969F9971A40B3D181B728F068DCCC80385269` |
 
 ### 1.2 设备验证中发现并修复的问题
 
@@ -57,7 +57,7 @@
 | `/kitchen` | 食材厨房 | `/kitchen` | 厨房 | 四个子入口 |
 | `/community` | 美食社区 | `/community` | 首页/发现入口 | 双列瀑布流 |
 | `/admin` | 管理后台 | `/admin` | 我的 | 仅管理员可见 |
-| `/videos` | 已删除的旧视频页 | `/videos/:dishId?` | 发现/详情 | 视频检索面板 |
+| `/videos` | 已删除的旧视频页 | 无 | — | APP 已移除视频功能，旧地址显示 404 |
 | 无 | 无全局搜索页 | `/search` | 全局 | APP 新增，基于现有数据 |
 
 ## 3. 完整功能映射表（审计基线）
@@ -76,7 +76,7 @@
 | 7 | 菜品详情 | `src/views/dish-detail.js`、`book/dish-page.js` | `GET /api/dishes/:id` | 主图、标签、介绍、知识、做法、相关菜 | `/dishes/:id` | 大图 + 分区 + 底部操作 | 待迁移 | 字段完整性 |
 | 8 | 菜品评论 | `src/components/comments.js` | `GET/POST /api/comments`、like/report/delete | 登录后才能发/赞/举报 | `/dishes/:id` | 详情页评论模块 | 待迁移 | 登录/评论 |
 | 9 | 营养信息 | `src/components/nutrition-card.js`、`lib/nutrition.js` | `POST /api/nutrition/analyze` | 按菜名/食材分析，缓存 | 详情/菜谱/厨房 | 真实接口，失败显示原因 | 待迁移 | 营养卡 |
-| 10 | 做菜视频 | `src/book/video-panel.js` | `GET /api/videos/search`、`GET /api/videos/dish` | 真实搜索、相关性清洗、分页 | `/videos/:dishId?` | 视频卡片 + 失败重试 | 待迁移 | 视频检索 |
+| 10 | 做菜视频 | `src/book/video-panel.js` | `GET /api/videos/search`、`GET /api/videos/dish` | 真实搜索、相关性清洗、分页 | 无 | 不迁移：产品要求 APP 不做视频 | 已砍掉 | — |
 | 11 | AI 寻味推荐 | `src/views/recommendations.js` | `POST /api/recommendations/generate/refresh/feedback`、`/image` | 心情/口味/预算/场景/补充；LLM 独立构思；历史 | `/recommend` | 新表单 + 结果卡 + 换一批 + 历史 | 待迁移 | 真实生成/失败态 |
 | 12 | AI 美食对话 | `src/views/chat.js`、`book/chat-panel.js` | `POST /api/chat`（SSE）、`/api/greeting`、`/api/suggest` | 流式、上下文、建议问题、错误处理 | `/chat/:dishId?` | 原生移动聊天 UI；保留 SSE | 待迁移 | 流式/上下文 |
 | 13 | 用户级 AI 配置 | `src/components/account.js` | `GET/POST/DELETE /api/ai/config`、`/api/ai/test`、`/api/ai/models` | 用户自己的模型配置，服务端加密 | `/profile/ai` | APP 设置页，管理员另设 | 待迁移 | 保存/测试 |
@@ -99,7 +99,7 @@
 | 30 | 管理员举报 | `src/views/admin.js` | `GET/POST /api/admin/reports` | 举报处理 | `/admin/reports` | 列表 + 处理 | 待迁移 | 举报 |
 | 31 | 管理员内置 AI | `src/views/admin.js` | `/api/admin/site-ai/*` | 站点模型配置/测试/启停 | `/admin/ai` | 管理员设置 | 待迁移 | 密钥不落前端 |
 | 32 | 管理员审计 | `src/views/admin.js` | `GET /api/admin/audit` | 操作日志 | `/admin/audit` | 只读列表 | 待迁移 | 日志 |
-| 33 | 背景音乐 | `src/components/music.js`、`data/music.js` | 静态 `/music/*.mp3` | 单例 Audio、偏好、随机轮播 | 全局播放器 | APP 单例 Audio；后台播放需原生能力 | 待迁移 | 前后台 |
+| 33 | 背景音乐 | `src/components/music.js`、`data/music.js` | 静态 `/music/*.mp3` | 单例 Audio、偏好、随机轮播 | 无 | 不迁移：产品要求 APP 不做背景音乐 | 已砍掉 | — |
 | 34 | 全站搜索 | 无 | 无 | 网页端只有图鉴当前列表过滤，没有全局搜索 API | `/search` | APP 新增：聚合图鉴/菜系/口味/社区/食材 | 网页端缺失 | 本地+接口 |
 | 35 | 收藏 | 无 | 无 | 没有服务端收藏表和接口 | `/profile/favorites` | 先做本地收藏，账号同步需补接口 | 网页端缺失 | 同步待定 |
 | 36 | 浏览历史 | 无 | 无 | 只有导航历史，不是用户内容历史 | `/profile/history` | 本地历史；账号同步需补接口 | 网页端缺失 | 同步待定 |
@@ -125,7 +125,6 @@
 | 菜谱 | `/api/recipe/lookup`、`/api/recipe` | POST | 结构化菜谱/降级 |
 | 营养 | `/api/nutrition/analyze`、`/status` | POST/GET | 统一营养分析 |
 | Epicure | `/api/epicure/status|tools|starters|ingredients|network|autoadd|analyze|create|pair` | GET/POST | 真实外部服务，失败必须显式 |
-| 视频 | `/api/videos/search`、`/api/videos/dish` | GET | 真实检索 |
 | 社区 | `/api/posts`、`/api/posts/:id/like|comments|report|ai-reply` | GET/POST/DELETE | 登录/游客身份 |
 | 评论 | `/api/comments`、`/api/comments/:id/like|report|ai-reply` | GET/POST/DELETE | 菜品评论 |
 | 上传 | `/api/upload` | POST | 仅登录，dataURL，最大 4MB |
@@ -179,5 +178,5 @@ android-app/
 
 - “完成”必须同时具备：APP 页面可达、真实 API 调用、错误态、网页端未改动、网页端构建通过、对应测试记录。
 - 只有界面没有真实数据/接口的，标记为“界面完成，功能未完成”。
-- Epicure、推荐、菜谱、视频等依赖外部服务的，必须记录服务不可用时的真实错误，不得返回伪造结果。
+- Epicure、推荐、菜谱等依赖外部服务的，必须记录服务不可用时的真实错误，不得返回伪造结果。
 - 最终交付必须如实写明 Debug APK 是否生成及实际路径；未生成时说明具体阻塞。

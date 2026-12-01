@@ -10,7 +10,7 @@ export default defineConfig(({ mode }) => {
 
   // /dishes 与 /community 既是静态资源目录，又是 APP 页面路由。
   // 浏览器直接打开页面时 Accept 含 text/html，应交给 Vite 的 SPA fallback；
-  // <img>/<audio> 请求不带 text/html，才走正式站代理。
+  // <img> 请求不带 text/html，才走正式站代理。
   const pageBypass = (req) => (String(req.headers.accept || '').includes('text/html') ? req.url : undefined);
 
   // 开发代理会把 Host 改写成正式站，但 Origin 仍是 127.0.0.1:5173，
@@ -43,7 +43,6 @@ export default defineConfig(({ mode }) => {
         '/photos': { target, changeOrigin: true, secure: false },
         '/uploads': { target, changeOrigin: true, secure: false },
         '/community': { target, changeOrigin: true, secure: false, bypass: pageBypass },
-        '/music': { target, changeOrigin: true, secure: false },
         '/fonts': { target, changeOrigin: true, secure: false }
       }
     },
@@ -57,7 +56,6 @@ export default defineConfig(({ mode }) => {
         '/photos': { target, changeOrigin: true, secure: false },
         '/uploads': { target, changeOrigin: true, secure: false },
         '/community': { target, changeOrigin: true, secure: false, bypass: pageBypass },
-        '/music': { target, changeOrigin: true, secure: false },
         '/fonts': { target, changeOrigin: true, secure: false }
       }
     },

@@ -121,21 +121,6 @@ export const KITCHEN_STYLES = [
   { id: 'random', label: '随缘' }
 ];
 
-export const MUSIC_TRACKS = [
-  { id: 'tokyo-lofi', file: '01-tokyo-lofi.mp3', title: '东京洛菲' },
-  { id: 'warm-acoustic-guitar', file: '02-warm-acoustic-guitar.mp3', title: '暖声木吉他' },
-  { id: 'ambient-lofi', file: '03-ambient-lofi.mp3', title: '环境洛菲' },
-  { id: 'mountain-spring', file: '04-mountain-spring.mp3', title: '山泉笛声' },
-  { id: 'bamboo-flute-guzheng', file: '05-bamboo-flute-guzheng.mp3', title: '竹笛与古筝' },
-  { id: 'cozy-coffee', file: '06-cozy-coffee.mp3', title: '咖啡馆轻爵士' },
-  { id: 'cozy-soulful', file: '07-cozy-soulful.mp3', title: '灵魂轻爵士' },
-  { id: 'calm-piano', file: '08-calm-piano.mp3', title: '静谧钢琴' },
-  { id: 'gentle-morning-keys', file: '09-gentle-morning-keys.mp3', title: '晨光轻钢琴' },
-  { id: 'soft-piano', file: '10-soft-piano.mp3', title: '柔和钢琴' },
-  { id: 'lofi-cafe', file: '11-lofi-cafe.mp3', title: '咖啡馆 Lofi' },
-  { id: 'lofi-restaurant', file: '12-lofi-restaurant.mp3', title: '餐厅 Lofi' }
-];
-
 export function cuisineOf(dish) {
   return CUISINE_BY_ID[dish?.cuisine] || null;
 }

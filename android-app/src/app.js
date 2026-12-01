@@ -1,5 +1,4 @@
 import { App } from '@capacitor/app';
-import { createMusicPlayer } from './components/music.js';
 import { refreshAuth } from './components/auth.js';
 import { closeSheet, icon, installImageFallback, installNativeImageLoader, openSheet, toast } from './lib/ui.js';
 import { back, installRouter, navigate, switchTab } from './router.js';
@@ -25,7 +24,6 @@ function shellHTML() {
           </button>`
         ).join('')}
       </nav>
-      <div id="music-root"></div>
     </div>
   `;
 }
@@ -151,9 +149,6 @@ export async function startApp() {
   bindGlobalClicks();
   bindNav();
   bindNativeBack();
-
-  const music = createMusicPlayer();
-  document.getElementById('music-root')?.append(music.root);
 
   // 先渲染首屏，再刷新账号；网络故障不阻塞浏览。
   const outlet = document.getElementById('page-outlet');

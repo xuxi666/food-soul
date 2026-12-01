@@ -30,7 +30,6 @@ export default {
           <div><strong>菜品图鉴</strong><p>来自站内数据库，包含菜系、味型、食材、技法、历史与风味档案。</p></div>
           <div><strong>AI 推荐 / 菜谱 / 厨房</strong><p>使用账号自己配置的 OpenAI 兼容模型生成；页面会标注生成性质，不把估算当成确定事实。</p></div>
           <div><strong>Epicure 风味数据</strong><p>来自服务端连接的风味工具；不可用时明确报错，不用随机分数代替。</p></div>
-          <div><strong>做菜视频</strong><p>只做公开平台检索与跳转，不下载、不转存、不绕过平台风控。</p></div>
         </div>
       </section>
 
@@ -46,7 +45,7 @@ export default {
 
       <section class="about-foot">
         <span>${icon('leaf')} 好好吃饭，慢慢生活。</span>
-        <p>菜品图片、音乐与视频版权归各自权利人；AI 生成内容仅供参考。</p>
+        <p>菜品图片版权归各自权利人；AI 生成内容仅供参考。</p>
       </section>
     `;
   }

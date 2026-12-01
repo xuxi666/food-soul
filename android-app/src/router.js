@@ -28,7 +28,6 @@ const ROUTES = [
   { pattern: '/notifications', load: () => import('./pages/notifications.js'), tab: 'profile', title: '通知 · 食有灵' },
   { pattern: '/about', load: () => import('./pages/about.js'), tab: 'profile', title: '关于 · 食有灵' },
   { pattern: '/search', load: () => import('./pages/search.js'), tab: 'discover', title: '搜索 · 食有灵' },
-  { pattern: '/videos/:dishId?', load: () => import('./pages/videos.js'), tab: 'discover', title: '做菜视频 · 食有灵' },
   { pattern: '/admin/:section?', load: () => import('./pages/admin.js'), tab: 'profile', title: '管理 · 食有灵' }
 ];
 
@@ -113,7 +112,7 @@ export function resolveRoute(input) {
 export function tabForPath(path) {
   const hit = resolveRoute(path);
   if (hit?.tab) return hit.tab;
-  if (path.startsWith('/cuisines') || path.startsWith('/tastes') || path.startsWith('/dishes') || path.startsWith('/atlas') || path.startsWith('/search') || path.startsWith('/videos')) return 'discover';
+  if (path.startsWith('/cuisines') || path.startsWith('/tastes') || path.startsWith('/dishes') || path.startsWith('/atlas') || path.startsWith('/search')) return 'discover';
   if (path.startsWith('/chat') || path.startsWith('/recommend')) return 'recommend';
   if (path.startsWith('/kitchen') || path.startsWith('/recipe')) return 'kitchen';
   if (path.startsWith('/profile') || path.startsWith('/admin') || path.startsWith('/notifications') || path.startsWith('/about')) return 'profile';

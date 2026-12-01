@@ -635,8 +635,8 @@
   gap: 9px;
 }
 
-.entry-grid--three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.entry-grid--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .entry-card {
@@ -4208,179 +4208,6 @@
   text-underline-offset: 2px;
 }
 
-/* ---------- 视频 ---------- */
-.video-hero {
-  position: relative;
-  margin: 8px 0 15px;
-  padding: 22px 18px;
-  overflow: hidden;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background:
-    radial-gradient(circle at 84% 16%, rgba(185, 65, 50, 0.14), transparent 38%),
-    linear-gradient(150deg, #fffdf8, #f3e9d9);
-}
-
-.video-hero h1 {
-  margin: 8px 0;
-  font-family: var(--font-display);
-  font-size: clamp(28px, 7.4vw, 38px);
-  line-height: 1.3;
-}
-
-.video-hero h1 em {
-  color: var(--brand);
-  font-style: normal;
-}
-
-.video-hero p {
-  max-width: 450px;
-  color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1.8;
-}
-
-.video-search {
-  display: flex;
-  gap: 7px;
-  margin-bottom: 16px;
-}
-
-.video-search .atlas-search {
-  flex: 1;
-}
-
-.video-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.video-card {
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-}
-
-.video-card__cover {
-  position: relative;
-  display: block;
-  aspect-ratio: 1.55;
-  overflow: hidden;
-  background: var(--surface-3);
-}
-
-.video-card__cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.video-card__fallback {
-  display: grid;
-  width: 100%;
-  height: 100%;
-  place-items: center;
-  color: var(--faint);
-}
-
-.video-card__duration {
-  position: absolute;
-  right: 6px;
-  bottom: 6px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(20, 14, 10, 0.66);
-  color: #fff;
-  font-size: 8.5px;
-}
-
-.video-card__play {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  display: grid;
-  width: 34px;
-  height: 34px;
-  place-items: center;
-  border-radius: 50%;
-  background: rgba(255, 254, 250, 0.82);
-  color: var(--brand);
-  transform: translate(-50%, -50%);
-  backdrop-filter: blur(3px);
-}
-
-.video-card__play .icon {
-  width: 16px;
-  height: 16px;
-}
-
-.video-card__body {
-  display: grid;
-  gap: 2px;
-  padding: 9px 10px 11px;
-}
-
-.video-card__body strong {
-  display: -webkit-box;
-  overflow: hidden;
-  font-size: 11.5px;
-  line-height: 1.5;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.video-card__body > span {
-  color: var(--faint);
-  font-size: 8.5px;
-}
-
-.video-card__body .link-inline {
-  margin-top: 3px;
-  font-size: 9px;
-}
-
-.video-entries {
-  margin-top: 18px;
-}
-
-.video-entries h3 {
-  margin-bottom: 7px;
-  font-family: var(--font-display);
-  font-size: 14px;
-}
-
-.video-mini {
-  display: flex;
-  gap: 9px;
-  padding: 9px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-}
-
-.video-mini__thumb {
-  width: 92px;
-  height: 62px;
-  flex: 0 0 auto;
-  overflow: hidden;
-  border-radius: 8px;
-  background: var(--surface-3);
-}
-
-.video-mini__thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.video-rail {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-}
-
 /* ---------- 关于 / 通知 ---------- */
 .about-hero {
   position: relative;
@@ -4571,8 +4398,7 @@
   .cuisine-grid,
   .scene-grid,
   .flavor-grid,
-  .pair-grid,
-  .video-grid {
+  .pair-grid {
     grid-template-columns: 1fr;
   }
 

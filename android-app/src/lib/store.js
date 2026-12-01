@@ -221,18 +221,6 @@ export function toggleKitchenIngredient(item) {
   return true;
 }
 
-/* ---------------- 音乐偏好 ---------------- */
-export function getMusicPrefs() {
-  return { enabled: false, volume: 0.42, trackId: '', ...(read('music', {}) || {}) };
-}
-
-export function setMusicPrefs(patch) {
-  const next = { ...getMusicPrefs(), ...patch };
-  write('music', next);
-  emit('music', next);
-  return next;
-}
-
 /* ---------------- AI 引导 ---------------- */
 export function getIntroSeen() {
   return Boolean(read('introSeen', false));

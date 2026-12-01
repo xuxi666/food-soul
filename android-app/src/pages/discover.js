@@ -75,10 +75,9 @@ export default {
       </section>
 
       <section class="section">
-        <div class="section-title"><div><h2>换一种看法</h2><p>菜谱、视频与食材</p></div></div>
-        <div class="entry-grid entry-grid--three">
+        <div class="section-title"><div><h2>换一种看法</h2><p>菜谱与食材</p></div></div>
+        <div class="entry-grid entry-grid--two">
           <a class="entry-card" href="/recipe" data-nav><span class="entry-card__icon">${icon('book')}</span><strong>菜谱</strong><em>结构化步骤与来源</em><span class="entry-card__arrow">${icon('arrowRight')}</span></a>
-          <a class="entry-card" href="/videos" data-nav><span class="entry-card__icon">${icon('video')}</span><strong>做菜视频</strong><em>按菜名检索真实视频</em><span class="entry-card__arrow">${icon('arrowRight')}</span></a>
           <a class="entry-card" href="/kitchen" data-nav><span class="entry-card__icon">${icon('leaf')}</span><strong>食材</strong><em>从手边食材反推菜</em><span class="entry-card__arrow">${icon('arrowRight')}</span></a>
         </div>
       </section>

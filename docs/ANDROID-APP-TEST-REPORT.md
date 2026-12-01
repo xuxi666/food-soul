@@ -6,13 +6,13 @@
 >
 > 重要限制：只验证了 Debug 包；没有 Android 16、Android 6–12 设备，没有发布签名；写路径使用本地隔离后端，未写入生产账号与生产内容。
 >
-> 最终包：`android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,552 字节，SHA-256 `1477D9798F75D47BC9011D61511706BA2A340960FBDEFAFFC1C451068BAB83B1`。
+> 最终包：`android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,554 字节，SHA-256 `609BFCFE47AFF8FA76D6A2F01FF969F9971A40B3D181B728F068DCCC80385269`。
 
 ## 1. 构建与包信息
 
 | 项目 | 结果 |
 | --- | --- |
-| APP 前端 `npm run build` | 通过，43 个模块；`dist/assets/index-*.js` 68.15 kB、`index-*.css` 90.27 kB |
+| APP 前端 `npm run build` | 通过，41 个模块；`dist/assets/index-*.js` 59.03 kB、`index-*.css` 86.26 kB |
 | Capacitor `npx cap sync android` | 通过；复制 `dist` 到 `android/app/src/main/assets/public` |
 | Android `gradlew assembleDebug` | 通过（Gradle 8.11.1 / JDK 21 / compileSdk 35） |
 | 关键依赖 | Capacitor 7.6.11、`@capacitor/app` 7.1.2、Vite 5.4.21 |
@@ -21,7 +21,7 @@
 | 应用名 / 启动 Activity | `食有灵 FOOD SOUL` / `com.foodsoul.app.MainActivity` |
 | 最低 / 目标 SDK | 23 / 35 |
 | 签名 | Android Debug 证书，`C=US, O=Android, CN=Android Debug`；SHA-256 `47baa62b7b54cb66d7e1357a82f600c2c3d0a9d196ca95cc78a51dfd57f3db23` |
-| 大小 / SHA-256 | 4,466,552 字节 / `1477D9798F75D47BC9011D61511706BA2A340960FBDEFAFFC1C451068BAB83B1` |
+| 大小 / SHA-256 | 4,466,554 字节 / `609BFCFE47AFF8FA76D6A2F01FF969F9971A40B3D181B728F068DCCC80385269` |
 | 资源检查 | APK 内含自适应/圆形/各密度启动图标、横竖屏 splash、`assets/public/index.html` 与绝对 `/assets` 产物 |
 | 网页端根构建 `npm run build` | 通过（85 模块）；`git diff -- src/ public/ index.html vite.config.js` 为空 |
 
@@ -90,9 +90,12 @@
 | 图片显示 | 通过（修复后） | 首页 hero 1024px、麻婆豆腐主图 1024px、图鉴滚动后陆续解码（一次观测 18 张）、社区与帖子图片正常；无“图片暂不可用”占位 |
 | 混合内容 | 通过（修复后） | 修复前 logcat 明确报 `Mixed Content ... blocked`；修复后清空日志复测无 Mixed Content、无 `net::ERR` |
 | 敏感日志 | 通过（修复后） | 修复前 logcat 可见会话 token；设置 `loggingBehavior:none` 并重装后不再出现 |
+| 视频 / 背景音乐移除 | 通过 | 发现页只剩菜谱、食材两个入口；菜品详情只剩对话、菜谱两个按钮；全页无 `<audio>`、无 `#music-root`、无 `/videos` 链接；`/videos` 直达显示 404；首页、菜品、关于页均不再出现“视频/音乐”文案 |
 | 生产写路径 | **未测** | 未在真机执行发帖、评论、图片上传、AI 生成或管理员写入，避免污染正式数据 |
 
 真机图片桥接实现：`image()` 在原生端对 HTTP 图片先放透明占位，`installNativeImageLoader()` 用 `IntersectionObserver` 在接近视口时通过 `CapacitorHttp` 取图，转成 data URL 后写入 `src`；内存 LRU 上限 48 张。浏览器端 `IS_NATIVE` 为 false，不启用这条路径，图片仍按原 URL 直连。
+
+说明：本次只砍 APP 侧的视频与背景音乐；网页端 `src/book/video-panel.js`、`src/components/music.js` 及其交互未改，仍按网页原样保留。
 
 ## 3. 浏览器仿真巡检
 
@@ -100,7 +103,7 @@
 
 | 页面 / 场景 | 结果 | 证据 |
 | --- | --- | --- |
-| 23 条 APP 路由直达 | 通过 | 标题正确、无 `.route-error`、无加载占位、无横向溢出 |
+| 22 条 APP 路由直达 | 通过 | 标题正确、无 `.route-error`、无加载占位、无横向溢出 |
 | `/no-such-page` | 通过 | 标题“页面不存在 · 食有灵”，错误页正常 |
 | 首页 `/` | 通过 | 品牌、AI 卡、精选、探索、社区区块渲染 |
 | 发现 `/discover` | 通过 | 菜系、口味、快捷入口 |
@@ -122,8 +125,7 @@
 | 本机收藏 / 历史 | 通过 | 收藏 1 道后列表出现；浏览后历史 1 条；均为本机存储，非账号同步 |
 | AI 设置未登录 | 通过 | 登录墙 |
 | 通知 `/notifications` | 通过（空态） | 明确说明没有服务端通知，不伪造消息 |
-| 关于 `/about` | 通过 | 版本、技术说明、非法律文本声明 |
-| 视频 `/videos` | 界面通过 | 搜索表单与空态/错误态；未验证有结果的外部检索 |
+| 关于 `/about` | 通过 | 版本、技术说明、非法律文本声明；已去掉视频与音乐来源说明 |
 | 管理 `/admin` 未登录 | 通过 | 权限拦截；未用管理员账号验证内部操作 |
 
 响应式：359×800 全路由 `scrollWidth === clientWidth === 359`；844×390 横屏关键路由无横向溢出，底栏 640 居中；390×844 正常。页面切换保留表单与滚动位置；同一路径 DOM 缓存 24 个。
@@ -165,13 +167,13 @@
 4. 原生 AI 对话用真实模型账号的完整往返；原生 `CapacitorHttp` 不支持真流式，只能整段返回后解析。
 5. 原生图片上传后的静态图展示；本地测试环境 404，原因是测试服务器 cwd 与 `public/uploads` 不一致，不能判定 APP 代码失败或通过。
 6. 厨房 AI 创作成功路径（本轮 120 秒超时）。
-7. 视频真实结果、音频后台播放、通知权限、系统分享。
+7. 通知权限、系统分享；视频与背景音乐已按产品要求移除，不再属于待验证功能。
 8. 管理员各分区真实写入；真机只验证了管理台概览和权限，不验证删除/封禁/配置修改。
 9. 图片桥接的内存缓存不落盘，冷启动后需重新请求已浏览图片；弱网/大图下的耗时尚未量化。
 10. 网页端全量自动化回归（本轮补做封面/翻页/目录/合上冒烟）。
 
 ## 7. 结论
 
-APP 已具备独立前端、独立 Android 工程、品牌资源和可安装的 Debug APK；核心内容浏览、图鉴、搜索、菜品详情、推荐、对话、菜谱、营养和 Epicure 风味分析具备真实调用链；Android 15 模拟器完成启动、导航、深路径、返回键、旋转、安全区和原生 Cookie/发帖/评论验证；OPPO Android 13 真机完成安装、真实账号只读浏览、竖横屏、返回键和图片显示验证，并在真机上发现并修复了 HTTP 图片 Mixed Content 与会话 Cookie 日志暴露问题。
+APP 已具备独立前端、独立 Android 工程、品牌资源和可安装的 Debug APK；按产品要求移除了做菜视频功能与背景音乐；核心内容浏览、图鉴、搜索、菜品详情、推荐、对话、菜谱、营养和 Epicure 风味分析具备真实调用链；Android 15 模拟器完成启动、导航、深路径、返回键、旋转、安全区和原生 Cookie/发帖/评论验证；OPPO Android 13 真机完成安装、真实账号只读浏览、竖横屏、返回键和图片显示验证，并在真机上发现并修复了 HTTP 图片 Mixed Content 与会话 Cookie 日志暴露问题。
 
 但“完整可发布”尚不成立：生产写路径未验收，原生 AI 未复测，图片上传展示有环境缺口，厨房 AI 创作超时，HTTPS 与发布签名未接入，Android 16 和 Android 6–12 未覆盖。上述缺口不能以“界面已完成”代替。

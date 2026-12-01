@@ -220,24 +220,6 @@ export const api = {
     pair: (payload) => request('/api/epicure/pair', { method: 'POST', body: payload, timeout: 30_000 })
   },
 
-  videos: (q, limit = 8) => request(`/api/videos/search${query({ q, limit })}`),
-  dishVideos: (payload = {}) =>
-    request(
-      `/api/videos/dish${query({
-        dishId: payload.dishId,
-        dishName: payload.dishName,
-        englishName: payload.englishName,
-        aliases: payload.aliases,
-        cuisineType: payload.cuisineType,
-        flavorType: payload.flavorType,
-        mainIngredients: payload.mainIngredients,
-        cookingMethods: payload.cookingMethods,
-        exclude: payload.exclude,
-        limit: payload.limit || 9,
-        page: payload.page || 1
-      })}`
-    ),
-
   upload: (dataUrl) => request('/api/upload', { method: 'POST', body: { image: dataUrl }, timeout: 60_000 }),
 
   posts: {

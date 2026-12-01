@@ -53,14 +53,6 @@
     grid-template-columns: 1fr;
   }
 
-  .video-search {
-    flex-wrap: wrap;
-  }
-
-  .video-search .btn {
-    width: 100%;
-  }
-
   .admin-stats {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -104,8 +96,8 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
-  .entry-grid--three {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .entry-grid--two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .cuisine-grid {
@@ -118,10 +110,6 @@
 
   .scene-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .video-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .home-hero {
@@ -431,7 +419,6 @@
   .rec-hero,
   .kitchen-hero,
   .community-hero,
-  .video-hero,
   .recipe-hero,
   .chat-picker-intro {
     margin-top: 2px;
@@ -442,7 +429,6 @@
   .rec-hero h1,
   .kitchen-hero h1,
   .community-hero h1,
-  .video-hero h1,
   .recipe-hero h1,
   .chat-picker-intro h1 {
     margin: 4px 0;
@@ -453,7 +439,6 @@
   .rec-hero p,
   .kitchen-hero p,
   .community-hero p,
-  .video-hero p,
   .recipe-hero p,
   .chat-picker-intro p {
     font-size: 10.5px;
@@ -517,10 +502,6 @@
     display: none;
   }
 
-  .music-dock {
-    bottom: calc(var(--nav-height) + var(--safe-bottom) + 8px);
-  }
-
   .sheet {
     max-height: 88vh;
   }
@@ -528,10 +509,6 @@
   .sheet__body {
     max-height: 62vh;
     overflow-y: auto;
-  }
-
-  .video-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .quick-strip,
@@ -555,7 +532,6 @@
 /* 高对比/减少透明度偏好时保证可读 */
 @media (prefers-reduced-transparency: reduce) {
   .bottom-nav,
-  .music-fab,
   .sheet,
   .home-hero__caption,
   .chat-composer {

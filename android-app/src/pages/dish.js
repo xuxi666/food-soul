@@ -113,7 +113,6 @@ export default {
           <div class="dish-actions">
             <a class="btn btn--primary btn--sm" href="/chat/${encodeURIComponent(dish.id)}" data-nav>${icon('chat')} 和这道菜聊聊</a>
             <a class="btn btn--ghost btn--sm" href="/recipe?dishId=${encodeURIComponent(dish.id)}&name=${encodeURIComponent(dish.name)}" data-nav>${icon('book')} 看菜谱</a>
-            <a class="btn btn--ghost btn--sm" href="/videos/${encodeURIComponent(dish.id)}" data-nav>${icon('video')} 视频</a>
           </div>
 
           ${dish.oneLiner && dish.intro ? html`<p class="dish-oneliner">「${dish.oneLiner}」</p>` : ''}
@@ -195,36 +194,6 @@ export default {
       const comments = createDishComments(dish.id);
       qs('[data-comments]', root)?.append(comments);
 
-      // 相关视频按需加载，失败静默（不伪造视频）
-      api
-        .dishVideos({
-          dishId: dish.id,
-          dishName: dish.name,
-          englishName: dish.nameEn,
-          aliases: dish.aliases,
-          cuisineType: cuisine?.name,
-          flavorType: tastes.map((x) => x.name).join(','),
-          mainIngredients: ingredients.slice(0, 6).join(','),
-          cookingMethods: techniques.join(','),
-          limit: 3
-        })
-        .then((videos) => {
-          const list = videos?.items || videos?.videos || [];
-          if (!list.length) return;
-          const host = qs('[data-related]', root);
-          if (!host) return;
-          host.insertAdjacentHTML('beforeend', html`
-            <div class="section-title"><div><h2>看看别人怎么做</h2><p>来自公开视频检索</p></div><a href="/videos/${encodeURIComponent(dish.id)}" data-nav>更多 ${icon('chevronRight')}</a></div>
-            <div class="video-rail">${list.slice(0, 3).map((video) => html`
-              <a class="video-mini" href="${video.url || video.link || '#'}" target="_blank" rel="noopener noreferrer">
-                <span class="video-mini__thumb">${image(video.thumbnail || video.cover || video.image, video.title || '做菜视频', { name: dish.name })}<i>${icon('play')}</i></span>
-                <strong>${video.title || '做菜视频'}</strong>
-                <em>${video.author || video.site || ''}</em>
-              </a>`)}
-            </div>
-          `.toString());
-        })
-        .catch(() => {});
     } catch (error) {
       root.innerHTML = html`
         ${pageHeader({ title: '菜品', back: true })}
