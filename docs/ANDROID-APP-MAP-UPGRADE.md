@@ -293,4 +293,5 @@ curl "http://127.0.0.1:5199/api/map/districts?adcode=130900"
 - 地图国家视角保留省份/城市覆盖；省级视角只为有菜的城市生成独立图片卡；空城市仍可定位、查看城市信息、打卡，但不显示菜品卡。
 - 新增 18 条城市锚点映射（如保定—驴肉火烧、大同—刀削面、呼伦贝尔—手把肉、黔东南—酸汤鱼、红河—过桥米线、塔城—大盘鸡）；`placeNote` 明确写“城市锚点/代表之一”，不宣称唯一发源地。
 - 生产接口：`/api/map/catalog` 返回 342 城（337 目标 + 5 个历史/特别行政区）、102 条已上图菜品；`/api/map/coverage` 返回 `covered=41`、`pending=296`、`coveredRegional=0`。
-- APP **0.3.4 / versionCode 9** 已构建并上传；详细覆盖台账、分省统计、字段与验收命令见 [NATIONAL-CITY-COVERAGE.md](./NATIONAL-CITY-COVERAGE.md)。
+- APP **0.3.4 / versionCode 9** 已构建并上传；APK `data/app-release/food-soul-0.3.4.apk`，6,545,763 B，SHA-256 `231c426a875af0ad1093eba3313085ce0848b94a3ae3d20f0d051e1f8f9dc749`。
+- 详细覆盖台账、分省统计、字段与验收命令见 [NATIONAL-CITY-COVERAGE.md](./NATIONAL-CITY-COVERAGE.md)。
