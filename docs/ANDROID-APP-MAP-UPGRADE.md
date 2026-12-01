@@ -1,7 +1,7 @@
 # 食有灵 Android APP · 美食地图定位与交互升级
 
 更新日期：2026-12-01  
-APP 版本：0.3.1（versionCode 6）  
+APP 版本：0.3.2（versionCode 7）  
 范围：只改 `android-app/` 与新增的后端地图接口；网页 `src/`、`public/`、`index.html`、`vite.config.js` 未改动。
 
 ## 1. 原来的问题与根因
@@ -109,13 +109,46 @@ GET /api/map/districts?adcode=130900
 ### 2.5 交互
 
 - 全国：省界、城市聚合、菜系/味型筛选、按分类着色、代表城市与数量；
-- 省级：自动进入地级市分布，城市图片小卡或聚合；
-- 城市：菜品图片圆角卡（白边/阴影）+ 数量聚合，点击聚合弹出菜品列表，点击单菜弹出预览卡，再进入现有菜品详情；
+- 省级（≥5.55；窄屏 ≥5.7）：不再用城市白条/图片聚合，直接显示独立菜品图卡；同城默认 3 张，6.4 级以上 4 张，7.2 级以上 9 张，8.4 级以上全部；当前视野内按城市分配，空间不足时用 `+N 道` 圆形徽标收口；
+- 城市：菜品图片圆角卡（白边/阴影）按屏幕网格分散，同一城市多张卡不共享容器、不互相遮挡；点击单菜弹出预览卡，再进入现有菜品详情；
 - 街区：区县边界、街道标签、底图道路/路名；无餐厅数据时只展示“地域代表菜品”；
 - 定位：设备 GPS → 逆地理 → 地图移动到真实坐标 → 独立蓝色位置点/精度圈；沧州等无菜城市只显示位置卡；
 - 权限拒绝/定位失败：明确提示，地图保持可浏览，并打开“省 → 市 → 区县”手动选择；
 - 状态恢复：`sessionStorage` 记录中心点、缩放、筛选和选中城市，从菜品详情返回时恢复位置/缩放/筛选；
 - 选中菜品有品牌色描边；卡片尺寸有上限；图片懒加载。
+
+### 2.6 省级·城市视角独立菜品图卡（0.3.2）
+
+截图对应的缩放约 **6.27（省级 · 城市视角）**。旧实现把同城菜品挂在同一个 markercluster 里，省级先显示白色城市条，要到 7.4 级才散开；这次把“白条/多图同框”去掉：
+
+- **起始层级**：`dishMinZoom()` 按地图可视宽度返回 5.55（≥360px）或 5.7（窄屏），不再用固定 7.4；到这一级城市聚合层立即让位给菜品图卡层；
+- **独立图卡**：每个菜品一个 `L.marker` + `L.divIcon`，46px 图片、白边、圆角、柔和阴影，各自悬浮，绝不放在同一个横向白条容器里；
+- **屏幕避让**：同城菜共用城市坐标，不能用改经纬度“散开”。改为在 `layoutDishMarkers()` 里把城市锚点投影到屏幕，按 58×72px 碰撞矩形尝试 3×3 网格/环形候选偏移；偏移只写在 `--dish-dx/--dish-dy` CSS 变量上，`marker` 的真实经纬度、点击 id、详情路由都不变；
+- **按缩放渐进**：5.55–6.4 每城 3 张、6.4–7.2 每城 4 张、7.2–8.4 每城 9 张、8.4+ 全部；另有全屏总量上限，防止低倍视图铺满；
+- **空间不足**：某城图卡放不下且剩余 ≥2 张时，显示一个 `+N 道` 小圆徽标；点击打开“还有 N 道菜”列表，再选单菜。徽标不是多图白条；
+- **图片路径**：原生包 `https://localhost` 读不到 `/dishes`，现在用 `mediaUrl()` 指向 API 域名，并通过现有 `data-fs-native`/CapacitorHttp 桥接加载；网页端仍走相对路径；
+- **选中态**：点击图卡后品牌朱砂色描边 + 轻微放大；预览弹层仍复用 `openDishPreview`，点击“查看菜品详情”进入 `/dishes/:id`；
+- **跟随地图**：`move/zoom/resize` 触发 `scheduleDishLayout()`，拖动/缩放结束后重新投影与避让；图卡外层的 Leaflet 位置始终由真实城市坐标驱动。
+
+验收记录（模拟器 1080×2400，地图 stage 约 391×617）：
+
+| 场景 | 结果 |
+|---|---|
+| 河北/济南附近，z=6.27 | 5 张独立图卡（济南 3、德州 1、淄博 1）+ `+4 道` 徽标；`overlaps=[]`，无城市白条 |
+| 成都，z=11 | 6 张独立川菜图卡，全部图片加载成功，`overlaps=[]`；同城卡片在成都锚点周围网格分散 |
+| 成都，z=6.27 | 3 张成都图卡 + 3 张重庆图卡 + 成都 `+3 道` 徽标；点徽标打开“成都 · 还有 3 道菜”列表 |
+| 河北，z=5.4 | 菜品层隐藏（0 张图卡），城市聚合/城市图片小卡显示，符合全国/省级过渡 |
+| 点击麻婆豆腐 | 预览弹层标题“麻婆豆腐”，详情按钮进入 `/dishes/mapo-tofu`；选中图卡 `border-color: rgb(185,65,50)` |
+| 拖拽 0.08° 后 | 图卡锚点随地图平移，仍以真实城市投影为基准，偏移量不被写入菜品数据 |
+
+截图：
+
+- `docs/screenshots/app-dish-hebei-z627.png`
+- `docs/screenshots/app-dish-east-z627.png`
+- `docs/screenshots/app-dish-chengdu-z11.png`
+- `docs/screenshots/app-dish-chengdu-z627.png`
+- `docs/screenshots/app-dish-preview-chengdu.png`
+- `docs/screenshots/app-dish-zoomout-54.png`
 
 ## 3. API 与数据库
 
@@ -165,9 +198,9 @@ GET /api/map/districts?adcode=130900
 - `android-app/src/pages/map.js`
 - `android-app/src/pages/checkin.js`
 - `android-app/src/styles/map.css`
-- `android-app/src/config.js`（0.3.1 / build 6）
+- `android-app/src/config.js`（0.3.2 / build 7）
 - `android-app/package.json` / `package-lock.json`（Leaflet）
-- `android-app/android/app/build.gradle`（versionCode 6 / 0.3.1）
+- `android-app/android/app/build.gradle`（versionCode 7 / 0.3.2）
 - `server/map-api.mjs`
 - `server/food-map.mjs`
 
@@ -204,7 +237,7 @@ curl "http://127.0.0.1:5199/api/map/districts?adcode=130900"
 
 - 真机 `YX8PPF6LINPVPFAE`（PEYM00，Android），`adb install -r app-debug.apk` 覆盖安装，保留用户数据；
 - 模拟器 `emulator-5554`（`foodsoul_test`），用于可复现的天津坐标测试；
-- APK：`versionCode=6`、`versionName=0.3.1`。
+- APK：`versionCode=7`、`versionName=0.3.2`。
 
 实际结果：
 
@@ -240,14 +273,27 @@ curl "http://127.0.0.1:5199/api/map/districts?adcode=130900"
   - 天津 WGS → 天津市/河西区；
   - 沧州区县接口 16 个要素。
 - 生产逆地理第一次出现超时，原因是服务器 Node `fetch` 走不通 BigDataCloud 的 IPv6 路径；已改为强制 IPv4 的 `https.get`，部署后恢复。
-- APP 0.3.1 已通过 `scripts/publish-app.mjs --upload` 发布：`/api/app/version` 返回 `versionCode=6`、`versionName=0.3.1`，APK `/api/app/download` 可下载。独立 `versionCode` 确保已装 0.3.0 的设备能收到更新。
+- APP 0.3.2 已通过 `scripts/publish-app.mjs --upload` 发布：`/api/app/version` 返回 `versionCode=7`、`versionName=0.3.2`，APK `/api/app/download` 可下载；文件 `data/app-release/food-soul-0.3.2.apk`，6,572,390 B，SHA-256 `4965e7a9a34918ea18ca203518c30dd6019b40d8c556baafb5fc221129dd9a7b`。
 
 ## 7. 已知未完成/风险
 
 1. **底图授权**：高德瓦片未配置正式 key，只能内测；这是上架前必须解决的合规项。
 2. **标准地图审图号**：DataV 边界不是正式标准地图，不能直接用于公开发布。
 3. **逆地理依赖**：BigDataCloud 是第三方公共服务，存在限流/不可用风险；失败时会降级并提示手动选择，但正式产品应换有 SLA 的服务。
-4. **沧州无菜**：现有数据没有沧州已确认菜品，没有伪造；需要产品补真实菜品/餐厅数据后才能出现沧州菜品标记。
+4. **沧州覆盖口径变化**：0.3.2 时沧州没有已确认城市菜品；0.3.3 起按河北区域代表菜“驴肉火烧”关联，并明确标注 `scope=region`，不是“发源于沧州”的断言。
 5. **餐厅级位置**：目前没有真实餐厅 POI 数据，街区层只显示地域代表菜品，不伪装餐馆。
-6. **生产发布已完成**：后端与 APP 0.3.1 均已上线；后续如只更新 APP 而回滚后端，会失去逆地理接口，APP 会降级到手动选择而不是误报城市。
-7. **截图可读性**：当前环境视觉 OCR 服务不可用，截图已保存，最终视觉验收需人工打开确认。
+6. **生产发布已完成**：后端 337 城覆盖数据与 APP 0.3.3（versionCode 8）均已上线；后续如只更新 APP 而回滚后端，会失去覆盖目录，APP 会回退到旧城市表并缺少 314 条区域代表关联。
+7. **截图可读性**：截图已保存；本次已用多模态读图核对独立卡片、无共享白条，最终视觉验收仍建议人工打开确认。
+
+## 8. 0.3.3 全国 337 城覆盖更新（2026-12-01）
+
+- 覆盖口径从“50 城/81 菜”扩展到 **337 个直辖市/地级行政区**；县级市 393 个留在底表，下一阶段处理。
+- 337 城全部有关联菜品，但必须区分：
+  - **23 城**使用城市专属菜（`scope=city`）；
+  - **314 城**使用同省区域代表菜（`scope=region`），UI 明示“区域代表菜 · 同省共享”，不冒充城市专属发源。
+- 地图国家视角保留省份/城市覆盖；省级视角使用 337 城真实城市坐标生成独立图片卡；同城多菜继续屏幕避让，点击进入真实 `dishId` 详情。
+- **沧州不再显示“无菜”**：现按河北区域代表菜“驴肉火烧”关联，并在预览中标记区域代表；这不是“驴肉火烧发源于沧州”的断言。
+- 生产接口已更新：`/api/map/catalog` 返回 342 城（337 目标 + 5 个历史/特别行政区）、398 条菜品关联；`/api/map/coverage` 返回 `covered=337`、`coveredRegional=314`。
+- APP **0.3.3 / versionCode 8** 已构建并上传；APK `data/app-release/food-soul-0.3.3.apk`，6,545,812 B，SHA-256 `2663240d247b3249b7784e586b0d12b5508388a21add5252bfab93ab2a37e1b3`。
+- 新增 22 道区域代表菜与图片，来源记录在 `server/data/regional-dish-sources.json`；图片来自公开图片搜索，商用前仍需逐张复核版权与菜品一致性。
+- 详细覆盖台账、分省统计、字段与验收命令见 [NATIONAL-CITY-COVERAGE.md](./NATIONAL-CITY-COVERAGE.md)。
