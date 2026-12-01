@@ -6,7 +6,7 @@
 >
 > 重要限制：只验证了 Debug 包；没有 Android 16、Android 6–12 设备，没有发布签名；写路径使用本地隔离后端，未写入生产账号与生产内容。
 >
-> 最终包：`android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,641 字节，SHA-256 `5E9FA339D13630CACAD8A8B2E10091D06501E2C023625791C3F672302D3534DB`。
+> 最终包：`android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,641 字节，SHA-256 `0B4D8DEE527E16D2F45E77E32A18EA597CB53F1A5DD68F96DF47510E575DB10A`。
 
 ## 0. 五栏导航专项回归（2026-12-01）
 
@@ -14,12 +14,12 @@
 
 | 项目 | 结果 |
 | --- | --- |
-| APP `npm run build` | 通过，42 个模块；CSS 93.33 kB，主 JS 61.49 kB |
+| APP `npm run build` | 通过，42 个模块；CSS 94.42 kB，主 JS 61.73 kB |
 | `node --check` | `server/api.mjs`、`server/db.mjs`、`server/community.mjs`、APP 路由/页面脚本全部通过 |
 | `npx cap sync android` | 通过，已复制 `dist` 与 Capacitor 配置 |
 | `gradlew assembleDebug` | 通过（Gradle 8.11.1 / JDK 21 / compileSdk 35） |
 | 网页端隔离 | `git diff -- src public index.html vite.config.js` 为空 |
-| 新 APK | 4,466,641 字节；SHA-256 `5E9FA339D13630CACAD8A8B2E10091D06501E2C023625791C3F672302D3534DB` |
+| 新 APK | 4,466,641 字节；SHA-256 `0B4D8DEE527E16D2F45E77E32A18EA597CB53F1A5DD68F96DF47510E575DB10A` |
 
 ### 0.2 浏览器移动端验收（360×748 / 764×360）
 
@@ -49,22 +49,28 @@
 | 菜谱分享社区 | 通过 | 点击“分享到社区”进入 `/community/new?share=kitchen`，标题/正文/食材/步骤预填；发布后帖子详情显示完整菜谱；草稿发布成功后清空 |
 | 帖子收藏与互动 | 通过 | 详情收藏后按钮变“已收藏”，个人页收藏出现该帖子；点赞、收藏进入互动记录，显示“点赞/收藏 · 日期” |
 | 我的内容真实过滤 | 通过 | 本地隔离库测试账号按 `authorId` 拉取，初始 0 条；发布 1 条后显示“帖子 1 / 菜谱 1”；服务端默认列表仍为 27 条，证明是增量过滤 |
-| 昵称编辑 | 通过 | `PATCH /api/auth/profile` 将“导航测试”改为“导航测试改”，本地 auth 与页面标题同步更新；资料弹层明确无头像上传 |
+| 昵称编辑 | 通过 | `PATCH /api/auth/profile` 将“导航测试”改为“导航测试改”，本地 auth 与页面标题同步更新；只改昵称时头像保持不变 |
+| 头像上传 | 通过 | 浏览器移动端选择 1200×800 PNG，客户端裁成 512×512 JPEG 后 `POST /api/upload`，再 `PATCH /api/auth/profile`；弹层关闭，我的页头像实际解码 512×512 |
+| 头像持久化 | 通过 | 重新加载 `/profile` 后 `/api/auth/me` 与头像 `<img>` 仍为同一 `/uploads/…jpg`；登录响应也返回头像 |
+| 历史内容头像 | 通过 | 改头像后 `GET /api/posts?authorId=` 中历史帖子作者快照同步为新头像，帖子详情正常显示，作者名仍保留发布时快照 |
+| 头像边界 | 通过 | 恢复首字头像后 `<img>` 移除并回到首字；任意外链 `https://evil.example/x.jpg` 被 400 拒绝；未登录上传返回 401 |
+| 原生头像渲染 | 通过 | Android 15 模拟器 WebView 中注入本地测试用户态：我的页头像 64×64、无横向溢出；HTTP 头像经 CapacitorHttp 桥接后实际解码 800×533 |
 | 设置页 | 通过 | AI 模型、通知未开放、关于、清空浏览历史/搜索记录均可进入或执行 |
 | 游客限制 | 通过 | 未登录 `/profile/content` 显示登录/注册空态，不展示任何人的私有内容 |
 
 ### 0.4 真机安装
 
-- 新 APK 已通过 `adb install -r` 安装到 OPPO PEYM00（Android 13 / API 33），`lastUpdateTime=2026-12-01 13:15:05`，`versionName=0.1.0`。
-- WebView 调试目标已建立：`https://localhost/`，标题 `食有灵 FOOD SOUL`，证明原生启动与新资源加载成功。
+- 新 APK 已通过 `adb install -r` 安装到 OPPO PEYM00（Android 13 / API 33）与 Android 15（API 35）模拟器，`lastUpdateTime=2026-12-01 13:46:05`，`versionName=0.1.0`。
+- WebView 调试目标已建立：`https://localhost/`，标题 `食有灵 FOOD SOUL`，五栏导航与我的页在原生 WebView 中渲染正常；证明原生启动与新资源加载成功。
 - 本次安装后设备处于安全锁屏，无法在不输入锁屏密码的情况下重复截图/点击验收；因此本轮不声称已完成真机五栏视觉复测。五栏布局、横竖屏、返回键与安全区仍沿用上一轮真机验收基线，新增页面以浏览器移动端仿真为准。
 
 ### 0.5 本轮未覆盖
 
 1. 安全锁屏解除后的真机五栏视觉复测、横竖屏与系统返回键复测。
 2. 生产后端账号的昵称更新、`authorId` 过滤与菜谱分享写入。
-3. 真实头像上传（当前无接口，页面已如实说明）。
-4. Android 16、Android 6–12 与发布签名包。
+3. 安全锁屏解除后的原生头像选择器与真实登录上传复测；本轮头像写入链路由浏览器移动端仿真与本地 API 验证，原生端验证了头像渲染与 HTTP 图片桥接。
+4. 生产后端账号的头像上传与历史内容头像刷新。
+5. Android 16、Android 6–12 与发布签名包。
 
 ## 1. 构建与包信息
 
@@ -79,7 +85,7 @@
 | 应用名 / 启动 Activity | `食有灵 FOOD SOUL` / `com.foodsoul.app.MainActivity` |
 | 最低 / 目标 SDK | 23 / 35 |
 | 签名 | Android Debug 证书，`C=US, O=Android, CN=Android Debug`；SHA-256 `47baa62b7b54cb66d7e1357a82f600c2c3d0a9d196ca95cc78a51dfd57f3db23` |
-| 大小 / SHA-256 | 4,466,641 字节 / `5E9FA339D13630CACAD8A8B2E10091D06501E2C023625791C3F672302D3534DB` |
+| 大小 / SHA-256 | 4,466,641 字节 / `0B4D8DEE527E16D2F45E77E32A18EA597CB53F1A5DD68F96DF47510E575DB10A` |
 | 资源检查 | APK 内含自适应/圆形/各密度启动图标、横竖屏 splash、`assets/public/index.html` 与绝对 `/assets` 产物 |
 | 网页端根构建 `npm run build` | 通过（85 模块）；`git diff -- src/ public/ index.html vite.config.js` 为空 |
 

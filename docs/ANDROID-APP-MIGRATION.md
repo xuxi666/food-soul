@@ -22,15 +22,23 @@
 - AI厨房保留 Epicure 食材库/风味图谱/配方设计/AI 菜谱/营养分析真实链路；新增顶部功能跳转、食材详情、菜谱分享到社区草稿、生成后营养分析；`toShareRecipe` 映射后端 `cleanRecipe` 需要的字段。
 - 社区新增推荐/最新/热门（保留既有讨论最多）排序、卡片信息流、滚动自动加载、帖子收藏、点赞/评论/回复本机互动记录；推荐排序按点赞与讨论量加时间衰减。
 - 我的新增收藏/历史/帖子/菜谱/互动记录/模型/设置/通知/关于入口；帖子与菜谱通过 `GET /api/posts?authorId=` 拉取当前账号真实内容；游客只看到登录/注册，不展示私有数据；管理员入口仅管理员可见。
-- 新增 `PATCH /api/auth/profile` 仅更新昵称（1–20 字），邮箱/密码仍由原账号体系管理；资料弹层明确“无头像上传接口”，头像只按昵称首字生成。
+- 新增 `PATCH /api/auth/profile`，可更新昵称（1–20 字）与头像；邮箱/密码仍由原账号体系管理。头像上传复用登录后的 `POST /api/upload`，客户端先裁成 512×512 JPEG，再保存 `/uploads/<uuid>.jpg`。
 - 服务端新增 `authorId` 过滤是增量能力，默认 `/api/posts` 行为不变；网页端 `src/`、`public/`、`index.html`、`vite.config.js` 零改动。
+
+### 0.1 用户头像上传（2026-12-01）
+
+- 数据层：`users` 表新增 `avatar TEXT NOT NULL DEFAULT ''`，旧库启动时自动 `ALTER TABLE`；`findSessionUser`、登录响应与 `/api/auth/me` 都会返回头像，刷新后不丢。
+- 写入链路：`POST /api/upload` 校验登录、图片 MIME、文件头与 3MB 上限；`PATCH /api/auth/profile` 只接受 `/uploads/<uuid>.(jpg|jpeg|png|webp|gif)`，拒绝任意外链。
+- 展示链路：我的页头像、编辑资料弹层、社区卡片、帖子详情、评论/回复、菜品评论、评论输入框都读取作者头像；加载失败回退昵称首字，不再显示菜品占位图。原生端 HTTP 头像同样走 CapacitorHttp 图片桥接。
+- 历史内容：改头像时同步更新社区帖子、帖子评论与菜品评论中的作者快照，避免同一用户新旧头像混用；昵称仍保留发布时快照。
+- APP 交互：点击我的页头像或“编辑资料”打开弹层；选图后自动居中裁成正方形、压缩上传，成功即保存并关闭弹层；已有头像可“恢复首字头像”。
 
 ## 1. 审计结论
 
 - 网页端入口是 `index.html` → `src/main.js` → `src/book/index.js`；站内页面由 `src/router.js` 和 `src/book/chapters.js` 管理，不能直接作为 APP 路由复用。
 - 业务数据主要来自 `server/api.mjs`、`server/community.mjs`、`server/epicure-*.mjs`、`server/recommendations.mjs`；`server/videos.mjs` 仅服务网页端，APP 已不调用。
 - 网页端很多交互是画册专属（封面、开合、书签、左右纸页、流体转场）；APP 明确不复用，改为五栏底部导航和卡片页面。
-- 网页端并未实现提示词中列出的全部个人中心能力：**收藏、浏览历史、我的菜谱/帖子/评论、消息通知、全局搜索、头像/个人介绍编辑、用户协议/隐私政策页面目前没有对应服务端接口或页面**。APP 已用本地存储实现收藏与历史，并新增搜索、通知空态和关于页；但“双端账号同步”仍无接口，不能标记为已完成。
+- 网页端并未实现提示词中列出的全部个人中心能力：**收藏、浏览历史、我的菜谱/帖子/评论、消息通知、全局搜索、个人介绍编辑、用户协议/隐私政策页面目前没有对应服务端接口或页面**。APP 已用本地存储实现收藏与历史，并新增搜索、通知空态、关于页和头像上传；但“收藏/历史双端账号同步”仍无接口，不能标记为已完成。
 - 网页端写接口普遍有 `sameOrigin()` 校验，登录还依赖 HttpOnly Cookie。APP 已用 Capacitor 原生 HTTP 桥接手动携带 `fs_session` Cookie，开发环境另有 Vite 代理剥离 `Origin/Referer`；这解决了联调，但也意味着原生请求不带 `Origin` 会被服务端视为同源，正式发布前应评估更严格的来源校验方案。
 - Android SDK、Gradle、build-tools 已安装（`E:\Android\Sdk`，Gradle 8.11.1，JDK 21）；Android 15（API 35）Pixel 6 模拟器和 OPPO PEYM00（Android 13 / API 33）真机均已完成 APK 安装与原生运行时验证。仍是 Debug 签名，未做 Android 16、Android 6–12 和发布签名验证；生产写路径仍未验收。
 
@@ -42,10 +50,10 @@
 | 设计系统 | 完成 | 东方美学 Token、响应式竖/横屏、五栏底部导航、页面缓存与旋转状态保留 |
 | 内容系统 | 基本完成 | 首页/发现/图鉴/菜系/口味/菜品/搜索/关于；图鉴“全部”实测 93 道（八大菜系 + 6 道 AI 菜）；原生包连正式 API 显示 87 道、20 条食客记录；视频与背景音乐已按产品要求从 APP 移除 |
 | AI / 厨房 | 基本完成 | 推荐真实生成、菜品对话真实 SSE、AI 推荐菜 `ai_dish` 对话、Epicure 食材搭配真实返回；图鉴菜谱与营养分析真实完成一次，厨房 AI 创作一次 120 秒超时并显示中文错误。原生端 AI 对话未用可用模型账号复测 |
-| 社区 / 用户 | 浏览器与原生写路径均已本地验收；生产写未验收 | 本地隔离后端测试账号完成注册、登录、退出、发帖、评论；浏览器 DEV 与 Android 原生 `CapacitorHttp` 各跑通一次。未注册生产账号、未写入生产内容 |
+| 社区 / 用户 | 浏览器与原生写路径均已本地验收；生产写未验收 | 本地隔离后端测试账号完成注册、登录、退出、发帖、评论；浏览器 DEV 与 Android 原生 `CapacitorHttp` 各跑通一次。头像上传、资料持久化与历史作者快照刷新已在浏览器移动端验收；未注册生产账号、未写入生产内容 |
 | Android 原生体验 | 已在模拟器与真机验收 | Android 15（API 35）Pixel 6 AVD：安装、冷启动、五栏导航、深路径重载、系统返回键、横竖屏、安全区、原生 Cookie 会话、发帖/评论均通过。OPPO PEYM00（Android 13 / API 33）：安装包哈希一致、真实账号登录态保持、360×748 竖屏、764×308 横屏、系统返回、深路径、首页/图鉴/菜品/社区/帖子/管理只读页面通过；原生 HTTP 图片桥接后图片正常显示。品牌图标/splash 已替换；`versionName 0.1.0`；Debug 证书 |
 | 双端回归 | 通过 | 网页源码零改动（`git diff -- src/ index.html vite.config.js` 为空）；网页根构建通过；网页画册封面开合、翻页、目录、合上已回归；APP 浏览器 22 路由 + 原生模拟器/真机巡检通过 |
-| Debug APK | 已生成并在模拟器、真机安装 | `android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,641 字节，SHA-256 `5E9FA339D13630CACAD8A8B2E10091D06501E2C023625791C3F672302D3534DB` |
+| Debug APK | 已生成并在模拟器、真机安装 | `android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,641 字节，SHA-256 `0B4D8DEE527E16D2F45E77E32A18EA597CB53F1A5DD68F96DF47510E575DB10A` |
 
 ### 1.2 设备验证中发现并修复的问题
 

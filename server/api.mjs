@@ -15,8 +15,8 @@ import { buildCreativePrompt, buildChatFlavorContext } from './epicure-prompts.m
 import { validateCreative } from './epicure-recipe-schema.mjs';
 import { callTool as epicureCall } from './epicure-client.mjs';
 import { demoGreeting, demoCategoryGreeting } from './demo.mjs';
-import { listComments, addComment, toggleLike, reportComment, deleteComment, commentCountByDish } from './store.mjs';
-import { listPosts, addPost, toggleLike as togglePostLike, addComment as addPostComment, reportPost, removePost, saveImage, postStats, findPost, aiReplyStats, KINDS } from './community.mjs';
+import { listComments, addComment, toggleLike, reportComment, deleteComment, commentCountByDish, updateCommentAvatar } from './store.mjs';
+import { listPosts, addPost, toggleLike as togglePostLike, addComment as addPostComment, reportPost, removePost, saveImage, postStats, findPost, aiReplyStats, updateAuthorAvatar, KINDS } from './community.mjs';
 import { searchDishVideos, searchVideos } from './videos.mjs';
 import { searchDishes, findDish, generatedDishes, localDishesPage } from './dish-search.mjs';
 import { recommend, normalizeConditions, normalizeFeedbackPayload } from './recommendations.mjs';
@@ -25,7 +25,7 @@ import { personaForCategory, dishesForCategory } from '../src/data/categories.js
 import { extractJSON } from './json-utils.mjs';
 import { chatStream, complete } from './ai-adapter.mjs';
 import { getCurrentUser, setSessionCookie, clearSessionCookie, requireUser, requireAdmin, sameOrigin, syncRole } from './auth.mjs';
-import { createUser, findUserByEmail, insertRecommendationFeedback, updateUserName } from './db.mjs';
+import { createUser, findUserByEmail, findUserById, insertRecommendationFeedback, updateUserName, updateUserAvatar } from './db.mjs';
 import { hashPassword, verifyPassword } from './security.mjs';
 import { getAIStatus, getAIConfig, testUserConfig, saveUserConfig, deleteUserConfig, listUserModels, markAIConfigStatus } from './ai-config.mjs';
 import { resolveAIConfig, getSiteMode, getSiteAIStatus } from './site-ai.mjs';
@@ -167,7 +167,9 @@ function noteAIStatus(user, status, err) {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function publicUser(user) {
-  return user ? { id: user.id, email: user.email, name: user.name, role: user.role || 'user' } : null;
+  return user
+    ? { id: user.id, email: user.email, name: user.name, avatar: user.avatar || '', role: user.role || 'user' }
+    : null;
 }
 
 function authPayload(user) {
@@ -219,18 +221,43 @@ async function handleLogin(req, res) {
     return send(res, 401, { error: '邮箱或密码错误' });
   }
   setSessionCookie(req, res, row.id);
-  return send(res, 200, authPayload(syncRole({ id: row.id, email: row.email, name: row.name, role: row.role })));
+  return send(
+    res,
+    200,
+    authPayload(syncRole({ id: row.id, email: row.email, name: row.name, avatar: row.avatar || '', role: row.role }))
+  );
 }
+
+const PROFILE_AVATAR_RE = /^\/uploads\/[a-f0-9-]+\.(jpg|jpeg|png|webp|gif)$/i;
 
 async function handleUpdateProfile(req, res) {
   if (!sameOrigin(req)) return send(res, 403, { error: '非法请求来源' });
   const user = requireUser(req, res, send);
   if (!user) return;
   const body = await readJson(req);
-  const name = String(body.name || '').trim().slice(0, 20);
-  if (name.length < 1) return send(res, 400, { error: '昵称至少 1 个字' });
-  updateUserName(user.id, name);
-  return send(res, 200, authPayload({ ...user, name }));
+
+  const hasName = Object.prototype.hasOwnProperty.call(body, 'name');
+  const name = hasName ? String(body.name || '').trim().slice(0, 20) : user.name;
+  if (!name || name.length < 1) return send(res, 400, { error: '昵称至少 1 个字' });
+
+  const hasAvatar = Object.prototype.hasOwnProperty.call(body, 'avatar');
+  const avatar = hasAvatar ? String(body.avatar || '').trim() : user.avatar || '';
+  if (avatar && !PROFILE_AVATAR_RE.test(avatar)) {
+    return send(res, 400, { error: '头像地址不合法，请重新上传' });
+  }
+
+  const nameChanged = name !== user.name;
+  const avatarChanged = avatar !== (user.avatar || '');
+  if (nameChanged) updateUserName(user.id, name);
+  if (avatarChanged) updateUserAvatar(user.id, avatar);
+  if (avatarChanged) {
+    // 社区帖子、帖子评论、菜品评论都保存了作者快照，改头像时一起刷新。
+    updateAuthorAvatar(user.id, avatar);
+    updateCommentAvatar(user.id, avatar);
+  }
+
+  const updated = findUserById(user.id) || { ...user, name, avatar };
+  return send(res, 200, authPayload(updated));
 }
 
 async function handleLogout(req, res) {
@@ -1268,7 +1295,7 @@ async function handleComments(req, res, url) {
     const user = requireUser(req, res, send, '登录后即可参与美食交流');
     if (!user) return;
     const body = await readJson(req);
-    const who = { id: user.id, name: user.name || user.email.split('@')[0] };
+    const who = { id: user.id, name: user.name || user.email.split('@')[0], avatar: user.avatar || '' };
     const content = String(body.content || '').trim();
     if (!body.dishId || !findDish(body.dishId)) return send(res, 400, { error: '菜品不存在' });
     if (content.length < 2) return send(res, 400, { error: '评论太短了，至少 2 个字' });
@@ -1381,7 +1408,7 @@ async function handlePosts(req, res, url) {
 
     // 允许最多 3 张 3MB 图片的 dataURL（base64 膨胀约 1.34 倍）
     const body = await readJson(req, 14 * 1024 * 1024);
-    const who = { id: user.id, name: user.name || user.email.split('@')[0] };
+    const who = { id: user.id, name: user.name || user.email.split('@')[0], avatar: user.avatar || '' };
     const content = String(body.content || '').trim();
     if (content.length < 2) return send(res, 400, { error: '说点什么吧，至少 2 个字' });
     if (content.length > 800) return send(res, 400, { error: '帖子最多 800 字' });
@@ -1424,7 +1451,7 @@ async function handlePosts(req, res, url) {
       dishId: body.dishId || '',
       cuisineId: body.cuisineId || '',
       tasteId: body.tasteId || '',
-      author: { id: who.id, name: who.name },
+      author: { id: who.id, name: who.name, avatar: who.avatar },
       recipe: body.recipe,
     });
     return send(res, 201, { post });
@@ -1445,12 +1472,12 @@ async function handlePosts(req, res, url) {
     if (!user) return;
 
     const body = await readJson(req);
-    const who = { id: user.id, name: user.name || user.email.split('@')[0] };
+    const who = { id: user.id, name: user.name || user.email.split('@')[0], avatar: user.avatar || '' };
     const content = String(body.content || '').trim();
     if (content.length < 1) return send(res, 400, { error: '评论不能为空' });
     const result = addPostComment(parts[0], {
       content,
-      author: { id: who.id, name: who.name },
+      author: { id: who.id, name: who.name, avatar: who.avatar },
       parentId: body.parentId || null,
     });
     if (!result.ok) {

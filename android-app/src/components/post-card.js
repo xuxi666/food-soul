@@ -9,7 +9,7 @@ export function postCard(post, { compact = false } = {}) {
     <article class="post-card ${compact ? 'post-card--compact' : ''}">
       <a class="post-card__main" href="/community/${encodeURIComponent(post.id)}" data-nav>
         <header class="post-card__head">
-          ${avatar(post.author?.name || '食客', 'sm')}
+          ${avatar(post.author?.name || '食客', 'sm', post.author?.avatar)}
           <div class="post-card__who">
             <strong>${post.author?.name || '食客'}</strong>
             <span>${formatTime(post.createdAt)}${post.kind ? ` · ${post.kind}` : ''}</span>

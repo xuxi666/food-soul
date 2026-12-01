@@ -22,6 +22,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     email TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
+    avatar TEXT NOT NULL DEFAULT '',
     password_hash TEXT NOT NULL,
     password_salt TEXT NOT NULL,
     created_at INTEGER NOT NULL
@@ -210,6 +211,9 @@ const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name)
 if (!userCols.includes('role')) {
   db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
 }
+if (!userCols.includes('avatar')) {
+  db.exec("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
+}
 
 /* ---------------- 迁移：旧单套内置 AI → site_ai_profiles ---------------- */
 const PROVIDER_LABEL = { deepseek: 'DeepSeek', zhipu: '智谱 AI', volcengine: '火山引擎', custom: '自定义' };
@@ -272,6 +276,11 @@ export function updateUserName(id, name) {
   return findUserById(id);
 }
 
+export function updateUserAvatar(id, avatar) {
+  db.prepare('UPDATE users SET avatar = ? WHERE id = ?').run(String(avatar || ''), String(id || ''));
+  return findUserById(id);
+}
+
 /* ---------------- sessions ---------------- */
 
 export function createSession({ tokenHash, userId, expiresAt }) {
@@ -286,7 +295,7 @@ export function createSession({ tokenHash, userId, expiresAt }) {
 export function findSessionUser(tokenHash) {
   const row = db
     .prepare(
-      `SELECT s.user_id, s.expires_at, u.email, u.name, u.role
+      `SELECT s.user_id, s.expires_at, u.email, u.name, u.avatar, u.role
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`
     )
@@ -296,7 +305,7 @@ export function findSessionUser(tokenHash) {
     db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
     return null;
   }
-  return { id: row.user_id, email: row.email, name: row.name, role: row.role || 'user' };
+  return { id: row.user_id, email: row.email, name: row.name, avatar: row.avatar || '', role: row.role || 'user' };
 }
 
 export function deleteSession(tokenHash) {

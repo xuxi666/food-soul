@@ -106,7 +106,7 @@ export function addComment({ dishId, parentId = null, content, author, isAI = fa
     id: crypto.randomUUID(),
     dishId,
     parentId,
-    author: { id: author.id, name: author.name, isGuest: true },
+    author: { id: author.id, name: author.name, avatar: author.avatar || '', isGuest: true },
     content: content.trim().slice(0, 300),
     createdAt: Date.now(),
     likes: 0,
@@ -117,6 +117,20 @@ export function addComment({ dishId, parentId = null, content, author, isAI = fa
   state.comments.push(comment);
   write(state);
   return { ok: true, comment };
+}
+
+/** 菜品评论也保存作者快照；换头像时同步更新历史评论。 */
+export function updateCommentAvatar(userId, avatar) {
+  const state = read();
+  let updated = 0;
+  for (const comment of state.comments || []) {
+    if (comment.author?.id === String(userId || '') && (comment.author.avatar || '') !== (avatar || '')) {
+      comment.author.avatar = avatar || '';
+      updated += 1;
+    }
+  }
+  if (updated) write(state);
+  return { ok: true, updated };
 }
 
 export function toggleLike(id, guestId) {

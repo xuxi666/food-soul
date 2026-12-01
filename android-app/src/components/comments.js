@@ -9,7 +9,7 @@ function commentNode(comment, dishId, onChange) {
   return html`
     <article class="comment" data-comment="${comment.id}">
       <header class="comment__head">
-        ${avatar(comment.author?.name || '食客', 'sm')}
+        ${avatar(comment.author?.name || '食客', 'sm', comment.author?.avatar)}
         <div><strong>${comment.author?.name || '食客'}</strong><span>${formatTime(comment.createdAt)}${comment.isAI ? ' · AI' : ''}</span></div>
         ${mine ? html`<button class="comment__more" type="button" data-comment-delete aria-label="删除评论">${icon('trash')}</button>` : ''}
       </header>
@@ -22,7 +22,7 @@ function commentNode(comment, dishId, onChange) {
         ? html`<div class="comment__replies">
             ${comment.replies.map((reply) => html`
               <div class="comment comment--reply">
-                <header class="comment__head">${avatar(reply.author?.name || '食客', 'sm')}<div><strong>${reply.author?.name || '食客'}</strong><span>${formatTime(reply.createdAt)}</span></div></header>
+                <header class="comment__head">${avatar(reply.author?.name || '食客', 'sm', reply.author?.avatar)}<div><strong>${reply.author?.name || '食客'}</strong><span>${formatTime(reply.createdAt)}</span></div></header>
                 <p class="comment__text">${reply.content}</p>
               </div>
             `)}
@@ -42,7 +42,7 @@ export function createDishComments(dishId, { onCount } = {}) {
     return html`
       <form class="comment-form" data-comment-form>
         ${user
-          ? html`<div class="comment-form__who">${avatar(user.name || user.email, 'sm')}<span>以 <b>${user.name || user.email}</b> 的身份评论</span></div>`
+          ? html`<div class="comment-form__who">${avatar(user.name || user.email, 'sm', user.avatar)}<span>以 <b>${user.name || user.email}</b> 的身份评论</span></div>`
           : html`<div class="comment-form__guest">${icon('lock')} <button type="button" data-comment-login>登录</button> 后可以评论、点赞和回复。</div>`}
         ${state.replyTo ? html`<div class="comment-form__reply">正在回复一条评论 <button type="button" data-cancel-reply>取消</button></div>` : ''}
         <textarea class="textarea" name="content" maxlength="300" rows="3" placeholder="说说这道菜的做法、味道或记忆…" ${user ? '' : 'disabled'}></textarea>

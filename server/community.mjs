@@ -158,6 +158,28 @@ function cleanRecipe(raw) {
   };
 }
 
+/** 用户改头像后，把历史帖子与评论里的作者快照一起更新，避免新旧头像混用。 */
+export function updateAuthorAvatar(userId, avatar) {
+  const id = String(userId || '');
+  if (!id) return { ok: false, updated: 0 };
+  const state = read();
+  let updated = 0;
+  for (const post of state.posts || []) {
+    if (post.author?.id === id && (post.author.avatar || '') !== (avatar || '')) {
+      post.author.avatar = avatar || '';
+      updated += 1;
+    }
+    for (const comment of post.comments || []) {
+      if (comment.author?.id === id && (comment.author.avatar || '') !== (avatar || '')) {
+        comment.author.avatar = avatar || '';
+        updated += 1;
+      }
+    }
+  }
+  if (updated) write(state);
+  return { ok: true, updated };
+}
+
 export function addPost({ title, content, image, images, kind, dishId, cuisineId, tasteId, author, recipe }) {
   const state = read();
   const post = {

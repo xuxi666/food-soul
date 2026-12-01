@@ -161,6 +161,11 @@ export function installImageFallback() {
       if (!img || img.tagName !== 'IMG') return;
       if (img.dataset.fsFallback === '1') return;
       img.dataset.fsFallback = '1';
+      // 头像加载失败时退回昵称首字，不显示菜品占位图。
+      if (img.closest('.avatar')) {
+        img.remove();
+        return;
+      }
       img.src = dishPlaceholder(img.dataset.fsName || '中国菜');
       img.classList.add('is-placeholder');
     },
@@ -389,8 +394,18 @@ export function skeletonCards(count = 4) {
 export function avatar(name = '食客', size = 'md', src = '') {
   const label = String(name || '食客').slice(0, 1);
   const cls = `avatar avatar--${esc(size)}`;
-  if (src) return raw(`<span class="${cls}"><img src="${esc(mediaUrl(src))}" alt="${esc(name)}" data-fs-name="${esc(name)}"></span>`);
-  return html`<span class="${cls}" aria-label="${name}"><span>${label}</span></span>`;
+  if (!src) return html`<span class="${cls}" aria-label="${name}"><span>${label}</span></span>`;
+  const resolved = mediaUrl(src);
+  // 原生端 http 图会被 Mixed Content 拦截，头像也走同一套 CapacitorHttp 桥接。
+  const bridgeNative = IS_NATIVE && /^http:\/\//i.test(resolved);
+  return raw(
+    `<span class="${cls}" aria-label="${esc(name)}">` +
+      `<span class="avatar__initial" aria-hidden="true">${esc(label)}</span>` +
+      `<img src="${esc(bridgeNative ? TRANSPARENT_PIXEL : resolved)}" alt="${esc(name)}"` +
+      (bridgeNative ? ' data-fs-native="1"' : '') +
+      ` data-fs-name="${esc(name)}" data-fs-src="${esc(resolved)}">` +
+      `</span>`
+  );
 }
 
 export function button(label, { variant = 'primary', size = '', id = '', attrs = '', iconName = '' } = {}) {

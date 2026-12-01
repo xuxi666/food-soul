@@ -4,6 +4,38 @@ import { api } from '../lib/api.js';
 import { clearHistory, currentUser, isAdmin, listFavorites, listHistory, listPostFavorites } from '../lib/store.js';
 import { avatar, formatDate, html, icon, openConfirm, openSheet, pageHeader, qs, toast } from '../lib/ui.js';
 
+const AVATAR_INPUT_MAX = 12 * 1024 * 1024;
+
+/** 用户选图后本地裁成 512×512 JPEG，避免把几 MB 原图直接塞进请求体。 */
+async function avatarDataUrl(file) {
+  if (!file || !file.type.startsWith('image/')) throw new Error('请选择图片文件');
+  if (file.size > AVATAR_INPUT_MAX) throw new Error('图片不能超过 12MB');
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('图片无法读取，请换一张'));
+      img.src = objectUrl;
+    });
+    const side = Math.min(image.naturalWidth, image.naturalHeight);
+    if (!side) throw new Error('图片尺寸不正确');
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('当前设备不支持图片处理');
+    ctx.fillStyle = '#fffdf8';
+    ctx.fillRect(0, 0, 512, 512);
+    const sx = (image.naturalWidth - side) / 2;
+    const sy = (image.naturalHeight - side) / 2;
+    ctx.drawImage(image, sx, sy, side, side, 0, 0, 512, 512);
+    return canvas.toDataURL('image/jpeg', 0.86);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 const MENU = [
   { href: '/profile/favorites', icon: 'heart', title: '我的收藏', sub: '菜品与帖子，换设备不同步' },
   { href: '/profile/history', icon: 'clock', title: '浏览历史', sub: '只保存在这台设备' },
@@ -33,7 +65,10 @@ export default {
           ${user
             ? html`
               <div class="profile-head__identity">
-                ${avatar(user.name || user.email || '食客', 'lg')}
+                <button class="profile-head__avatar" type="button" data-edit-profile aria-label="编辑资料与头像">
+                  ${avatar(user.name || user.email || '食客', 'lg', user.avatar)}
+                  <span class="profile-head__avatar-badge" aria-hidden="true">${icon('camera')}</span>
+                </button>
                 <div>
                   <span class="eyebrow">${isAdmin() ? 'ADMIN' : 'SIGNED IN'}</span>
                   <h1>${user.name || user.email?.split('@')[0] || '食客'}</h1>
@@ -103,28 +138,89 @@ export default {
       `;
 
       qs('[data-login]', root)?.addEventListener('click', () => openAuthSheet({ message: '登录后可以发帖、评论、点赞和保存模型配置。' }));
-      qs('[data-edit-profile]', root)?.addEventListener('click', () => {
+      const openEditor = () => {
         const person = currentUser();
         if (!person) return;
         openSheet({
           title: '编辑资料',
-          sub: '新昵称会用于之后发布的内容',
+          sub: '头像与昵称会同步到账号',
           content: html`
             <form class="profile-edit" data-profile-form>
               <div class="profile-edit__avatar">
-                ${avatar(person.name || person.email || '食客', 'lg')}
-                <p>头像按昵称首字生成。当前版本没有头像上传接口，也不会假装上传成功。</p>
+                <button class="profile-edit__avatar-button" type="button" data-pick-avatar aria-label="更换头像">
+                  <span data-avatar-preview>${avatar(person.name || person.email || '食客', 'lg', person.avatar)}</span>
+                  <span class="profile-edit__avatar-camera" aria-hidden="true">${icon('camera')}</span>
+                </button>
+                <div class="profile-edit__avatar-copy">
+                  <button class="btn btn--soft btn--sm" type="button" data-pick-avatar>${icon('camera')} 更换头像</button>
+                  ${person.avatar ? html`<button class="btn btn--ghost btn--sm" type="button" data-remove-avatar>恢复首字头像</button>` : ''}
+                  <p data-avatar-status>支持 JPG / PNG / WebP，原图最大 12MB；会裁成正方形并压缩。</p>
+                </div>
+                <input type="file" accept="image/*" hidden data-avatar-input />
               </div>
               <label class="field"><span class="field__label">昵称 <span class="field__hint">1–20 字</span></span><input class="input" name="name" maxlength="20" value="${person.name || ''}" required data-profile-name /></label>
               <label class="field"><span class="field__label">邮箱 <span class="field__hint">账号唯一标识，暂不支持修改</span></span><input class="input" value="${person.email || ''}" disabled /></label>
-              <p class="profile-edit__note">${icon('info')} 昵称保存在共用账号数据库，网页端与 APP 会看到同一个名字；历史帖子保留发布时的作者名。邮箱与密码仍由原账号体系统一管理。</p>
-              <div class="sheet-actions"><button class="btn btn--primary btn--wide" type="submit">保存昵称</button></div>
+              <p class="profile-edit__note">${icon('info')} 头像保存在共用账号数据库，社区帖子与评论会同步展示；昵称与网页端共用。邮箱与密码仍由原账号体系统一管理。</p>
+              <div class="sheet-actions"><button class="btn btn--primary btn--wide" type="submit">保存资料</button></div>
             </form>
           `,
           onMount(body, close) {
             const form = body.querySelector('[data-profile-form]');
             const input = body.querySelector('[data-profile-name]');
+            const fileInput = body.querySelector('[data-avatar-input]');
+            const preview = body.querySelector('[data-avatar-preview]');
+            const status = body.querySelector('[data-avatar-status]');
+            const remove = body.querySelector('[data-remove-avatar]');
+            const pickers = [...body.querySelectorAll('[data-pick-avatar]')];
+            let uploading = false;
+            const setBusy = (busy, text = '') => {
+              uploading = busy;
+              pickers.forEach((button) => {
+                button.disabled = busy;
+              });
+              if (status && text) status.textContent = text;
+            };
             input?.focus();
+            pickers.forEach((button) => {
+              button.addEventListener('click', () => {
+                if (!uploading) fileInput?.click();
+              });
+            });
+            fileInput?.addEventListener('change', async () => {
+              const file = fileInput.files?.[0];
+              if (!file) return;
+              setBusy(true, '正在处理并上传头像…');
+              try {
+                const dataUrl = await avatarDataUrl(file);
+                const saved = await api.upload(dataUrl);
+                if (!saved?.url) throw new Error(saved?.error || '头像上传失败');
+                await api.auth.updateProfile({ avatar: saved.url });
+                await refreshAuth();
+                preview.innerHTML = String(avatar(person.name || person.email || '食客', 'lg', saved.url));
+                toast('头像已更新', 'ok');
+                close();
+                paint();
+              } catch (error) {
+                toast(error.message || '头像上传失败', 'err');
+                setBusy(false, '上传失败，请换一张图片重试');
+              } finally {
+                fileInput.value = '';
+              }
+            });
+            remove?.addEventListener('click', async () => {
+              if (uploading) return;
+              setBusy(true, '正在恢复首字头像…');
+              try {
+                await api.auth.updateProfile({ avatar: '' });
+                await refreshAuth();
+                toast('已恢复首字头像', 'ok');
+                close();
+                paint();
+              } catch (error) {
+                toast(error.message || '操作失败', 'err');
+                setBusy(false, '操作失败，请重试');
+              }
+            });
             form?.addEventListener('submit', async (event) => {
               event.preventDefault();
               const name = String(input?.value || '').trim();
@@ -151,7 +247,8 @@ export default {
             });
           }
         });
-      });
+      };
+      root.querySelectorAll('[data-edit-profile]').forEach((button) => button.addEventListener('click', openEditor));
       qs('[data-logout]', root)?.addEventListener('click', async () => {
         const ok = await openConfirm({ title: '退出登录', message: '退出后仍可浏览公开内容；本机收藏和历史不会被删除。', confirmText: '退出' });
         if (ok) await logout();

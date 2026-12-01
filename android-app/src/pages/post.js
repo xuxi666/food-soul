@@ -7,10 +7,10 @@ import { avatar, formatTime, html, icon, image, openConfirm, pageHeader, qs, toa
 function commentHtml(comment, replies = []) {
   return html`
     <article class="post-comment" data-comment="${comment.id}">
-      <header>${avatar(comment.author?.name || '食客', 'sm')}<div><strong>${comment.author?.name || '食客'}</strong><span>${formatTime(comment.createdAt)}${comment.isAI ? ' · AI' : ''}</span></div></header>
+      <header>${avatar(comment.author?.name || '食客', 'sm', comment.author?.avatar)}<div><strong>${comment.author?.name || '食客'}</strong><span>${formatTime(comment.createdAt)}${comment.isAI ? ' · AI' : ''}</span></div></header>
       <p>${comment.content}</p>
       <footer><button type="button" data-reply="${comment.id}">${icon('chat')} 回复</button>${replies.length ? html`<span>${replies.length} 条回复</span>` : ''}</footer>
-      ${replies.length ? html`<div class="post-comment__replies">${replies.map((reply) => html`<div class="post-comment post-comment--reply"><header>${avatar(reply.author?.name || '食客', 'xs')}<div><strong>${reply.author?.name || '食客'}</strong><span>${formatTime(reply.createdAt)}</span></div></header><p>${reply.content}</p></div>`)}</div>` : ''}
+      ${replies.length ? html`<div class="post-comment__replies">${replies.map((reply) => html`<div class="post-comment post-comment--reply"><header>${avatar(reply.author?.name || '食客', 'xs', reply.author?.avatar)}<div><strong>${reply.author?.name || '食客'}</strong><span>${formatTime(reply.createdAt)}</span></div></header><p>${reply.content}</p></div>`)}</div>` : ''}
     </article>
   `;
 }
@@ -63,7 +63,7 @@ export default {
         ${pageHeader({ title: '食客帖子', sub: post.kind || '讨论', back: true })}
         <article class="post-detail">
           <header class="post-detail__head">
-            ${avatar(post.author?.name || '食客', 'md')}
+            ${avatar(post.author?.name || '食客', 'md', post.author?.avatar)}
             <div><strong>${post.author?.name || '食客'}</strong><span>${formatTime(post.createdAt)}${post.kind ? ` · ${post.kind}` : ''}</span></div>
             <button class="icon-button" type="button" data-report aria-label="举报">${icon('alert')}</button>
           </header>
