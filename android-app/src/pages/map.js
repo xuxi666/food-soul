@@ -415,11 +415,11 @@ export default {
       const meta = state.catalog?.meta;
       if (!meta) return;
       dataNote.innerHTML = html`
-        <span>${meta.mappedDishTotal} / ${meta.dishTotal} 道菜有城市归属</span>
+        <span>${meta.mappedDishTotal}/${meta.dishTotal} 道菜有城市归属</span>
         ${meta.coverage
-          ? html`<span>${meta.coverage.covered} / ${meta.coverage.total} 个地级市有城市专属代表菜，${meta.coverage.pending} 城暂空</span>`
+          ? html`<span>${meta.coverage.covered}/${meta.coverage.total} 城有菜 · ${meta.coverage.pending} 城空</span>`
           : ''}
-        <span>${meta.unmappedDishTotal} 道菜未强行上图</span>
+        <span>未上图 ${meta.unmappedDishTotal} 道</span>
         <button type="button" data-map-about>数据说明</button>
       `;
       qs('[data-map-about]', dataNote)?.addEventListener('click', () => {
