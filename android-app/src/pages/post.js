@@ -1,0 +1,200 @@
+import { openAuthSheet } from '../components/auth.js';
+import { CUISINE_BY_ID, TASTE_BY_ID } from '../data/taxonomy.js';
+import { api } from '../lib/api.js';
+import { currentUser } from '../lib/store.js';
+import { avatar, formatTime, html, icon, image, openConfirm, pageHeader, qs, toast } from '../lib/ui.js';
+
+function commentHtml(comment, replies = []) {
+  return html`
+    <article class="post-comment" data-comment="${comment.id}">
+      <header>${avatar(comment.author?.name || '食客', 'sm')}<div><strong>${comment.author?.name || '食客'}</strong><span>${formatTime(comment.createdAt)}${comment.isAI ? ' · AI' : ''}</span></div></header>
+      <p>${comment.content}</p>
+      <footer><button type="button" data-reply="${comment.id}">${icon('chat')} 回复</button>${replies.length ? html`<span>${replies.length} 条回复</span>` : ''}</footer>
+      ${replies.length ? html`<div class="post-comment__replies">${replies.map((reply) => html`<div class="post-comment post-comment--reply"><header>${avatar(reply.author?.name || '食客', 'xs')}<div><strong>${reply.author?.name || '食客'}</strong><span>${formatTime(reply.createdAt)}</span></div></header><p>${reply.content}</p></div>`)}</div>` : ''}
+    </article>
+  `;
+}
+
+export default {
+  title: '',
+  tab: 'discover',
+  async mount(root, ctx) {
+    const state = { post: null, loading: true, error: '', replyTo: null, busy: false };
+    root.innerHTML = html`
+      ${pageHeader({ title: '帖子', back: true })}
+      <div class="skeleton skeleton--media"></div>
+      <div class="skeleton skeleton--text"><div class="skeleton-line"></div><div class="skeleton-line"></div></div>
+    `;
+
+    async function load() {
+      state.loading = true;
+      try {
+        state.post = await api.posts.find(ctx.params.id);
+      } catch (error) {
+        state.error = error.message || '帖子加载失败';
+      } finally {
+        state.loading = false;
+        paint();
+      }
+    }
+
+    function paint() {
+      if (state.loading) return;
+      if (state.error) {
+        root.innerHTML = html`${pageHeader({ title: '帖子', back: true })}<div class="state-block state-block--error"><div class="state-block__icon">${icon('alert')}</div><h3>帖子没有打开</h3><p>${state.error}</p><button class="btn btn--ghost btn--sm" type="button" data-retry>再试一次</button></div>`;
+        qs('[data-retry]', root)?.addEventListener('click', load);
+        return;
+      }
+      if (!state.post) {
+        root.innerHTML = html`${pageHeader({ title: '帖子', back: true })}<div class="state-block"><div class="state-block__icon">${icon('search')}</div><h3>帖子不存在或已删除</h3><a class="btn btn--primary btn--sm" href="/community" data-nav>回到社区</a></div>`;
+        return;
+      }
+      const post = state.post;
+      const comments = Array.isArray(post.comments) ? post.comments : [];
+      const roots = comments.filter((c) => !c.parentId);
+      const repliesOf = (id) => comments.filter((c) => c.parentId === id);
+      const user = currentUser();
+      const liked = user && Array.isArray(post.likedBy) ? post.likedBy.includes(user.id) : false;
+      const images = (Array.isArray(post.images) && post.images.length ? post.images : post.image ? [post.image] : []).slice(0, 3);
+      if (ctx.isCurrent?.() !== false) document.title = `${post.title || post.content?.slice(0, 16) || '帖子'} · 食有灵`;
+
+      root.innerHTML = html`
+        ${pageHeader({ title: '食客帖子', sub: post.kind || '讨论', back: true })}
+        <article class="post-detail">
+          <header class="post-detail__head">
+            ${avatar(post.author?.name || '食客', 'md')}
+            <div><strong>${post.author?.name || '食客'}</strong><span>${formatTime(post.createdAt)}${post.kind ? ` · ${post.kind}` : ''}</span></div>
+            <button class="icon-button" type="button" data-report aria-label="举报">${icon('alert')}</button>
+          </header>
+          ${post.title ? html`<h1 class="post-detail__title">${post.title}</h1>` : ''}
+          <p class="post-detail__text">${post.content}</p>
+          ${images.length ? html`<div class="post-detail__images">${images.map((src, index) => image(src, `帖子图片 ${index + 1}`, { name: '帖子图片' }))}</div>` : ''}
+          ${post.dishId || post.cuisineId || post.tasteId
+            ? html`<div class="post-detail__links">
+                ${post.dishId ? html`<a class="chip" href="/dishes/${encodeURIComponent(post.dishId)}" data-nav>${icon('utensils')} 查看关联菜品</a>` : ''}
+                ${post.cuisineId ? html`<a class="chip" href="/cuisines/${post.cuisineId}" data-nav>${icon('mapPin')} ${CUISINE_BY_ID[post.cuisineId]?.name || '菜系'}</a>` : ''}
+                ${post.tasteId ? html`<a class="chip" href="/tastes/${post.tasteId}" data-nav>${icon('leaf')} ${TASTE_BY_ID[post.tasteId]?.name || '味型'}</a>` : ''}
+              </div>`
+            : ''}
+          ${post.recipe
+            ? html`<section class="post-detail__recipe"><h3>${post.recipe.dish_name || '附带菜谱'}</h3><p>${post.recipe.intro || ''}</p><ol>${(post.recipe.steps || []).map((step) => html`<li>${step.action || step.title || step.description || ''}</li>`)}</ol></section>`
+            : ''}
+          <footer class="post-detail__actions">
+            <button type="button" data-like class="${liked ? 'is-on' : ''}">${icon(liked ? 'heartFill' : 'heart')} ${Number(post.likes) || 0}</button>
+            <span>${icon('chat')} ${comments.length} 条讨论</span>
+            ${post.dishId ? html`<button type="button" data-ai-reply>${icon('sparkles')} 让菜品 AI 回一句</button>` : ''}
+          </footer>
+        </article>
+
+        <section class="post-comments">
+          <div class="section-title"><div><h2>讨论 <span class="section-count">${comments.length}</span></h2><p>只在真实帖子里出现的内容</p></div></div>
+          <form class="comment-form" data-post-comment-form>
+            ${state.replyTo ? html`<div class="comment-form__reply">正在回复一条评论 <button type="button" data-cancel-reply>取消</button></div>` : ''}
+            <textarea class="textarea" name="content" rows="3" maxlength="300" placeholder="${user ? '说点什么…' : '登录后参与讨论'}" ${user ? '' : 'disabled'}></textarea>
+            <div class="comment-form__foot"><span>最多 300 字</span><button class="btn btn--primary btn--sm" type="submit" ${user ? '' : 'disabled'}>发表</button></div>
+          </form>
+          <div class="post-comment-list">
+            ${roots.length
+              ? roots.map((comment) => commentHtml(comment, repliesOf(comment.id)))
+              : html`<div class="comment-empty">${icon('chat')}<span>还没有讨论，说第一句。</span></div>`}
+          </div>
+        </section>
+      `;
+
+      qs('[data-like]', root)?.addEventListener('click', async (event) => {
+        if (!currentUser()) {
+          openAuthSheet({ message: '登录后即可点赞。' });
+          return;
+        }
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          const res = await api.posts.like(post.id);
+          button.classList.toggle('is-on', Boolean(res.liked));
+          button.innerHTML = `${icon(res.liked ? 'heartFill' : 'heart')} ${Number(res.likes) || 0}`;
+        } catch (error) {
+          toast(error.message || '点赞失败', 'err');
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      qs('[data-report]', root)?.addEventListener('click', async () => {
+        const ok = await openConfirm({ title: '举报这条内容', message: '确认要举报吗？管理员会收到记录。', confirmText: '举报', danger: true });
+        if (!ok) return;
+        try {
+          await api.posts.report(post.id, { reason: '用户举报' });
+          toast('已记录举报', 'ok');
+        } catch (error) {
+          toast(error.message || '举报失败', 'err');
+        }
+      });
+
+      qs('[data-ai-reply]', root)?.addEventListener('click', async (event) => {
+        if (!currentUser()) {
+          openAuthSheet({ message: '登录后才能召唤菜品 AI 回复。' });
+          return;
+        }
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          const res = await api.posts.aiReply(post.id, { dishId: post.dishId, parentId: state.replyTo || undefined });
+          toast('AI 已回复', 'ok');
+          if (res.comment) {
+            post.comments = [...(post.comments || []), res.comment];
+            state.replyTo = null;
+            paint();
+          }
+        } catch (error) {
+          toast(error.message || 'AI 没有回复', 'err');
+          button.disabled = false;
+        }
+      });
+
+      qs('[data-post-comment-form]', root)?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!currentUser()) {
+          openAuthSheet({ message: '登录后即可评论。' });
+          return;
+        }
+        const textarea = event.currentTarget.querySelector('textarea');
+        const content = String(textarea.value || '').trim();
+        if (!content) {
+          toast('先写点什么', 'err');
+          return;
+        }
+        if (state.busy) return;
+        state.busy = true;
+        try {
+          const res = await api.posts.comment(post.id, { content, parentId: state.replyTo || undefined });
+          post.comments = [...(post.comments || []), res.comment];
+          state.replyTo = null;
+          toast('已发表', 'ok');
+          paint();
+        } catch (error) {
+          toast(error.message || '评论失败', 'err');
+        } finally {
+          state.busy = false;
+        }
+      });
+
+      root.querySelectorAll('[data-reply]').forEach((button) => {
+        button.addEventListener('click', () => {
+          if (!currentUser()) {
+            openAuthSheet({ message: '登录后即可回复。' });
+            return;
+          }
+          state.replyTo = button.dataset.reply;
+          paint();
+          qs('[data-post-comment-form] textarea', root)?.focus();
+        });
+      });
+      qs('[data-cancel-reply]', root)?.addEventListener('click', () => {
+        state.replyTo = null;
+        paint();
+      });
+    }
+
+    await load();
+  }
+};

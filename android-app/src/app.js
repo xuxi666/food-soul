@@ -1,0 +1,159 @@
+import { createMusicPlayer } from './components/music.js';
+import { refreshAuth } from './components/auth.js';
+import { closeSheet, icon, installImageFallback, openSheet, toast } from './lib/ui.js';
+import { back, installRouter, switchTab } from './router.js';
+
+const NAV = [
+  { tab: 'home', href: '/', label: '首页', icon: 'home' },
+  { tab: 'discover', href: '/discover', label: '发现', icon: 'compass' },
+  { tab: 'recommend', href: '/recommend', label: 'AI 推荐', icon: 'sparkles', ai: true },
+  { tab: 'kitchen', href: '/kitchen', label: '厨房', icon: 'chef' },
+  { tab: 'profile', href: '/profile', label: '我的', icon: 'user' }
+];
+
+function shellHTML() {
+  return `
+    <div class="app-shell">
+      <main class="app-main" id="page-outlet"></main>
+      <nav class="bottom-nav" aria-label="主导航">
+        ${NAV.map(
+          (item) => `
+          <button class="nav-item ${item.ai ? 'nav-item--ai' : ''}" type="button" data-tab="${item.tab}" aria-label="${item.label}">
+            ${icon(item.icon)}
+            <span>${item.label}</span>
+          </button>`
+        ).join('')}
+      </nav>
+      <div id="music-root"></div>
+    </div>
+  `;
+}
+
+function bindGlobalClicks() {
+  document.addEventListener('click', (event) => {
+    const nav = event.target.closest('[data-nav]');
+    if (nav) {
+      const href = nav.getAttribute('href');
+      if (href && !href.startsWith('http') && nav.target !== '_blank') {
+        event.preventDefault();
+        import('./router.js').then((m) => m.navigate(href));
+        return;
+      }
+    }
+    const backButton = event.target.closest('[data-back]');
+    if (backButton) {
+      event.preventDefault();
+      back();
+      return;
+    }
+    const fav = event.target.closest('[data-fav]');
+    if (fav) {
+      event.preventDefault();
+      event.stopPropagation();
+      import('./lib/store.js').then(({ toggleFavorite, listFavorites }) => {
+        const list = listFavorites();
+        const current = list.find((x) => x.id === fav.dataset.fav);
+        const dish = current || {
+          id: fav.dataset.fav,
+          name: fav.dataset.name || '这道菜',
+          image: fav.dataset.image || '',
+          cuisine: fav.dataset.cuisine || ''
+        };
+        const on = toggleFavorite(dish);
+        fav.classList.toggle('is-on', on);
+        fav.setAttribute('aria-pressed', String(on));
+        fav.innerHTML = icon(on ? 'heartFill' : 'heart').toString();
+        toast(on ? '已加入本机收藏' : '已取消收藏', 'ok', 1800);
+      });
+      return;
+    }
+    const openAuth = event.target.closest('[data-open-auth]');
+    if (openAuth) {
+      event.preventDefault();
+      import('./components/auth.js').then((m) => m.openAuthSheet());
+      return;
+    }
+    const goProfile = event.target.closest('[data-go-profile]');
+    if (goProfile) {
+      event.preventDefault();
+      import('./router.js').then((m) => m.navigate('/profile'));
+      return;
+    }
+  });
+}
+
+function bindNav() {
+  document.querySelectorAll('[data-tab]').forEach((button) => {
+    button.addEventListener('click', () => switchTab(button.dataset.tab));
+  });
+}
+
+function bindNativeBack() {
+  const app = window.Capacitor?.Plugins?.App;
+  if (!app?.addListener) return;
+  app.addListener('backButton', () => {
+    if (document.body.classList.contains('sheet-open')) {
+      closeSheet();
+      return;
+    }
+    back();
+  });
+}
+
+function showFirstRunNote() {
+  try {
+    if (localStorage.getItem('foodsoul.android.v1.introSeen') === 'true') return;
+    localStorage.setItem('foodsoul.android.v1.introSeen', 'true');
+  } catch {
+    return;
+  }
+  const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
+  openSheet({
+    title: '食有灵 · 移动版',
+    sub: '一份内容，两种阅读',
+    content: `
+      <div class="intro-sheet">
+        <div class="intro-sheet__mark">食</div>
+        <p>APP 与网页共用同一套菜品、菜谱、社区和 AI 服务，但导航、画册阅读和交互是重新设计的移动端，不是网页套壳。</p>
+        <ul class="intro-list">
+          <li><b>底部五栏</b><span>首页、发现、AI 推荐、厨房、我的</span></li>
+          <li><b>数据同源</b><span>菜品与社区内容来自线上 API，不使用假数据</span></li>
+          <li><b>本机优先</b><span>收藏与浏览历史只存在本机；后端暂无同步接口</span></li>
+        </ul>
+        ${isNative ? '<p class="intro-sheet__note">当前为原生容器。登录/发帖若失败，请优先检查服务端跨域与 Cookie 配置。</p>' : ''}
+      </div>
+      <div class="sheet-actions"><button class="btn btn--primary btn--wide" type="button" data-intro-close>开始逛</button></div>
+    `,
+    onMount(body, close) {
+      body.querySelector('[data-intro-close]')?.addEventListener('click', close);
+    }
+  });
+}
+
+export async function startApp() {
+  const root = document.getElementById('app');
+  if (!root) throw new Error('缺少 #app 挂载节点');
+  root.innerHTML = shellHTML();
+  installImageFallback();
+  bindGlobalClicks();
+  bindNav();
+  bindNativeBack();
+
+  const music = createMusicPlayer();
+  document.getElementById('music-root')?.append(music.root);
+
+  // 先渲染首屏，再刷新账号；网络故障不阻塞浏览。
+  const outlet = document.getElementById('page-outlet');
+  await installRouter(outlet);
+  requestAnimationFrame(() => {
+    document.getElementById('boot')?.classList.add('is-off');
+  });
+  refreshAuth().catch(() => {});
+  setTimeout(showFirstRunNote, 850);
+
+  window.addEventListener('fs:route-error', (event) => {
+    toast(event.detail?.message || '页面加载失败', 'err');
+  });
+}
+
+export { shellHTML };

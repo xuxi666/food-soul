@@ -1,0 +1,318 @@
+/**
+ * APP 独立路由。与网页的 src/router.js、src/book/chapters.js 无复用关系。
+ *
+ * - History API + Capacitor backButton。
+ * - 每个页面按 URL 缓存 DOM，切换底部 tab / 返回时保留表单与滚动位置。
+ * - 页面模块默认导出 { title, tab, mount(root, ctx), onLeave?, onShow?, onAuth? }。
+ */
+
+const ROUTES = [
+  { pattern: '/', load: () => import('./pages/home.js'), tab: 'home', title: '食有灵 FOOD SOUL' },
+  { pattern: '/discover', load: () => import('./pages/discover.js'), tab: 'discover', title: '发现 · 食有灵' },
+  { pattern: '/atlas', load: () => import('./pages/atlas.js'), tab: 'discover', title: '美食图鉴 · 食有灵' },
+  { pattern: '/cuisines/:id', load: () => import('./pages/category.js'), tab: 'discover', title: '菜系 · 食有灵' },
+  { pattern: '/tastes/:id', load: () => import('./pages/category.js'), tab: 'discover', title: '口味 · 食有灵' },
+  { pattern: '/dishes/:id', load: () => import('./pages/dish.js'), tab: 'discover', title: '菜品 · 食有灵' },
+  { pattern: '/recommend', load: () => import('./pages/recommend.js'), tab: 'recommend', title: 'AI 推荐 · 食有灵' },
+  { pattern: '/chat/:id?', load: () => import('./pages/chat.js'), tab: 'recommend', title: '与食物对话 · 食有灵' },
+  { pattern: '/recipe', load: () => import('./pages/recipe.js'), tab: 'kitchen', title: '结构化菜谱 · 食有灵' },
+  { pattern: '/kitchen/:tab?', load: () => import('./pages/kitchen.js'), tab: 'kitchen', title: '食材厨房 · 食有灵' },
+  { pattern: '/community', load: () => import('./pages/community.js'), tab: 'home', title: '美食社区 · 食有灵' },
+  { pattern: '/community/new', load: () => import('./pages/community-new.js'), tab: 'home', title: '发布 · 食有灵' },
+  { pattern: '/community/:id', load: () => import('./pages/post.js'), tab: 'home', title: '帖子 · 食有灵' },
+  { pattern: '/profile', load: () => import('./pages/profile.js'), tab: 'profile', title: '我的 · 食有灵' },
+  { pattern: '/profile/ai', load: () => import('./pages/ai-settings.js'), tab: 'profile', title: 'AI 设置 · 食有灵' },
+  { pattern: '/profile/favorites', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '本机收藏 · 食有灵' },
+  { pattern: '/profile/history', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '浏览历史 · 食有灵' },
+  { pattern: '/profile/content', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '我的内容 · 食有灵' },
+  { pattern: '/notifications', load: () => import('./pages/notifications.js'), tab: 'profile', title: '通知 · 食有灵' },
+  { pattern: '/about', load: () => import('./pages/about.js'), tab: 'profile', title: '关于 · 食有灵' },
+  { pattern: '/search', load: () => import('./pages/search.js'), tab: 'discover', title: '搜索 · 食有灵' },
+  { pattern: '/videos/:dishId?', load: () => import('./pages/videos.js'), tab: 'discover', title: '做菜视频 · 食有灵' },
+  { pattern: '/admin/:section?', load: () => import('./pages/admin.js'), tab: 'profile', title: '管理 · 食有灵' }
+];
+
+const TABS = {
+  home: '/',
+  discover: '/discover',
+  recommend: '/recommend',
+  kitchen: '/kitchen',
+  profile: '/profile'
+};
+
+let outlet = null;
+let currentPath = '';
+let currentModule = null;
+let currentRoute = null;
+let sequence = 0;
+const cache = new Map();
+const scrollPositions = new Map();
+const tabLast = { home: '/', discover: '/discover', recommend: '/recommend', kitchen: '/kitchen', profile: '/profile' };
+
+export const TAB_ROOTS = TABS;
+
+function normalize(path) {
+  try {
+    const url = new URL(path, location.origin);
+    let pathname = url.pathname.replace(/\/+$/, '') || '/';
+    if (!pathname.startsWith('/')) pathname = `/${pathname}`;
+    return `${pathname}${url.search}`;
+  } catch {
+    return '/';
+  }
+}
+
+function splitPath(pathname) {
+  return pathname.split('/').filter(Boolean);
+}
+
+export function resolveRoute(input) {
+  const full = normalize(input);
+  const url = new URL(full, location.origin);
+  const parts = splitPath(url.pathname);
+  for (const route of ROUTES) {
+    const patternParts = splitPath(route.pattern);
+    const optional = patternParts.length && patternParts[patternParts.length - 1].endsWith('?');
+    const required = optional ? patternParts.slice(0, -1) : patternParts;
+    if (parts.length < required.length) continue;
+    if (!optional && parts.length !== patternParts.length) continue;
+    if (optional && parts.length > patternParts.length) continue;
+    const params = {};
+    let matched = true;
+    for (let i = 0; i < patternParts.length; i += 1) {
+      const token = patternParts[i];
+      const value = parts[i];
+      if (token.endsWith('?')) {
+        if (value) params[token.slice(0, -1)] = decodeURIComponent(value);
+        continue;
+      }
+      if (value === undefined) {
+        matched = false;
+        break;
+      }
+      if (token.startsWith(':')) params[token.slice(1)] = decodeURIComponent(value);
+      else if (token !== value) {
+        matched = false;
+        break;
+      }
+    }
+    if (!matched) continue;
+    return {
+      route,
+      path: full,
+      pathname: url.pathname,
+      params,
+      query: Object.fromEntries(url.searchParams.entries()),
+      tab: route.tab,
+      title: route.title
+    };
+  }
+  return null;
+}
+
+export function tabForPath(path) {
+  const hit = resolveRoute(path);
+  if (hit?.tab) return hit.tab;
+  if (path.startsWith('/cuisines') || path.startsWith('/tastes') || path.startsWith('/dishes') || path.startsWith('/atlas') || path.startsWith('/search') || path.startsWith('/videos')) return 'discover';
+  if (path.startsWith('/chat') || path.startsWith('/recommend')) return 'recommend';
+  if (path.startsWith('/kitchen') || path.startsWith('/recipe')) return 'kitchen';
+  if (path.startsWith('/profile') || path.startsWith('/admin') || path.startsWith('/notifications') || path.startsWith('/about')) return 'profile';
+  return 'home';
+}
+
+function emit(type, detail) {
+  window.dispatchEvent(new CustomEvent(`fs:${type}`, { detail }));
+}
+
+function saveScroll() {
+  if (!currentPath) return;
+  scrollPositions.set(currentPath, window.scrollY || window.pageYOffset || 0);
+}
+
+function paintActiveTab(path) {
+  const tab = tabForPath(path);
+  document.querySelectorAll('[data-tab]').forEach((node) => {
+    const active = node.dataset.tab === tab;
+    node.classList.toggle('is-active', active);
+    node.setAttribute('aria-current', active ? 'page' : 'false');
+  });
+  emit('tab', { tab, path });
+}
+
+function renderError(root, error) {
+  root.innerHTML = `<div class="route-error"><div class="brand-mark">食</div><h1>页面没有打开</h1><p>${
+    String(error?.message || '未知错误').replace(/[<>&"]/g, '')
+  }</p><button class="btn btn--primary" type="button" data-retry-page>重新加载</button></div>`;
+  root.querySelector('[data-retry-page]')?.addEventListener('click', () => reloadCurrent());
+}
+
+export async function render(path = currentPath || '/', { replace = false } = {}) {
+  if (!outlet) return;
+  const full = normalize(path);
+  const resolved = resolveRoute(full);
+  const seq = ++sequence;
+  saveScroll();
+  // 页面可能在数据返回后改过 document.title（菜品名/帖子标题），离开时记住它。
+  const visiblePage = outlet.firstElementChild;
+  if (visiblePage && currentPath) visiblePage.dataset.docTitle = document.title;
+  if (currentModule?.onLeave) {
+    try {
+      currentModule.onLeave();
+    } catch {
+      /* 页面离开钩子不应阻断导航 */
+    }
+  }
+
+  if (!resolved) {
+    outlet.innerHTML = `<div class="route-error"><div class="brand-mark">食</div><h1>这一页不存在</h1><p>地址：${String(full).replace(/[<>&"]/g, '')}</p><button class="btn btn--primary" type="button" data-nav href="/">回到首页</button></div>`;
+    document.title = '页面不存在 · 食有灵';
+    currentPath = full;
+    return;
+  }
+
+  const key = full;
+  const cached = cache.get(key);
+  currentPath = full;
+  currentRoute = resolved;
+  if (cached?.node && cached.node.isConnected === false) {
+    outlet.replaceChildren(cached.node);
+    currentModule = cached.module;
+    document.title = cached.node.dataset.docTitle || cached.module.title || resolved.title;
+    paintActiveTab(full);
+    if (currentModule.onShow) currentModule.onShow(resolved);
+    requestAnimationFrame(() => window.scrollTo({ top: scrollPositions.get(key) || 0, behavior: 'auto' }));
+    return;
+  }
+
+  outlet.innerHTML = '<div class="page page--loading"><div class="loading-brand"><span class="brand-mark brand-mark--sm">食</span><span>正在展开…</span></div><div class="skeleton skeleton--card"></div></div>';
+  paintActiveTab(full);
+  try {
+    const module = await resolved.route.load();
+    if (seq !== sequence) return;
+    const page = module.default || module;
+    const node = document.createElement('div');
+    node.className = 'page';
+    node.dataset.path = full;
+    // 先挂载空页面，让 mount 里的首屏结构立即出现；数据请求在页面内部各自显示骨架屏。
+    outlet.replaceChildren(node);
+    const ctx = {
+      params: resolved.params,
+      query: resolved.query,
+      path: full,
+      route: resolved.route,
+      navigate,
+      back,
+      isCurrent: () => seq === sequence,
+      refresh: () => render(full, { replace: true }),
+      toast: (msg, type) => import('./lib/ui.js').then((m) => m.toast(msg, type))
+    };
+    const titleBeforeMount = document.title;
+    await page.mount?.(node, ctx);
+    if (seq !== sequence) return;
+    outlet.replaceChildren(node);
+    currentModule = page;
+    // 页面若在 mount 内按数据改了标题（菜品/帖子/味型），保留它；否则用路由默认标题。
+    if (page.title) document.title = page.title;
+    else if (document.title === titleBeforeMount) document.title = resolved.title;
+    node.dataset.docTitle = document.title;
+    cache.set(key, { node, module: page });
+    // 控制缓存，避免长会话无上限保留详情页
+    if (cache.size > 24) {
+      const oldest = [...cache.keys()].find((x) => x !== key);
+      if (oldest) cache.delete(oldest);
+    }
+    paintActiveTab(full);
+    if (page.onShow) page.onShow(resolved);
+    requestAnimationFrame(() => window.scrollTo({ top: scrollPositions.get(key) || 0, behavior: 'auto' }));
+  } catch (error) {
+    if (seq !== sequence) return;
+    renderError(outlet, error);
+    document.title = '加载失败 · 食有灵';
+  }
+}
+
+export function navigate(target, { replace = false, silent = false } = {}) {
+  const full = normalize(target);
+  if (replace) {
+    history.replaceState({ ...(history.state || {}), fs: true }, '', full);
+  } else {
+    history.pushState({ ...(history.state || {}), fs: true }, '', full);
+  }
+  const tab = tabForPath(full);
+  if (tab && !full.startsWith('/community/new')) tabLast[tab] = full;
+  if (!silent) render(full);
+}
+
+export function back(fallback = '/') {
+  const tab = tabForPath(currentPath);
+  const root = TABS[tab] || '/';
+  if (currentPath !== root) {
+    history.back();
+    return;
+  }
+  navigate(root, { replace: true });
+}
+
+export function switchTab(tab) {
+  if (!TABS[tab]) return;
+  if (tabForPath(currentPath) === tab) {
+    const root = TABS[tab];
+    if (currentPath !== root) {
+      navigate(root);
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    return;
+  }
+  const target = tabLast[tab] || TABS[tab];
+  navigate(target);
+}
+
+export function reloadCurrent() {
+  if (!currentPath) return;
+  const key = currentPath;
+  const cached = cache.get(key);
+  if (cached?.node?.parentNode) cached.node.remove();
+  cache.delete(key);
+  render(key, { replace: true });
+}
+
+export function refreshCurrent(options = {}) {
+  if (options.remount) {
+    reloadCurrent();
+    return;
+  }
+  if (currentModule?.onAuth) {
+    try {
+      currentModule.onAuth();
+    } catch {
+      /* 页面刷新失败时保留旧内容 */
+    }
+  }
+}
+
+export function installRouter(node) {
+  outlet = node;
+  if (!history.state?.fs) {
+    history.replaceState({ ...(history.state || {}), fs: true }, '', normalize(location.pathname + location.search));
+  }
+  window.addEventListener('popstate', () => {
+    const path = normalize(location.pathname + location.search);
+    render(path, { replace: true });
+  });
+  window.addEventListener('scroll', saveScroll, { passive: true });
+  window.addEventListener('fs:auth-changed', () => {
+    if (currentModule?.onAuth) refreshCurrent();
+  });
+  return render(normalize(location.pathname + location.search));
+}
+
+export function getCurrentRoute() {
+  return currentRoute;
+}
+
+export function getCurrentModule() {
+  return currentModule;
+}
+
+export { normalize };

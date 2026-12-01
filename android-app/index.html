@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5" />
+    <meta name="theme-color" content="#F7F4ED" />
+    <meta name="color-scheme" content="light" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="description" content="食有灵 FOOD SOUL · 中国菜文化、AI 寻味与食材风味的移动端" />
+    <title>食有灵 FOOD SOUL</title>
+    <style>
+      html, body { margin: 0; background: #f7f4ed; color: #2b2622; }
+      #boot {
+        position: fixed; inset: 0; display: grid; place-items: center;
+        background: radial-gradient(circle at 50% 35%, #fffefa, #f7f4ed 62%, #eee6d8);
+        z-index: 9999; transition: opacity .35s ease, visibility .35s ease;
+        font-family: "Songti SC", "Noto Serif SC", "STSong", serif;
+      }
+      #boot.is-off { opacity: 0; visibility: hidden; }
+      .boot-mark {
+        width: 58px; height: 58px; border-radius: 18px; display: grid; place-items: center;
+        background: #b94132; color: #fffefa; font-size: 27px; letter-spacing: 1px;
+        box-shadow: 0 14px 36px rgba(120, 44, 32, .24);
+      }
+      .boot-title { margin-top: 18px; font-size: 17px; letter-spacing: .32em; text-align: center; }
+      .boot-sub { margin-top: 8px; color: #8b8174; font: 11px/1.6 system-ui, sans-serif; letter-spacing: .24em; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <div id="boot">
+      <div>
+        <div class="boot-mark">食</div>
+        <div class="boot-title">食有灵</div>
+        <div class="boot-sub">FOOD SOUL</div>
+      </div>
+    </div>
+    <div id="app" aria-live="polite"></div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

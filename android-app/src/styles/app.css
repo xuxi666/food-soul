@@ -1,0 +1,9 @@
+/*
+ * APP 样式入口。与网页端 src/styles 完全独立：
+ * 这里不复用网页的书籍/画布/桌面双页样式，也不向网页注入任何规则。
+ */
+@import "./tokens.css";
+@import "./base.css";
+@import "./components.css";
+@import "./pages.css";
+@import "./responsive.css";

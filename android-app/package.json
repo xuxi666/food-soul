@@ -1,0 +1,27 @@
+{
+  "name": "food-soul-android-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "食有灵 FOOD SOUL 独立 Android APP（Capacitor + 原生 Web 组件，独立于网页画册）",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "cap:sync": "cap sync android",
+    "cap:add": "cap add android",
+    "android": "cap open android",
+    "android:debug": "cd android && gradlew.bat assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "7.6.11",
+    "@capacitor/core": "7.6.11"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "7.6.11",
+    "vite": "5.4.21"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,38 @@
+:root {
+  --bg: #f7f4ed;
+  --bg-deep: #eee6d8;
+  --surface: #fffefa;
+  --surface-2: #fbf7ef;
+  --surface-3: #f3ecdf;
+  --ink: #26211d;
+  --ink-soft: #4e463e;
+  --muted: #8a8175;
+  --faint: #b3a99b;
+  --line: rgba(64, 48, 34, 0.12);
+  --line-strong: rgba(64, 48, 34, 0.22);
+  --brand: #b94132;
+  --brand-deep: #8e2f24;
+  --brand-soft: #f2dcd5;
+  --brand-wash: #f9ece8;
+  --gold: #b58b4f;
+  --gold-soft: #eee0c6;
+  --sage: #6e8069;
+  --sage-soft: #e2e9de;
+  --danger: #a93a2d;
+  --ok: #4f7a5a;
+  --shadow-sm: 0 8px 22px rgba(66, 46, 30, 0.06);
+  --shadow-md: 0 18px 46px rgba(66, 46, 30, 0.1);
+  --shadow-lg: 0 28px 80px rgba(52, 35, 22, 0.18);
+  --radius-xs: 10px;
+  --radius-sm: 14px;
+  --radius-md: 20px;
+  --radius-lg: 28px;
+  --radius-xl: 36px;
+  --font-display: "Songti SC", "Noto Serif SC", "STSong", "SimSun", serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --shell: 760px;
+  --nav-height: 72px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+}

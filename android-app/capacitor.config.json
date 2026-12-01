@@ -1,0 +1,15 @@
+{
+  "appId": "com.foodsoul.app",
+  "appName": "食有灵 FOOD SOUL",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#F7F4ED",
+    "webContentsDebuggingEnabled": true
+  }
+}

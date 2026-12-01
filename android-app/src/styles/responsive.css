@@ -1,0 +1,566 @@
+/* 横竖屏、平板与小屏适配。状态由路由 DOM 缓存保留，样式只负责布局，不重建页面。 */
+
+/* ---------- 小屏手机 ---------- */
+@media (max-width: 379px) {
+  .page {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  /* 页头要和页面同一条出血线，不能继续用 18px 负边距。 */
+  .page-header {
+    margin-right: -14px;
+    margin-left: -14px;
+  }
+
+  .quick-strip,
+  .rail,
+  .category-rail,
+  .rec-quick,
+  .admin-tabs {
+    margin-right: -14px;
+    margin-left: -14px;
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .dish-detail__media {
+    margin-right: -14px;
+    margin-left: -14px;
+  }
+
+  .home-title {
+    font-size: 29px;
+  }
+
+  .home-hero__actions .btn {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .form-grid,
+  .form-grid--three,
+  .form-grid--four,
+  .rec-form .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dish-facts {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .kitchen-options {
+    grid-template-columns: 1fr;
+  }
+
+  .video-search {
+    flex-wrap: wrap;
+  }
+
+  .video-search .btn {
+    width: 100%;
+  }
+
+  .admin-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .profile-head__identity {
+    align-items: flex-start;
+  }
+}
+
+/* ---------- 大屏手机 / 折叠屏展开 ---------- */
+@media (min-width: 600px) {
+  :root {
+    --shell: 820px;
+    --nav-height: 74px;
+  }
+
+  .page {
+    padding-right: 26px;
+    padding-left: 26px;
+  }
+
+  .quick-strip,
+  .rail,
+  .category-rail,
+  .rec-quick,
+  .admin-tabs {
+    margin-right: -26px;
+    margin-left: -26px;
+    padding-right: 26px;
+    padding-left: 26px;
+  }
+
+  .dish-detail__media {
+    margin-right: -26px;
+    margin-left: -26px;
+    aspect-ratio: 1.45;
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  }
+
+  .entry-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .entry-grid--three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .cuisine-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .flavor-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .scene-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .video-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .home-hero {
+    grid-template-columns: minmax(0, 1.05fr) minmax(230px, 0.95fr);
+    gap: 30px;
+    padding: 30px 0 32px;
+  }
+
+  .home-title {
+    font-size: 44px;
+  }
+
+  .home-hero__visual {
+    aspect-ratio: 0.82;
+  }
+
+  .home-hero__caption {
+    right: 4%;
+    left: 4%;
+  }
+
+  .quick-card {
+    flex-basis: 168px;
+  }
+
+  .rail .cuisine-card {
+    flex-basis: 158px;
+  }
+
+  .bottom-nav {
+    width: min(100vw, 620px);
+  }
+
+  .dish-facts {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .ingredient-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .kitchen-options {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .post-card__main {
+    padding: 18px;
+  }
+
+  .post-card__title {
+    font-size: 20px;
+  }
+
+  .recipe-form.card,
+  .ai-form {
+    padding: 20px;
+  }
+
+  .profile-head {
+    padding: 26px 22px;
+  }
+}
+
+/* ---------- 平板 / 大折叠屏 ---------- */
+@media (min-width: 900px) {
+  :root {
+    --shell: 940px;
+    --nav-height: 76px;
+  }
+
+  .page {
+    padding-right: 38px;
+    padding-left: 38px;
+  }
+
+  .quick-strip,
+  .rail,
+  .category-rail,
+  .rec-quick,
+  .admin-tabs {
+    margin-right: -38px;
+    margin-left: -38px;
+    padding-right: 38px;
+    padding-left: 38px;
+  }
+
+  .dish-detail__media {
+    margin-right: 0;
+    margin-left: 0;
+    max-height: 540px;
+    border-radius: var(--radius-lg);
+  }
+
+  .home-hero {
+    min-height: 480px;
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 0.86fr);
+    gap: 44px;
+  }
+
+  .home-hero__visual {
+    aspect-ratio: 0.88;
+    max-width: 360px;
+    justify-self: end;
+  }
+
+  .home-title {
+    font-size: 48px;
+  }
+
+  .rec-form .form-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .recipe-card {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 760px;
+  }
+
+  .recipe-form {
+    max-width: 760px;
+  }
+
+  .recipe-card__hero {
+    aspect-ratio: 2;
+  }
+
+  .community-feed {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .community-feed > .post-card {
+    break-inside: avoid;
+  }
+
+  .post-detail {
+    max-width: 760px;
+  }
+
+  .profile-head,
+  .profile-stats,
+  .profile-menu,
+  .profile-health,
+  .settings-list {
+    max-width: 720px;
+  }
+
+  .profile-head__identity h1 {
+    font-size: 29px;
+  }
+
+  .rec-result__list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .rec-result-card--top {
+    grid-column: 1 / -1;
+  }
+
+  .sheet {
+    max-width: 560px;
+  }
+}
+
+/* ---------- 横屏手机：压紧纵向空间，不隐藏关键内容 ---------- */
+@media (orientation: landscape) and (max-height: 560px) {
+  :root {
+    --nav-height: 58px;
+  }
+
+  .app-main {
+    padding-bottom: calc(var(--nav-height) + var(--safe-bottom) + 16px);
+  }
+
+  .bottom-nav {
+    width: min(100vw, 640px);
+    padding-top: 4px;
+    padding-bottom: calc(4px + var(--safe-bottom));
+  }
+
+  .nav-item {
+    flex-direction: row;
+    gap: 5px;
+    font-size: 10px;
+  }
+
+  .nav-item .icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .nav-item.is-active::after {
+    top: auto;
+    bottom: 1px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .nav-item--ai::before {
+    top: 2px;
+    width: 30px;
+    height: 30px;
+  }
+
+  .page-header {
+    padding-top: 4px;
+  }
+
+  .home-top {
+    padding-top: calc(8px + var(--safe-top));
+    padding-bottom: 4px;
+  }
+
+  .home-hero {
+    grid-template-columns: minmax(0, 1.2fr) minmax(170px, 0.8fr);
+    gap: 20px;
+    min-height: 0;
+    padding: 10px 0 14px;
+  }
+
+  .home-title {
+    margin: 5px 0 7px;
+    font-size: 28px;
+  }
+
+  .home-hero__lead {
+    font-size: 11.5px;
+    line-height: 1.65;
+  }
+
+  .home-hero__actions {
+    margin: 10px 0 10px;
+  }
+
+  .home-hero__actions .btn {
+    min-height: 34px;
+    padding: 0 12px;
+    font-size: 11px;
+  }
+
+  .home-hero__visual {
+    aspect-ratio: 1.05;
+    max-height: 236px;
+    align-self: center;
+  }
+
+  .home-hero__caption {
+    right: 0;
+    left: 8%;
+    padding: 7px 9px;
+  }
+
+  .home-hero__caption small {
+    display: none;
+  }
+
+  .home-hero__caption strong {
+    font-size: 13px;
+  }
+
+  .home-hero__caption em {
+    font-size: 8.5px;
+  }
+
+  .home-hero__seal {
+    width: 26px;
+    height: 26px;
+    font-size: 12px;
+  }
+
+  .home-hero__sun {
+    width: 42px;
+    height: 42px;
+  }
+
+  .quick-section {
+    margin-bottom: 16px;
+  }
+
+  .quick-card {
+    min-height: 82px;
+    flex-basis: 150px;
+    padding: 9px 10px;
+  }
+
+  .quick-card em {
+    display: none;
+  }
+
+  .kitchen-cta {
+    min-height: 118px;
+    margin-bottom: 16px;
+    padding: 14px;
+  }
+
+  .kitchen-cta__copy h2 {
+    font-size: 18px;
+  }
+
+  .kitchen-cta__art {
+    width: 88px;
+    height: 88px;
+  }
+
+  .discover-hero,
+  .rec-hero,
+  .kitchen-hero,
+  .community-hero,
+  .video-hero,
+  .recipe-hero,
+  .chat-picker-intro {
+    margin-top: 2px;
+    padding: 13px 15px;
+  }
+
+  .discover-hero h1,
+  .rec-hero h1,
+  .kitchen-hero h1,
+  .community-hero h1,
+  .video-hero h1,
+  .recipe-hero h1,
+  .chat-picker-intro h1 {
+    margin: 4px 0;
+    font-size: 23px;
+  }
+
+  .discover-hero p,
+  .rec-hero p,
+  .kitchen-hero p,
+  .community-hero p,
+  .video-hero p,
+  .recipe-hero p,
+  .chat-picker-intro p {
+    font-size: 10.5px;
+    line-height: 1.6;
+  }
+
+  .about-hero {
+    padding: 16px;
+  }
+
+  .about-seal {
+    width: 40px;
+    height: 40px;
+    font-size: 19px;
+  }
+
+  .about-hero h1 {
+    font-size: 22px;
+  }
+
+  .profile-head {
+    padding: 13px 15px;
+  }
+
+  .profile-head__guest h1 {
+    font-size: 23px;
+  }
+
+  .profile-stats a {
+    padding: 8px 6px;
+  }
+
+  .profile-stats strong {
+    font-size: 17px;
+  }
+
+  .dish-detail__media {
+    max-height: 300px;
+    aspect-ratio: 2.4;
+  }
+
+  .dish-detail__title {
+    right: 22px;
+    bottom: 13px;
+    left: 22px;
+  }
+
+  .dish-detail__title h1 {
+    font-size: 27px;
+  }
+
+  .dish-facts {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .chat-composer {
+    bottom: calc(var(--nav-height) + var(--safe-bottom) + 6px);
+  }
+
+  .chat-composer__note {
+    display: none;
+  }
+
+  .music-dock {
+    bottom: calc(var(--nav-height) + var(--safe-bottom) + 8px);
+  }
+
+  .sheet {
+    max-height: 88vh;
+  }
+
+  .sheet__body {
+    max-height: 62vh;
+    overflow-y: auto;
+  }
+
+  .video-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .quick-strip,
+  .rail,
+  .rec-quick,
+  .category-rail {
+    padding-bottom: 5px;
+  }
+}
+
+@media (min-width: 1000px) and (orientation: landscape) {
+  .community-feed {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .entry-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* 高对比/减少透明度偏好时保证可读 */
+@media (prefers-reduced-transparency: reduce) {
+  .bottom-nav,
+  .music-fab,
+  .sheet,
+  .home-hero__caption,
+  .chat-composer {
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
