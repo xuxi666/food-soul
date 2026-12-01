@@ -14,9 +14,9 @@
 
 ```json
 {
-  "meta": { "dishTotal": 87, "mappedTotal": 81, "unmappedTotal": 6, "publicCheckinTotal": 1 },
-  "provinces": [{ "id": "510000", "name": "四川", "shortName": "四川" }],
-  "cities": [{ "id": "chengdu", "name": "成都", "provinceId": "510000", "coord": [104.0665, 30.5723], "dishCount": 6, "checkinCount": 1 }],
+  "meta": { "dishTotal": 87, "mappedDishTotal": 81, "unmappedDishTotal": 6, "publicCheckinTotal": 1 },
+  "provinces": [{ "id": "510000", "name": "四川省", "shortName": "四川", "region": "西南" }],
+  "cities": [{ "id": "chengdu", "name": "成都", "provinceId": "510000", "provinceName": "四川", "coord": [104.0665, 30.5723], "dishCount": 6, "checkinCount": 1 }],
   "dishes": [{ "id": "mapo-tofu", "name": "麻婆豆腐", "cuisine": "chuan", "cityId": "chengdu", "provinceId": "510000", "tastes": ["mala", "xianxian"] }],
   "distribution": {
     "cuisine": { "510000": { "total": 6, "counts": { "chuan": 6 } } },
