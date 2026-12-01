@@ -232,7 +232,7 @@ const PROFILE_AVATAR_RE = /^\/uploads\/[a-f0-9-]+\.(jpg|jpeg|png|webp|gif)$/i;
 
 async function handleUpdateProfile(req, res) {
   if (!sameOrigin(req)) return send(res, 403, { error: '非法请求来源' });
-  const user = requireUser(req, res, send);
+  const user = requireUser(req, res, send, '请先登录后再修改资料');
   if (!user) return;
   const body = await readJson(req);
 

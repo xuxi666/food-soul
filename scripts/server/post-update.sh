@@ -84,7 +84,10 @@ else
 fi
 
 # ---------- 4) 重启 ----------
-if pm2 restart food-soul --update-env >/dev/null 2>&1; then
+# 服务器可能由 pm2 或 systemd 托管；按实际可用的方式重启，避免部署成功但进程仍是旧代码。
+if command -v pm2 >/dev/null 2>&1 && pm2 restart food-soul --update-env >/dev/null 2>&1; then
+  restart_ok=true
+elif systemctl restart food-soul >/dev/null 2>&1; then
   restart_ok=true
 fi
 sleep 2
