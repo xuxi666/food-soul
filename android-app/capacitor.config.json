@@ -9,6 +9,7 @@
   },
   "android": {
     "allowMixedContent": true,
+    "adjustMarginsForEdgeToEdge": "auto",
     "backgroundColor": "#F7F4ED",
     "webContentsDebuggingEnabled": true
   }

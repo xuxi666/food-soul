@@ -2,24 +2,75 @@
 
 > 日期：2026-12-01  
 > 被测代码：`android-app/`（未部署到生产）  
-> 测试方式：Vite 开发服务器 + Chrome DevTools 移动端仿真；Android Studio Gradle 构建  
-> 重要限制：**没有可用模拟器或真机连接**，APK 未做安装/启动/原生 Cookie 的运行时验证。
+> 测试方式：Vite 开发服务器 + Chrome DevTools 移动端仿真；Android 15（API 35）模拟器 + 真实 WebView；Android Studio Gradle 构建
+>
+> 重要限制：只验证了 Debug 包和模拟器；没有真机、没有 Android 16/低版本设备、没有发布签名；写路径使用本地隔离后端，未写入生产账号与生产内容。
+>
+> 最终包：`android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,552 字节，SHA-256 `70D4EF050D8EF5A75EC91983CEEEBA385B038FDE994B1FEA542C1178F943ED9D`。
 
-## 1. 构建结果
+## 1. 构建与包信息
 
 | 项目 | 结果 |
 | --- | --- |
-| APP 前端 `npm run build` | 通过，40 个模块，产物写入 `android-app/dist/` |
-| Capacitor `npx cap sync android` | 通过，复制 `dist` 到 `android/app/src/main/assets/public` |
+| APP 前端 `npm run build` | 通过，43 个模块；`dist/assets/index-*.js` 66.14 kB、`index-*.css` 90.27 kB |
+| Capacitor `npx cap sync android` | 通过；复制 `dist` 到 `android/app/src/main/assets/public` |
 | Android `gradlew assembleDebug` | 通过（Gradle 8.11.1 / JDK 21 / compileSdk 35） |
+| 关键依赖 | Capacitor 7.6.11、`@capacitor/app` 7.1.2、Vite 5.4.21 |
 | APK | `android-app/android/app/build/outputs/apk/debug/app-debug.apk` |
 | 包名 / 版本 | `com.foodsoul.app` / versionCode 1 / versionName 0.1.0 |
+| 应用名 / 启动 Activity | `食有灵 FOOD SOUL` / `com.foodsoul.app.MainActivity` |
 | 最低 / 目标 SDK | 23 / 35 |
-| 签名 | Android Debug 证书，CN=Android Debug |
-| 大小 / SHA-256 | 4,466,553 字节 / `90BC8B6AAD7835DE01A8F8B5573959549F4260E90CFE437E3AE397D6CEB81619` |
-| 网页端根构建 `npm run build` | 通过（85 模块）；工作区未修改网页源码 |
+| 签名 | Android Debug 证书，`C=US, O=Android, CN=Android Debug`；SHA-256 `47baa62b7b54cb66d7e1357a82f600c2c3d0a9d196ca95cc78a51dfd57f3db23` |
+| 大小 / SHA-256 | 4,466,552 字节 / `70D4EF050D8EF5A75EC91983CEEEBA385B038FDE994B1FEA542C1178F943ED9D` |
+| 资源检查 | APK 内含自适应/圆形/各密度启动图标、横竖屏 splash、`assets/public/index.html` 与绝对 `/assets` 产物 |
+| 网页端根构建 `npm run build` | 通过（85 模块）；`git diff -- src/ public/ index.html vite.config.js` 为空 |
 
-## 2. 浏览器仿真巡检
+## 2. Android 模拟器原生验收
+
+环境：Pixel 6 AVD `foodsoul_test`，Android 15 / API 35，1080×2400、420 dpi（CSS 2.625x），System WebView 124.0.6367.219；Android 14 之前最低支持 23 但未实机覆盖。安装方式 `adb install -r`，通过 `adb forward` 连接 WebView DevTools 检查 DOM、视口与真实页面状态。
+
+| 场景 | 结果 | 证据 |
+| --- | --- | --- |
+| 安装、冷启动 | 通过 | `Success`；启动进入 `/`，标题“食有灵 FOOD SOUL”，无崩溃/白屏 |
+| 正式 API 数据 | 通过 | 首页显示 87 道菜、8 大菜系、20 条食客记录；与 `/api/health` 一致 |
+| 五栏底部导航 | 通过 | 首页 / 发现 / AI 推荐 / 厨房 / 我的均可达，当前 Tab 高亮正确 |
+| 竖屏尺寸 | 通过 | WebView 412×842 CSS px；`scrollWidth === clientWidth === 412`；底栏底边 842，位于系统导航条上方 |
+| 横屏 | 通过 | 866×364 CSS px；`scrollWidth === clientWidth === 866`；底栏 640 宽居中，底边 364，无横向溢出 |
+| 深路径重载 `/discover` | 通过 | 地址栏强制 `location.href` 后完整渲染发现页，资源来自 `/assets/...` |
+| 深路径重载 `/community/new` | 通过 | 完整渲染发布表单、图片入口、底部导航，不再只显示空壳 |
+| 系统返回键：详情/发布页 | 通过 | 从 `/community/new` 返回 `/`，页面保持前台 |
+| 系统返回键：一级 Tab | 通过 | 从 `/discover` 返回 `/`，不是直接退出 |
+| 系统返回键：首页 | 通过 | 回桌面；`mCurrentFocus` 为 NexusLauncher，APP 进入后台 |
+| 旋转后页面状态 | 通过 | 旋转为横屏再回竖屏，当前路由和 DOM 保持；不重建 Activity 的假设已在模拟器成立 |
+| 安全区 | 通过 | `adjustMarginsForEdgeToEdge:auto` 后顶部 49px 状态栏、底部 24px 导航条由原生让出；CSS 安全区为 0，不再重复留白 |
+| 品牌图标 / splash | 通过（资源级） | APK 内含自定义红/米色“食”图标各密度与横竖屏 splash；未用视觉模型做像素级审美验收 |
+| 崩溃 | 未发现 | 冷启动、路由、返回、旋转过程未见崩溃或白屏；未逐条审查 WebView 控制台日志 |
+
+### 2.1 原生会话与写路径（本地隔离后端）
+
+为避免污染生产用户和社区数据，使用独立临时 SQLite、`127.0.0.1:5191` 测试后端，测试 APK 仅把 `VITE_API_BASE_URL` 指向 `http://10.0.2.2:5191`；前端代码与最终包一致，仅 API 地址不同。测试账号只存在于临时库，未提交，也未注册生产账号。
+
+| 场景 | 结果 | 证据 |
+| --- | --- | --- |
+| 原生注册/登录 | 通过 | 登录后 `foodsoul.android.v1.auth` 为用户 `APP 测试`，`role:admin`；会话 token 长度 45 |
+| 原生 Cookie 桥接 | 通过 | 直接 `CapacitorHttp` GET `/api/auth/me` 并带 `Cookie: fs_session=...`，返回 200 与同一用户 |
+| 登录后页面即时刷新 | 通过 | “我的”从 GUEST 变为 ADMIN，无需刷新路由；退出后即时回 GUEST |
+| 原生发帖 | 通过 | `POST /api/posts` 201；跳转 `/community/4e6bba85-b832-456b-9f82-31d0519a2d35`，正文与作者正确 |
+| 原生评论 | 通过 | 帖子详情评论提交后显示“1 条讨论”，评论作者 `APP 测试` |
+| 游客/失效会话清理 | 通过 | 切回正式 API 后旧本地 token 被清除（`session` 为 `""`），页面回到“登录”，不再显示过期身份 |
+| 图片上传 | 部分通过 | 浏览器上传接口 201 并写入帖子；本地测试服务器 `public/uploads` 与临时 cwd 不一致，图片 URL 在该环境 404，原生图片展示未确认 |
+
+### 2.2 设备验证中发现并修复的问题
+
+| 问题 | 修复 | 回归 |
+| --- | --- | --- |
+| 登录成功页面不刷新 | `router.js` 合并 `mount()` 返回的 `onAuth/onShow/onLeave` 并写入 DOM 缓存 | 原生登录、退出即时更新 |
+| 深路径刷新白屏 | Vite `base` 改为 `/`，Capacitor 本地服务器按绝对 `/assets` 解析 | `/discover`、`/community/new` 重载正常 |
+| 返回键直接退出 | 引入 `@capacitor/app`，注册 `backButton`：弹层→一级 Tab→首页→退出 | 发布页→首页、发现→首页、首页→桌面 |
+| 底栏被系统导航条遮挡 | `android.adjustMarginsForEdgeToEdge: "auto"` | 视口 412×842，底栏底边 842 |
+| 游客响应残留死令牌 | `refreshAuth()` 在 `user:null` 或 401 时清 token 与账号缓存；网络错误保留缓存 | 正式 API 下旧 token 被清除 |
+
+## 3. 浏览器仿真巡检
 
 仿真参数：Chrome DevTools MCP，`359x800x2,mobile,touch`（主竖屏）、`844x390x2,mobile,touch,landscape`、`390x844x2`。
 
@@ -51,39 +102,51 @@
 | 视频 `/videos` | 界面通过 | 搜索表单与空态/错误态；未验证有结果的外部检索 |
 | 管理 `/admin` 未登录 | 通过 | 权限拦截；未用管理员账号验证内部操作 |
 
-## 3. 响应式与状态
+响应式：359×800 全路由 `scrollWidth === clientWidth === 359`；844×390 横屏关键路由无横向溢出，底栏 640 居中；390×844 正常。页面切换保留表单与滚动位置；同一路径 DOM 缓存 24 个。
 
-- 359×800：23 条路由 `documentElement.scrollWidth === clientWidth === 359`。
-- 844×390 横屏：关键 10 条路由无横向溢出；底部导航宽度 640、居中。
-- 390×844：布局正常，无溢出。
-- 页面切换保留表单与滚动位置；同一路径 DOM 缓存 24 个。
-- 旋转后的状态保留依赖 WebView 不重建 Activity；**未在真机验证**，这是当前最大缺口。
+## 4. 网页端回归
 
-## 4. 真实服务调用
+| 项目 | 结果 | 证据 |
+| --- | --- | --- |
+| 源码隔离 | 通过 | `git diff -- src/ public/ index.html vite.config.js` 为空；本阶段只改 `android-app/` 与文档 |
+| 根构建 | 通过 | `npm run build` 85 模块；唯一警告是既有 CSS minify `Unterminated string token`，未新增错误 |
+| 画册封面开合 | 通过 | 本地 5180 服务器，点击封面从 `bk-book--closed` 进入 `--opening` 再到 `--reading`，两页纸显示 |
+| 翻页 | 通过 | 点击 `›` 后右侧内容从“序”切到“八大菜系”，页数仍为 2 |
+| 目录书签 | 通过 | 点击“目录”出现章节层，7 章、章节页码与书签说明正常 |
+| 合上 | 通过 | 点击“合上”回到 `bk-book--closed`，封面恢复 |
+| 控制台 | 通过 | 仅 1 条表单缺少 id/name 的既有提示，无 JS 错误 |
+
+说明：网页端本轮没有逐页点击全部画册交互；由于网页源码零改动，既有浏览器测试矩阵仍有效，本轮补做封面/翻页/目录/合上冒烟。
+
+## 5. 真实服务调用
 
 | 服务 | 结果 |
 | --- | --- |
-| `/api/health` | 线上返回 `ok:true`、`auth:true`、`ai:"user-config"` |
+| `/api/health` | 线上返回 `ok:true`、`auth:true`、`ai:"user-config"`；最终 APK 首页同步显示 87 道/20 帖 |
 | `/api/dishes` | 图鉴 93 道；单菜详情正常 |
 | `/api/recommendations/generate` | 真实 AI 生成，5 张卡；消耗一次生产 AI 额度 |
-| `/api/chat`（dish / ai_dish） | 真实 SSE，回答正常；ai_dish 使用推荐上下文 |
+| `/api/chat`（dish / ai_dish） | 浏览器真实 SSE，回答正常；ai_dish 使用推荐上下文 |
 | `/api/recipe/lookup` | 图鉴来源命中，返回可执行菜谱 |
 | `/api/nutrition/analyze` | 返回数据库估算，标注“缺少 3 项数据” |
 | `/api/epicure/status` | 已连接，13 个工具 |
 | `/api/epicure/analyze` | 真实搭配分数 0.13/0.11/0.38 |
 | `/api/epicure/create` | **120 秒超时**，未生成菜品 |
+| 本地隔离后端写入 | 注册/登录/发帖/评论通过（浏览器 + 原生各一次）；未写生产 |
 
-## 5. 未验证 / 未完成
+## 6. 未验证 / 未完成
 
-1. APK 安装、冷启动、启动图、品牌图标在实际设备上的显示。
-2. 原生 `CapacitorHttp` 的 Cookie 往返、登录态、发帖、上传、评论写入。
-3. 用户注册/登录（未注册生产账号，避免污染线上用户表）。
-4. 厨房 AI 创作成功路径（本次超时）。
-5. 视频真实结果、音频后台播放、通知权限、系统分享。
-6. 管理员各分区的真实读写（没有管理员测试账号）。
-7. 网页端浏览器交互回归（只验证了网页构建通过，未逐页点测画册开合/翻页/书签）。
+1. 真机、Android 16（API 36）、Android 6–13 低版本设备；当前只在 API 35 模拟器验证。
+2. 发布签名、HTTPS、关闭明文流量；当前是 Debug 证书 + HTTP/80。
+3. 生产账号注册/登录/发帖/评论/上传；测试只写本地隔离库。
+4. 原生 AI 对话用真实模型账号的完整往返；原生 `CapacitorHttp` 不支持真流式，只能整段返回后解析。
+5. 原生图片上传后的静态图展示；本地测试环境 404，原因是测试服务器 cwd 与 `public/uploads` 不一致，不能判定 APP 代码失败或通过。
+6. 厨房 AI 创作成功路径（本轮 120 秒超时）。
+7. 视频真实结果、音频后台播放、通知权限、系统分享。
+8. 管理员各分区真实读写（没有管理员测试账号；仅验证权限拦截）。
+9. 网页端全量自动化回归（本轮补做封面/翻页/目录/合上冒烟）。
 
-## 6. 结论
+## 7. 结论
 
-APP 的独立前端、Android 工程、品牌资源和 Debug APK 已产出；内容浏览、图鉴、搜索、菜品详情、推荐、对话、菜谱、营养和 Epicure 风味分析具备真实调用链。  
-但“完整可发布”尚不成立：写路径未做生产验收，厨房 AI 创作本次超时，APK 未上设备，HTTPS 未接入。上述缺口不能以“界面已完成”代替。
+APP 已具备独立前端、独立 Android 工程、品牌资源和可安装的 Debug APK；核心内容浏览、图鉴、搜索、菜品详情、推荐、对话、菜谱、营养和 Epicure 风味分析具备真实调用链；Android 15 模拟器已完成启动、导航、深路径、返回键、旋转、安全区和原生 Cookie/发帖/评论验证。
+
+但“完整可发布”尚不成立：生产写路径未验收，原生 AI 未复测，图片上传展示有环境缺口，厨房 AI 创作超时，HTTPS 与发布签名未接入，真机和 Android 16 未覆盖。上述缺口不能以“界面已完成”代替。

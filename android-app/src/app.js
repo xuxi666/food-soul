@@ -1,7 +1,8 @@
+import { App } from '@capacitor/app';
 import { createMusicPlayer } from './components/music.js';
 import { refreshAuth } from './components/auth.js';
 import { closeSheet, icon, installImageFallback, openSheet, toast } from './lib/ui.js';
-import { back, installRouter, switchTab } from './router.js';
+import { back, installRouter, navigate, switchTab } from './router.js';
 
 const NAV = [
   { tab: 'home', href: '/', label: '首页', icon: 'home' },
@@ -89,11 +90,22 @@ function bindNav() {
 }
 
 function bindNativeBack() {
-  const app = window.Capacitor?.Plugins?.App;
-  if (!app?.addListener) return;
-  app.addListener('backButton', () => {
+  // 必须在原生平台注册；不能只读 window.Capacitor.Plugins.App，
+  // 7.x 的原生插件不会自动出现在该对象上。
+  if (!window.Capacitor?.isNativePlatform?.()) return;
+  App.addListener('backButton', () => {
     if (document.body.classList.contains('sheet-open')) {
       closeSheet();
+      return;
+    }
+    const tabRoots = new Set(['/discover', '/recommend', '/kitchen', '/profile']);
+    if (location.pathname === '/') {
+      App.exitApp();
+      return;
+    }
+    // 一级 tab 的返回不应该是“无反应”，先回首页；详情页再交给路由历史。
+    if (tabRoots.has(location.pathname)) {
+      navigate('/');
       return;
     }
     back();

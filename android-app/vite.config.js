@@ -24,7 +24,10 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
-    base: './',
+    // Capacitor 通过 https://localhost 的本地服务器加载，不是 file://。
+    // 用绝对 /assets 路径，WebView 在 /community/new 等深路径重载时不会把
+    // 相对路径解析成 /community/assets/... 而白屏。
+    base: '/',
     root: process.cwd(),
     publicDir: 'public',
     server: {

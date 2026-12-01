@@ -207,22 +207,24 @@ export async function render(path = currentPath || '/', { replace = false } = {}
       toast: (msg, type) => import('./lib/ui.js').then((m) => m.toast(msg, type))
     };
     const titleBeforeMount = document.title;
-    await page.mount?.(node, ctx);
+    // mount 可以返回本页专属生命周期（onAuth/onShow/onLeave）；此前只认模块级钩子，
+    // 导致“我的”页登录成功后仍显示游客态，必须刷新路由才更新。
+    const pageHooks = await page.mount?.(node, ctx);
     if (seq !== sequence) return;
     outlet.replaceChildren(node);
-    currentModule = page;
+    currentModule = pageHooks && typeof pageHooks === 'object' ? Object.assign({}, page, pageHooks) : page;
     // 页面若在 mount 内按数据改了标题（菜品/帖子/味型），保留它；否则用路由默认标题。
     if (page.title) document.title = page.title;
     else if (document.title === titleBeforeMount) document.title = resolved.title;
     node.dataset.docTitle = document.title;
-    cache.set(key, { node, module: page });
+    cache.set(key, { node, module: currentModule });
     // 控制缓存，避免长会话无上限保留详情页
     if (cache.size > 24) {
       const oldest = [...cache.keys()].find((x) => x !== key);
       if (oldest) cache.delete(oldest);
     }
     paintActiveTab(full);
-    if (page.onShow) page.onShow(resolved);
+    if (currentModule.onShow) currentModule.onShow(resolved);
     requestAnimationFrame(() => window.scrollTo({ top: scrollPositions.get(key) || 0, behavior: 'auto' }));
   } catch (error) {
     if (seq !== sequence) return;

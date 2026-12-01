@@ -1,5 +1,5 @@
 import { api } from '../lib/api.js';
-import { clearAuth, currentUser, setAuth } from '../lib/store.js';
+import { clearAuth, clearSessionToken, currentUser, setAuth } from '../lib/store.js';
 import { html, icon, openSheet, qs, raw, setHTML, toast } from '../lib/ui.js';
 
 let refreshing = null;
@@ -10,10 +10,26 @@ export async function refreshAuth() {
   refreshing = api.auth
     .me()
     .then((data) => {
+      // /api/auth/me 对游客返回 200 + user:null（不是 401）。此时服务端已经
+      // 明确没有有效会话，必须丢掉本机旧的 fs_session，避免继续携带死令牌。
+      if (!data?.user) {
+        clearSessionToken();
+        setAuth(null);
+        return null;
+      }
       setAuth(data);
-      return data?.user || null;
+      return data.user;
     })
-    .catch(() => currentUser())
+    .catch((error) => {
+      // 401 是服务端明确判定会话失效；清掉本地缓存，避免继续显示过期身份。
+      // 网络错误没有 status，保留缓存，不能把断网当成退出登录。
+      if (error?.status === 401) {
+        clearSessionToken();
+        clearAuth();
+        return null;
+      }
+      return currentUser();
+    })
     .finally(() => {
       refreshing = null;
     });
