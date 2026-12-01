@@ -198,19 +198,45 @@ curl "http://127.0.0.1:5199/api/map/districts?adcode=130900"
 - 天津 GPS：显示“天津市 · 河西区”；
 - 拒绝权限：明确失败提示 + 省/市/区县选择器，地图仍可拖动。
 
-### 真机
+### 真机与模拟器
 
-设备：`YX8PPF6LINPVPFAE`（PEYM00，Android）。  
-安装方式：`adb install -r app-debug.apk`（保留用户数据）。
+设备与安装：
 
-实际测试：
+- 真机 `YX8PPF6LINPVPFAE`（PEYM00，Android），`adb install -r app-debug.apk` 覆盖安装，保留用户数据；
+- 模拟器 `emulator-5554`（`foodsoul_test`），用于可复现的天津坐标测试；
+- APK：`versionCode=5`、`versionName=0.3.0`。
 
-- 真机最后已知网络定位约 `38.38, 117.30`，位于沧州境内；
-- 授予定位权限后点击“定位附近美食”，设备位置点出现；
-- 逆地理接口在本地/浏览器验证通过；生产接口需随本次代码部署后复测；
-- 截图：`docs/screenshots/`。
+实际结果：
 
-> 由于当前真机系统限制 `adb shell pm grant`，权限是通过系统弹窗手动允许的；没有使用 IP 定位。
+| 场景 | 结果 |
+|---|---|
+| 真机 GPS（约 `38.38, 117.30`） | 逆地理为 **河北省 · 沧州市 · 黄骅市 · 骅西街道**，不是天津；精度约 20 m；蓝色位置点 1 个；zoom 13 |
+| 模拟器天津（`adb emu geo fix 117.2008 39.0842`） | **天津市 · 河西区**；精度约 5 m；位置点 1 个；zoom 13 |
+| 真机拒绝定位权限 | 不伪造位置点；显示“定位失败，请手动选择省、市、区县”；自动打开省/市/区县选择器；地图仍可浏览 |
+| 手动选择 河北省 → 沧州市 → 运河区 | 卡片“河北省 · 沧州市 · 运河区”；无 GPS 圆点；16 个区县边界；fitBounds 到运河区（zoom 11.6） |
+| 沧州城市面板 | 明确显示“0 道可定位菜品 · 0 条公开打卡”和“沧州暂无已确认城市归属的站内菜品”；没有伪造菜品标记 |
+| 成都菜品聚合 | 1 个聚合、6 道菜、3 张图片全部加载；点开“成都 · 6 道地域代表菜” |
+| 菜品详情返回 | 返回 `/map`，恢复成都、zoom 11、选中城市、川菜筛选 |
+| 川菜筛选 + 返回 | 筛选按钮仍为“川菜”，sessionStorage 与地图视图一致 |
+| 打卡页使用当前位置 | 城市自动选中“沧州 · 河北”；定位框显示“已获取本次位置，按城市展示” |
+
+真机系统限制了 `adb shell pm grant`，定位权限通过系统弹窗手动允许；没有使用 IP 定位。
+
+截图（`docs/screenshots/`）：
+
+- `app-national.png`、`app-province-hebei.png`、`app-city-cangzhou.png`、`app-street-cangzhou.png`
+- `app-city-chengdu.png`、`app-filter-restored.png`、`app-return-restored.png`
+- `app-cangzhou-located.png`（真机沧州 GPS）、`emulator-tianjin-located.png`（模拟器天津）
+- `app-permission-denied.png`、`app-manual-cangzhou.png`、`app-cangzhou-city-panel.png`
+
+### 生产部署与发布
+
+- 后端接口已部署到 `http://115.29.162.117`（提交 `aaef070`），生产环境实测：
+  - 沧州 WGS → 河北省/沧州市/运河区/西环中街街道；
+  - 天津 WGS → 天津市/河西区；
+  - 沧州区县接口 16 个要素。
+- 生产逆地理第一次出现超时，原因是服务器 Node `fetch` 走不通 BigDataCloud 的 IPv6 路径；已改为强制 IPv4 的 `https.get`，部署后恢复。
+- APP 0.3.0 已通过 `scripts/publish-app.mjs --upload` 发布：`/api/app/version` 返回 `versionCode=5`、`versionName=0.3.0`，APK `/api/app/download` 可下载。
 
 ## 7. 已知未完成/风险
 
@@ -219,5 +245,5 @@ curl "http://127.0.0.1:5199/api/map/districts?adcode=130900"
 3. **逆地理依赖**：BigDataCloud 是第三方公共服务，存在限流/不可用风险；失败时会降级并提示手动选择，但正式产品应换有 SLA 的服务。
 4. **沧州无菜**：现有数据没有沧州已确认菜品，没有伪造；需要产品补真实菜品/餐厅数据后才能出现沧州菜品标记。
 5. **餐厅级位置**：目前没有真实餐厅 POI 数据，街区层只显示地域代表菜品，不伪装餐馆。
-6. **生产发布**：后端接口与 APP 需一起部署；仅安装新 APK 而旧后端会让定位卡片提示“地图接口不存在”（已在 UI 中给出失败兜底）。
-7. **真机截图可读性**：当前环境视觉 OCR 服务不可用，截图已保存，最终视觉验收需人工打开确认。
+6. **生产发布已完成**：后端与 APP 0.3.0 均已上线；后续如只更新 APP 而回滚后端，会失去逆地理接口，APP 会降级到手动选择而不是误报城市。
+7. **截图可读性**：当前环境视觉 OCR 服务不可用，截图已保存，最终视觉验收需人工打开确认。

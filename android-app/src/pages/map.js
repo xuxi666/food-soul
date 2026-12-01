@@ -748,10 +748,13 @@ export default {
               try {
                 const geo = await api.map.districts(city.adcode);
                 const list = (geo.features || [])
-                  .map((feature) => String(feature.properties?.name || ''))
-                  .filter(Boolean);
+                  .map((feature) => ({
+                    adcode: String(feature.properties?.adcode || ''),
+                    name: String(feature.properties?.name || '')
+                  }))
+                  .filter((entry) => entry.adcode && entry.name);
                 districtSelect.innerHTML = ['<option value="">不指定区县</option>']
-                  .concat(list.map((name) => `<option value="${name}">${name}</option>`))
+                  .concat(list.map((entry) => `<option value="${entry.adcode}">${entry.name}</option>`))
                   .join('');
                 districtSelect.disabled = false;
               } catch {
@@ -762,27 +765,45 @@ export default {
             };
             provinceSelect.addEventListener('change', fillCities);
             citySelect.addEventListener('change', () => void fillDistricts());
-            confirm.addEventListener('click', () => {
+            confirm.addEventListener('click', async () => {
               const city = cities.find((entry) => entry.adcode === citySelect.value);
               if (!city) return;
+              const districtAdcode = districtSelect.value || '';
+              const districtName = districtAdcode
+                ? String(districtSelect.selectedOptions?.[0]?.textContent || '').trim()
+                : '';
               close();
               const catalogCity = findCatalogCity(state.catalog?.cities || [], {
                 city: city.name,
                 cityAdcode: city.adcode
               });
-              if (catalogCity) selectCity(catalogCity.id, { focus: true, open: true });
+              if (catalogCity) selectCity(catalogCity.id, { focus: true, open: !districtAdcode });
               else map?.focusAdminCity(city.adcode, city.center, 11);
               state.location = {
                 manual: true,
                 province: city.provinceName,
                 city: city.name,
-                district: districtSelect.value || '',
-                districtAdcode: '',
-                displayName: [city.provinceName, city.name, districtSelect.value].filter(Boolean).join(' · '),
+                district: districtName,
+                districtAdcode,
+                displayName: [city.provinceName, city.name, districtName].filter(Boolean).join(' · '),
                 error: ''
               };
               renderLocationCard();
-              toast(`已手动定位到${city.name}`, 'success', 2400);
+              if (districtAdcode) {
+                const startedAt = Date.now();
+                while (map && Date.now() - startedAt < 3000) {
+                  if (map.districtAdcode === city.adcode && map.districtGeo) {
+                    map.focusDistrict(districtAdcode);
+                    break;
+                  }
+                  await new Promise((resolve) => setTimeout(resolve, 80));
+                }
+              }
+              toast(
+                `已手动定位到${[city.name, districtName].filter(Boolean).join(' · ')}`,
+                'success',
+                2400
+              );
             });
           } catch (error) {
             loading.textContent = error?.message || '城市数据加载失败，请稍后重试';

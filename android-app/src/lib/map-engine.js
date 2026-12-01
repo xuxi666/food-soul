@@ -703,6 +703,25 @@ export class ChinaMap {
     this.updateZoomLayers();
   }
 
+  focusDistrict(adcode) {
+    if (!adcode || !this.districtGeo || !this.map) return false;
+    const feature = (this.districtGeo.features || []).find(
+      (item) => String(item.properties?.adcode) === String(adcode)
+    );
+    if (!feature) return false;
+    const box = geometryBounds(feature);
+    if (!Number.isFinite(box.minLng)) return false;
+    this.map.fitBounds(
+      [
+        [box.minLat, box.minLng],
+        [box.maxLat, box.maxLng]
+      ],
+      { padding: [26, 26], maxZoom: 14, animate: true }
+    );
+    this.updateZoomLayers();
+    return true;
+  }
+
   focusProvince(adcode) {
     const feature = this.features?.find((f) => String(f.properties.adcode) === String(adcode));
     if (!feature) return;
