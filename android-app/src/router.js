@@ -31,7 +31,6 @@ const ROUTES = [
   { pattern: '/profile/content', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '我的内容 · 食有灵' },
   { pattern: '/profile/footprints', load: () => import('./pages/footprints.js'), tab: 'profile', title: '我的美食足迹 · 食有灵' },
   { pattern: '/settings', load: () => import('./pages/settings.js'), tab: 'profile', title: '设置 · 食有灵' },
-  { pattern: '/notifications', load: () => import('./pages/notifications.js'), tab: 'profile', title: '通知 · 食有灵' },
   { pattern: '/about', load: () => import('./pages/about.js'), tab: 'profile', title: '关于 · 食有灵' },
   { pattern: '/search', load: () => import('./pages/search.js'), tab: 'home', title: '搜索 · 食有灵' },
   { pattern: '/admin/:section?', load: () => import('./pages/admin.js'), tab: 'profile', title: '管理 · 食有灵' }
@@ -124,7 +123,7 @@ export function tabForPath(path) {
   if (path.startsWith('/kitchen') || path.startsWith('/recipe')) return 'kitchen';
   if (path.startsWith('/map') || path.startsWith('/checkins')) return 'map';
   if (path.startsWith('/community')) return 'community';
-  if (path.startsWith('/profile') || path.startsWith('/admin') || path.startsWith('/notifications') || path.startsWith('/about') || path.startsWith('/settings')) return 'profile';
+  if (path.startsWith('/profile') || path.startsWith('/admin') || path.startsWith('/about') || path.startsWith('/settings')) return 'profile';
   return 'home';
 }
 

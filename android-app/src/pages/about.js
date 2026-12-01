@@ -38,7 +38,7 @@ export default {
         <div class="explain-list">
           <div><strong>账号资料编辑</strong><p>昵称与头像可保存到共用账号；个人简介暂无接口，APP 不提供假保存。</p></div>
           <div><strong>收藏 / 历史云同步</strong><p>后端没有对应数据表，APP 先做本机版本。</p></div>
-          <div><strong>通知与全局用户搜索</strong><p>暂无服务端接口。</p></div>
+          <div><strong>全局用户搜索</strong><p>暂无服务端接口。</p></div>
           <div><strong>正式发布</strong><p>当前是调试包；正式包需要 HTTPS 接口与签名证书，不使用明文 HTTP。</p></div>
         </div>
       </section>

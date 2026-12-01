@@ -17,7 +17,6 @@ function topBar() {
       </div>
       <div class="home-top__actions">
         <a class="icon-button" href="/search" data-nav aria-label="搜索">${icon('search')}</a>
-        <button class="icon-button" type="button" data-home-notice aria-label="通知">${icon('bell')}</button>
         ${authBadge()}
       </div>
     </header>
@@ -270,10 +269,6 @@ export default {
       ${kitchenCta()}
       ${footer()}
     `.toString();
-
-    root.querySelector('[data-home-notice]')?.addEventListener('click', () => {
-      import('../lib/ui.js').then(({ toast }) => toast('通知中心还没有账号级消息接口；这里不展示假通知。', 'info', 3200));
-    });
   },
   onAuth() {
     const host = document.querySelector('.home-top__actions');

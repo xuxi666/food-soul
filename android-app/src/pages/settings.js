@@ -29,7 +29,6 @@ export default {
           <div class="section-title"><div><h2>账号与 AI</h2><p>${user ? '当前账号的设置' : '游客也能浏览，登录后可配置模型'}</p></div></div>
           <div class="settings-list">
             <a class="settings-row" href="/profile/ai" data-nav><span>${icon('sparkles')} AI 模型设置</span><em>${user ? '用户自配' : '登录后配置'}</em>${icon('chevronRight')}</a>
-            <a class="settings-row" href="/notifications" data-nav><span>${icon('bell')} 消息通知</span><em>尚未开放</em>${icon('chevronRight')}</a>
             <button class="settings-row" type="button" data-check-update><span>${icon('refresh')} 检查更新</span><em>v${APP_VERSION}</em>${icon('chevronRight')}</button>
             <a class="settings-row" href="/about" data-nav><span>${icon('info')} 关于食有灵</span><em>v${APP_VERSION}</em>${icon('chevronRight')}</a>
           </div>

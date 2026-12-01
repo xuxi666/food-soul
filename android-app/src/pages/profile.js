@@ -44,8 +44,7 @@ const MENU = [
   { href: '/profile/content?view=recipes', icon: 'book', title: '我的菜谱', sub: '从 AI厨房分享的原创菜谱' },
   { href: '/profile/content?view=interactions', icon: 'chat', title: '互动记录', sub: '本机点赞、收藏与评论动作' },
   { href: '/profile/ai', icon: 'sparkles', title: '我的模型', sub: '接入自己的 AI' },
-  { href: '/settings', icon: 'settings', title: '设置', sub: '模型、本机数据与通知' },
-  { href: '/notifications', icon: 'bell', title: '通知', sub: '站内通知尚未开放' },
+  { href: '/settings', icon: 'settings', title: '设置', sub: '模型与本机数据' },
   { href: '/about', icon: 'info', title: '关于食有灵', sub: `${APP_NAME} v${APP_VERSION}` }
 ];
 
