@@ -615,7 +615,7 @@ const LIBRARY_RAW = [
     name: "把子肉",
     cuisine: "lu",
     tastes: ["jiangxiang","xianxian"],
-    image: "/dishes/bazi-rou.jpg",
+    image: "/dishes/bazi-rou-wikimedia.jpg",
     alt: "把子肉 成品图",
     signature: "酱香 · 咸鲜",
     oneLiner: "酱香浓厚、软糯带颤，配卤蛋最下饭。",
@@ -632,7 +632,7 @@ const LIBRARY_RAW = [
     servings: 2,
     price: 26,
     tags: ["鲁菜","济南","五花肉","街头小吃","下饭菜"],
-    credit: "AI 生成菜品照片（智谱 CogView-3-Flash）· 迁移自参考项目菜品库",
+    credit: "照片：Suginami，Wikimedia Commons，CC BY-SA 4.0 · https://commons.wikimedia.org/wiki/File:济南把子肉和肉丸子.jpg（已裁切缩放）",
   },
   {
     id: "duojiao-yutou",
