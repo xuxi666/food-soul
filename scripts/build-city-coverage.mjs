@@ -79,44 +79,6 @@ const regionalSources = fs.existsSync(REGIONAL_SOURCES_FILE)
   : [];
 const regionalSourceById = new Map(regionalSources.map((item) => [item.id, item]));
 
-// 省级/区域代表菜：只用于该省暂无城市专属菜的地级市，台账里明确标 scope=region。
-// 这些不是“每座城市独有”的菜；不能用它冒充城市专属发源地。
-const PROVINCE_FALLBACK = {
-  '110000': 'beijing-kaoya',
-  '120000': 'tianjin-jianbing',
-  '130000': 'hebei-lvrou',
-  '140000': 'shanxi-daoxiaomian',
-  '150000': 'neimenggu-shoubarou',
-  '210000': 'liaoning-laobian-jiaozi',
-  '220000': 'jilin-yanji-lengmian',
-  '230000': 'heilongjiang-guobaorou',
-  '310000': 'xiaolongbao',
-  '320000': 'yangzhou-chaofan',
-  '330000': 'xi-hu-cu-yu',
-  '340000': 'chou-gui-yu',
-  '350000': 'fo-tiao-qiang',
-  '360000': 'jiangxi-nanchang-banfen',
-  '370000': 'cong-shao-hai-shen',
-  '410000': 'henan-huimian',
-  '420000': 'hubei-reganmian',
-  '430000': 'duo-jiao-yu-tou',
-  '440000': 'guangshi-shaoe',
-  '450000': 'guangxi-guilin-mifen',
-  '460000': 'hainan-wenchangji',
-  '500000': 'huoguo',
-  '510000': 'mapo-tofu',
-  '520000': 'guizhou-suantangyu',
-  '530000': 'yunnan-guoqiao-mixian',
-  '540000': 'xizang-zanba',
-  '610000': 'shaanxi-roujiamo',
-  '620000': 'gansu-lanzhou-niuroumian',
-  '630000': 'qinghai-niangpi',
-  '640000': 'ningxia-shouzhuayangrou',
-  '650000': 'xinjiang-dapanji',
-  '810000': 'yangzhi-ganlu',
-  '820000': 'aomen-putaodanta'
-};
-
 const universe = JSON.parse(fs.readFileSync(UNIVERSE_FILE, 'utf8'));
 const universeByAdcode = new Map(universe.map((city) => [city.adcode, city]));
 const dishById = new Map(DISHES.map((dish) => [dish.id, dish]));
@@ -148,6 +110,7 @@ function imageExists(image) {
 
 function dishEntry(dishId, place) {
   const dish = dishById.get(dishId);
+  const regionalSource = regionalSourceById.get(dishId);
   return {
     dishId,
     name: dish?.name || dishId,
@@ -158,62 +121,29 @@ function dishEntry(dishId, place) {
     cuisine: dish?.cuisine || '',
     scope: 'city',
     confidence: 'high',
-    source: {
-      type: 'in-repo-dish-atlas',
-      ref: 'src/data/dishes.js',
-      placeNote: place?.placeNote || ''
-    },
-    reviewStatus: 'existing'
-  };
-}
-
-function regionalDishEntry(dishId, provinceAdcode) {
-  const dish = dishById.get(dishId);
-  if (!dish) return null;
-  const source = regionalSourceById.get(dishId);
-  return {
-    dishId,
-    name: dish.name,
-    nameEn: dish.nameEn || '',
-    intro: dish.intro || '',
-    image: dish.image || '',
-    imageExists: imageExists(dish.image || ''),
-    cuisine: dish.cuisine || '',
-    scope: 'region',
-    confidence: 'medium',
-    source: source
+    source: regionalSource
       ? {
           type: 'public-image-search',
-          ref: source.sourceImage || '',
-          title: source.sourceTitle || '',
-          note: '区域代表菜图片来自公开图片搜索，正式商用前需复核版权与菜品一致性'
+          ref: regionalSource.sourceImage || '',
+          title: regionalSource.sourceTitle || '',
+          placeNote: place?.placeNote || '',
+          note: '城市代表菜图片来自公开图片搜索，正式商用前需复核版权与菜品一致性'
         }
       : {
           type: 'in-repo-dish-atlas',
           ref: 'src/data/dishes.js',
-          note: '省级/区域代表菜，站内已有菜品图'
+          placeNote: place?.placeNote || ''
         },
-    reviewStatus: 'regional-source',
-    appliesToNote: '只代表该省/区域饮食特色，不宣称是该城市唯一发源地。'
+    reviewStatus: regionalSource ? 'city-place-review' : 'existing'
   };
 }
 
 const cities = target.map((city) => {
   const legacy = adcodeToLegacy.get(city.adcode);
   const mapped = dishByAdcode.get(city.adcode) || [];
-  const cityDishes = mapped
+  const dishes = mapped
     .map(({ dishId, place }) => dishEntry(dishId, place))
     .filter((entry) => entry.imageExists);
-  let dishes = cityDishes;
-  let coverageKind = 'city';
-  if (!dishes.length) {
-    const fallbackId = PROVINCE_FALLBACK[city.provinceAdcode];
-    const fallback = fallbackId ? regionalDishEntry(fallbackId, city.provinceAdcode) : null;
-    if (fallback?.imageExists) {
-      dishes = [fallback];
-      coverageKind = 'region';
-    }
-  }
   const covered = dishes.length > 0;
   return {
     adcode: city.adcode,
@@ -226,9 +156,9 @@ const cities = target.map((city) => {
     center: city.center,
     legacyCityId: legacy?.id || '',
     status: covered ? 'covered' : 'pending',
-    coverageKind: covered ? coverageKind : 'none',
+    coverageKind: covered ? 'city' : 'none',
     dishes,
-    pendingReason: covered ? '' : '该省也缺少可核实的区域代表菜；等待有来源的菜品与图片补齐。'
+    pendingReason: covered ? '' : '暂无可核实的城市专属代表菜；按规则留空，不用同省区域菜硬填。'
   };
 });
 
@@ -285,9 +215,9 @@ const report = {
     geoSource: '阿里云 DataV.GeoAtlas 行政区划边界与中心点',
     dishSource: '站内菜品图鉴 src/data/dishes.js + server/food-map.mjs 城市归属',
     coverageRule:
-      '城市专属菜 scope=city；无专属来源时使用同省区域代表菜 scope=region，并明确标注；无图、无来源、未核实菜名不计入。',
+      '只计入能明确对应到本城市的城市专属菜 scope=city；没有可靠城市专属来源的城市留空 pending，不使用同省区域代表菜硬填。',
     disclaimer:
-      '本文件是覆盖台账，不是“每座城市都有独有发源菜”的证明。scope=region 只表示区域饮食代表，不冒充城市专属发源地。'
+      '本文件是覆盖台账，不是“337 城全部有独有发源菜”的证明；pending 城市表示当前没有可核实的城市专属代表菜。'
   },
   stats: {
     total: cities.length,
@@ -296,11 +226,9 @@ const report = {
     coverageRate: Number((covered.length / cities.length).toFixed(4)),
     coveredCitySpecific: coveredCity,
     coveredRegional: coveredRegion,
+    missingCities: pending.length,
     dishAssociations: cities.reduce((sum, city) => sum + city.dishes.length, 0),
-    pendingReview: cities.reduce(
-      (sum, city) => sum + city.dishes.filter((dish) => dish.reviewStatus === 'regional-source').length,
-      0
-    ),
+    pendingReview: 0,
     missingImage: cities.reduce(
       (sum, city) => sum + city.dishes.filter((dish) => !dish.imageExists).length,
       0
@@ -329,6 +257,7 @@ console.log(
       covered: report.stats.covered,
       pending: report.stats.pending,
       coverageRate: report.stats.coverageRate,
+      dishAssociations: report.stats.dishAssociations,
       byProvince: report.byProvince.map((p) => `${p.provinceName} ${p.covered}/${p.total}`)
     },
     null,

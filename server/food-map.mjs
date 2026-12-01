@@ -236,6 +236,24 @@ export const DISH_PLACES = {
   'hongdou-shayong': { cityId: 'guangzhou', placeNote: '广式红豆沙' },
   'beijing-kaoya': { cityId: 'beijing', placeNote: '北京烤鸭' },
   'tianjin-jianbing': { cityId: 'tianjin', placeNote: '天津煎饼馃子' },
+  'hebei-lvrou': { cityId: 'c130600', placeNote: '保定、河间一带的驴肉火烧代表；以保定市为城市锚点，不宣称唯一发源地' },
+  'shanxi-daoxiaomian': { cityId: 'c140200', placeNote: '山西刀削面以大同为代表城市之一，不宣称唯一发源地' },
+  'neimenggu-shoubarou': { cityId: 'c150700', placeNote: '呼伦贝尔草原手把肉代表；内蒙古多地共有，不宣称唯一发源地' },
+  'liaoning-laobian-jiaozi': { cityId: 'shenyang', placeNote: '沈阳老边饺子，城市代表' },
+  'jilin-yanji-lengmian': { cityId: 'c222400', placeNote: '延边州延吉冷面代表；延吉为县级市，地图锚定延边州' },
+  'heilongjiang-guobaorou': { cityId: 'haerbin', placeNote: '哈尔滨锅包肉，城市代表' },
+  'jiangxi-nanchang-banfen': { cityId: 'nanchang', placeNote: '南昌拌粉，城市代表' },
+  'henan-huimian': { cityId: 'zhengzhou', placeNote: '郑州烩面，城市代表之一，不宣称唯一发源地' },
+  'hubei-reganmian': { cityId: 'wuhan', placeNote: '武汉热干面，城市代表' },
+  'guangxi-guilin-mifen': { cityId: 'c450300', placeNote: '桂林米粉，城市代表' },
+  'guizhou-suantangyu': { cityId: 'c522600', placeNote: '黔东南酸汤鱼代表；以黔东南州为城市锚点，不宣称唯一发源地' },
+  'yunnan-guoqiao-mixian': { cityId: 'c532500', placeNote: '红河州过桥米线代表；蒙自为县级市，地图锚定红河州' },
+  'xizang-zanba': { cityId: 'lasa', placeNote: '拉萨糌粑，城市代表之一；藏族地区共有，不宣称唯一发源地' },
+  'shaanxi-roujiamo': { cityId: 'xian', placeNote: '西安肉夹馍，城市代表之一，不宣称唯一发源地' },
+  'gansu-lanzhou-niuroumian': { cityId: 'lanzhou', placeNote: '兰州牛肉面，城市代表' },
+  'qinghai-niangpi': { cityId: 'xining', placeNote: '西宁酿皮，城市代表之一' },
+  'ningxia-shouzhuayangrou': { cityId: 'yinchuan', placeNote: '银川手抓羊肉，城市代表之一' },
+  'xinjiang-dapanji': { cityId: 'c654200', placeNote: '塔城地区沙湾大盘鸡代表；以塔城地区为城市锚点，不宣称唯一发源地' },
   'aomen-putaodanta': { cityId: 'aomen', placeNote: '澳门葡式蛋挞' }
 };
 
@@ -286,10 +304,8 @@ function dishPublic(dish, place) {
 
 function coverageDishPublic(dish, city, coverageCity, entry) {
   const province = PROVINCE_BY_ID.get(city.provinceId);
-  const scope = entry.scope === 'region' ? 'region' : 'city';
-  const id = scope === 'region' ? `${city.id}--${dish.id}` : dish.id;
   return {
-    id,
+    id: dish.id,
     dishId: dish.id,
     name: dish.name,
     nameEn: dish.nameEn || '',
@@ -304,18 +320,12 @@ function coverageDishPublic(dish, city, coverageCity, entry) {
     cityName: city.name,
     provinceId: province?.id || '',
     provinceName: province?.shortName || '',
-    coverageScope: scope,
+    coverageScope: 'city',
     coverageKind: coverageCity.coverageKind,
-    coverageNote:
-      scope === 'region'
-        ? entry.appliesToNote || '同省区域代表菜，非城市专属发源地。'
-        : entry.source?.placeNote || `${city.name}城市代表菜`,
+    coverageNote: entry.source?.placeNote || `${city.name}城市代表菜`,
     source: entry.source || null,
     reviewStatus: entry.reviewStatus || '',
-    placeNote:
-      scope === 'region'
-        ? '区域代表菜：只代表本省/区域饮食特色，不宣称是该城市唯一发源地。'
-        : entry.source?.placeNote || `城市代表菜：${city.name}`
+    placeNote: entry.source?.placeNote || `城市代表菜：${city.name}`
   };
 }
 
@@ -371,7 +381,7 @@ export const MAP_META = {
   coverage: CITY_COVERAGE.stats || {},
   coverageMeta: CITY_COVERAGE.meta || {},
   mappingRule:
-    '城市专属菜标 scope=city；没有可靠专属来源的地级市使用同省区域代表菜并标 scope=region，不冒充城市专属发源地；无图和无来源的菜不进入地图。',
+    '只使用能明确对应到本城市的城市专属菜 scope=city；没有可靠城市专属来源的城市留空，不使用同省区域代表菜硬填；无图和无来源的菜不进入地图。',
   geoSource:
     '底图：高德地图 GCJ-02 栅格瓦片（当前为未配置正式 key 的内测接入）；行政区划：阿里云 DataV.GeoAtlas；逆地理：BigDataCloud（GeoNames/OpenStreetMap）',
   geoLicenseNote:

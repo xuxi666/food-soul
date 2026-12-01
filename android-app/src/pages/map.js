@@ -415,11 +415,11 @@ export default {
       const meta = state.catalog?.meta;
       if (!meta) return;
       dataNote.innerHTML = html`
-        <span>${meta.mappedDishTotal} / ${meta.dishTotal} 道菜有城市/区域归属</span>
+        <span>${meta.mappedDishTotal} / ${meta.dishTotal} 道菜有城市归属</span>
         ${meta.coverage
-          ? html`<span>${meta.coverage.covered} / ${meta.coverage.total} 个地级市已关联${meta.coverage.coveredRegional ? `（${meta.coverage.coveredRegional} 区域代表）` : ''}</span>`
+          ? html`<span>${meta.coverage.covered} / ${meta.coverage.total} 个地级市有城市专属代表菜，${meta.coverage.pending} 城暂空</span>`
           : ''}
-        <span>${meta.unmappedDishTotal} 道通用菜未强行上图</span>
+        <span>${meta.unmappedDishTotal} 道菜未强行上图</span>
         <button type="button" data-map-about>数据说明</button>
       `;
       qs('[data-map-about]', dataNote)?.addEventListener('click', () => {
@@ -429,7 +429,7 @@ export default {
             <div class="map-about">
               <p>${meta.mappingRule}</p>
               ${meta.coverage
-                ? html`<p>全国口径：${meta.coverage.total} 个直辖市/地级行政区已关联代表菜；其中 ${meta.coverage.coveredCitySpecific} 城为城市专属，${meta.coverage.coveredRegional} 城使用同省区域代表菜并已标注。</p>`
+                ? html`<p>全国口径：${meta.coverage.total} 个直辖市/地级行政区中，${meta.coverage.coveredCitySpecific} 城有可核实的城市专属代表菜；${meta.coverage.pending} 城暂未找到可靠城市专属来源，地图上留空，不用同省区域菜硬填。</p>`
                 : ''}
               ${meta.coverageMeta?.disclaimer ? html`<p class="map-about__muted">${meta.coverageMeta.disclaimer}</p>` : ''}
               <p>${meta.cityCoordNote || '城市坐标是城市中心附近，用于地图锚点，不是餐厅位置。'}</p>

@@ -56,6 +56,11 @@ for (const city of coverage.cities || []) {
   if (!['covered', 'pending'].includes(city.status)) fail(`${city.name} status 非法：${city.status}`);
   if (city.status === 'covered' && !city.dishes?.length) fail(`${city.name} 标记 covered 但没有菜品`);
   if (city.status === 'pending' && city.dishes?.length) fail(`${city.name} 标记 pending 但有菜品`);
+  if (city.coverageKind === 'region') fail(`${city.name} 仍在使用区域代表菜回填`);
+  if (city.status === 'pending' && city.coverageKind !== 'none') {
+    fail(`${city.name} pending 但 coverageKind=${city.coverageKind}`);
+  }
+  if (city.status === 'pending' && !city.pendingReason) fail(`${city.name} pending 缺少 pendingReason`);
   for (const dish of city.dishes || []) {
     if (!dishIds.has(dish.dishId)) fail(`${city.name} 引用了不存在的菜品 ${dish.dishId}`);
     if (!dish.image) fail(`${city.name}/${dish.dishId} 缺少图片字段`);
@@ -82,7 +87,11 @@ const expected = {
   total: coverage.cities.length,
   covered: covered.length,
   pending: pending.length,
+  coveredCitySpecific: covered.filter((city) => city.coverageKind === 'city').length,
+  coveredRegional: covered.filter((city) => city.coverageKind === 'region').length,
   dishAssociations: coverage.cities.reduce((sum, city) => sum + (city.dishes?.length || 0), 0),
+  missingCities: pending.length,
+  pendingReview: 0,
   missingImage: coverage.cities.reduce(
     (sum, city) => sum + (city.dishes || []).filter((dish) => !dish.imageExists).length,
     0
@@ -128,6 +137,7 @@ console.log(
       coverageRate: `${(stats.coverageRate * 100).toFixed(2)}%`,
       coveredCitySpecific: stats.coveredCitySpecific,
       coveredRegional: stats.coveredRegional,
+      missingCities: stats.missingCities,
       dishAssociations: stats.dishAssociations,
       missingByProvince,
       errors,
