@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleApi } from './api.mjs';
+import { sendAppApk } from './app-release.mjs';
 import { SERVER_CONFIG } from './config.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -36,6 +37,17 @@ const MIME = {
  * 之前未捕获会直接杀掉进程（表现为整站 502），这里改为 400。
  */
 function handleStatic(req, res) {
+  // APK 是二进制响应，不走 JSON 的 handleApi；更新清单仍由 /api/app/version 提供。
+  let urlPath = '';
+  try {
+    urlPath = new URL(req.url, 'http://localhost').pathname;
+  } catch {
+    /* 交给下面的 400 处理 */
+  }
+  if (urlPath === '/api/app/download' && (req.method === 'GET' || req.method === 'HEAD')) {
+    return sendAppApk(req, res);
+  }
+
   if (req.url.startsWith('/api/')) return handleApi(req, res);
 
   let decoded;

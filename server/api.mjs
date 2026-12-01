@@ -26,6 +26,7 @@ import { extractJSON } from './json-utils.mjs';
 import { chatStream, complete } from './ai-adapter.mjs';
 import { getCurrentUser, setSessionCookie, clearSessionCookie, requireUser, requireAdmin, sameOrigin, syncRole } from './auth.mjs';
 import { createUser, findUserByEmail, findUserById, insertRecommendationFeedback, updateUserName, updateUserAvatar } from './db.mjs';
+import { getAppRelease, publicAppRelease } from './app-release.mjs';
 import { hashPassword, verifyPassword } from './security.mjs';
 import { getAIStatus, getAIConfig, testUserConfig, saveUserConfig, deleteUserConfig, listUserModels, markAIConfigStatus } from './ai-config.mjs';
 import { resolveAIConfig, getSiteMode, getSiteAIStatus } from './site-ai.mjs';
@@ -1589,6 +1590,11 @@ export async function handleApi(req, res) {
     // 前端启动时拉取卡片/菜品图片覆盖（公开只读）
     if (req.method === 'GET' && path === '/api/assets/overrides') {
       return send(res, 200, getAssetOverrides());
+    }
+
+    // APP 检查更新：公开只读，不返回服务器路径；没有发布包时 ok:false。
+    if (req.method === 'GET' && path === '/api/app/version') {
+      return send(res, 200, publicAppRelease(getAppRelease()));
     }
 
     if (req.method === 'GET' && path === '/api/health') {

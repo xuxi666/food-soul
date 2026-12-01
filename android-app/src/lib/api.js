@@ -164,6 +164,8 @@ export const api = {
 
   health: () => request('/api/health'),
 
+  appVersion: () => request('/api/app/version'),
+
   auth: {
     me: () => request('/api/auth/me'),
     login: (payload) => request('/api/auth/login', { method: 'POST', body: payload }),

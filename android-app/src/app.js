@@ -188,6 +188,14 @@ export async function startApp() {
     .catch(() => {});
   setTimeout(showFirstRunNote, 850);
 
+  // 启动后静默检查一次；首次使用的引导弹层还开着时跳过，避免两个弹层打架。
+  setTimeout(() => {
+    if (document.body.classList.contains('sheet-open')) return;
+    import('./lib/updater.js')
+      .then((m) => m.checkForUpdate({ silent: true }))
+      .catch(() => {});
+  }, 2600);
+
   window.addEventListener('fs:route-error', (event) => {
     toast(event.detail?.message || '页面加载失败', 'err');
   });
