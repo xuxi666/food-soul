@@ -19,6 +19,13 @@ const TILE_ATTRIBUTION = '底图 © 高德地图 · 行政区划 © 阿里云 Da
 
 // 菜品图卡直接锚定菜品经纬度；同坐标菜品自然重叠，不做避让或聚合。
 const IMAGE_STUB = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+// 地图图片标记使用同一套 64px 设计尺寸；CSS 中的 --map-marker-size 与此保持一致。
+const MAP_MARKER_SIZE = 64;
+const MAP_MARKER_ANCHOR = MAP_MARKER_SIZE / 2;
+
+function markerFallback(symbol, className = '') {
+  return `<span class="map-marker-fallback ${className}" aria-hidden="true">${symbol}</span>`;
+}
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -465,12 +472,13 @@ export class ChinaMap {
   }
 
   dishImageTag(dish, alt = '') {
+    const fallback = markerFallback('食', 'map-dish-marker__empty');
     const resolved = mediaUrl(dish?.image);
-    if (!resolved) return '<span class="map-dish-marker__empty">食</span>';
+    if (!resolved) return fallback;
     // 原生包从 https://localhost 读不到 /dishes，必须走 API 域名 + CapacitorHttp 桥接。
     const bridgeNative = IS_NATIVE && /^http:\/\//i.test(resolved);
     const initial = bridgeNative ? IMAGE_STUB : resolved;
-    return `<img src="${escapeHtml(initial)}" alt="${escapeHtml(alt || dish?.name || '')}" loading="lazy" decoding="async" data-fs-name="${escapeHtml(dish?.name || '中国菜')}"${bridgeNative ? ' data-fs-native="1"' : ''} data-fs-src="${escapeHtml(resolved)}" />`;
+    return `${fallback}<img src="${escapeHtml(initial)}" alt="${escapeHtml(alt || dish?.name || '')}" loading="lazy" decoding="async" data-fs-name="${escapeHtml(dish?.name || '中国菜')}"${bridgeNative ? ' data-fs-native="1"' : ''} data-fs-src="${escapeHtml(resolved)}" />`;
   }
 
   dishPosition(dish) {
@@ -483,10 +491,23 @@ export class ChinaMap {
     return { lng, lat, key: `${lat.toFixed(6)},${lng.toFixed(6)}` };
   }
 
+  /**
+   * 图片失败时隐藏破图图标，露出背后同尺寸的“食/足迹”占位；
+   * 只改变可见性，不改变容器尺寸或 marker 锚点。
+   */
+  bindMarkerImageFallback(marker) {
+    marker.on('add', () => {
+      const img = marker.getElement()?.querySelector?.('img');
+      if (!img || img.dataset.mapFallbackBound === '1') return;
+      img.dataset.mapFallbackBound = '1';
+      const fail = () => img.classList.add('is-image-failed');
+      if (img.complete && img.naturalWidth === 0) fail();
+      img.addEventListener('error', fail, { once: true });
+    });
+  }
+
   dishMarkerHtml(dish) {
-    const img = dish.image
-      ? this.dishImageTag(dish)
-      : '<span class="map-dish-marker__empty">食</span>';
+    const img = this.dishImageTag(dish);
     return `<span class="map-dish-marker ${this.selectedDishId === dish.id ? 'is-selected' : ''}" data-dish-id="${escapeHtml(dish.id)}" data-city-id="${escapeHtml(dish.cityId || '')}" role="button" aria-label="${escapeHtml(`${dish.name} · ${dish.cityName || ''}，打开菜品信息`)}" title="${escapeHtml(`${dish.name} · ${dish.cityName || ''}`)}">
       ${img}<span class="map-dish-marker__caption">${escapeHtml(dish.name)}</span>
     </span>`;
@@ -505,12 +526,13 @@ export class ChinaMap {
         icon: L.divIcon({
           className: 'map-dish-marker-wrap',
           html: this.dishMarkerHtml(dish),
-          iconSize: [54, 54],
-          iconAnchor: [27, 27]
+          iconSize: [MAP_MARKER_SIZE, MAP_MARKER_SIZE],
+          iconAnchor: [MAP_MARKER_ANCHOR, MAP_MARKER_ANCHOR]
         }),
         riseOnHover: true,
         keyboard: true
       });
+      this.bindMarkerImageFallback(marker);
       marker.options.dish = dish;
       marker.options.positionKey = position.key;
       const stack = this.dishStackByKey.get(position.key) || [];
@@ -557,12 +579,13 @@ export class ChinaMap {
           icon: L.divIcon({
             className: 'map-checkin-marker-wrap',
             html: this.checkinMarkerHtml(entry),
-            iconSize: [54, 54],
-            iconAnchor: [27, 27]
+            iconSize: [MAP_MARKER_SIZE, MAP_MARKER_SIZE],
+            iconAnchor: [MAP_MARKER_ANCHOR, MAP_MARKER_ANCHOR]
           }),
           riseOnHover: true,
           keyboard: true
         });
+        this.bindMarkerImageFallback(marker);
         marker.options.checkin = checkin;
         marker.options.checkinEntry = entry;
         marker.options.positionKey = position.key;
@@ -590,11 +613,12 @@ export class ChinaMap {
   }
 
   checkinImageTag(photo, alt = '') {
+    const fallback = markerFallback('足迹', 'map-checkin-marker__empty');
     const resolved = mediaUrl(photo);
-    if (!resolved) return '<span class="map-checkin-marker__empty">足迹</span>';
+    if (!resolved) return fallback;
     const bridgeNative = IS_NATIVE && /^http:\/\//i.test(resolved);
     const initial = bridgeNative ? IMAGE_STUB : resolved;
-    return `<img src="${escapeHtml(initial)}" alt="${escapeHtml(alt || '打卡照片')}" loading="lazy" decoding="async" data-fs-name="${escapeHtml(alt || '打卡照片')}"${bridgeNative ? ' data-fs-native="1"' : ''} data-fs-src="${escapeHtml(resolved)}" />`;
+    return `${fallback}<img src="${escapeHtml(initial)}" alt="${escapeHtml(alt || '打卡照片')}" loading="lazy" decoding="async" data-fs-name="${escapeHtml(alt || '打卡照片')}"${bridgeNative ? ' data-fs-native="1"' : ''} data-fs-src="${escapeHtml(resolved)}" />`;
   }
 
   checkinMarkerHtml(entry) {
@@ -604,9 +628,7 @@ export class ChinaMap {
     const author = checkin.author?.name || '食客';
     const label = `${author} 在${checkin.cityName || '这里'}打卡${checkin.dish?.name ? ` · ${checkin.dish.name}` : ''}${approx ? '（大致位置）' : ''}`;
     const selected = this.selectedCheckinKey === entry.key ? ' is-selected' : '';
-    const img = entry.photo
-      ? this.checkinImageTag(entry.photo, `${title} 打卡照片`)
-      : '<span class="map-checkin-marker__empty">足迹</span>';
+    const img = this.checkinImageTag(entry.photo, `${title} 打卡照片`);
     return `<span class="map-checkin-marker${selected}" data-checkin-id="${escapeHtml(checkin.id)}" data-photo-index="${entry.photoIndex}" role="button" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">
       ${img}<span class="map-checkin-marker__badge">${approx ? '大致位置' : '用户打卡'}</span><span class="map-checkin-marker__caption">${escapeHtml(title)}</span>
     </span>`;

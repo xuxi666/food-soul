@@ -19,6 +19,13 @@
   --map-line: #e9e2d7;
   --map-brand: #b94132;
   --map-gold: #b89a63;
+  /* 地图图片标记统一设计尺寸：菜品与打卡共用，不随图片/文字/缩放变化。 */
+  --map-marker-size: 64px;
+  --map-marker-border: 3px;
+  --map-marker-padding: 2px;
+  --map-marker-radius: 16px;
+  --map-marker-image-radius: 11px;
+  --map-marker-shadow: 0 4px 14px rgba(64, 48, 34, 0.28);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -29,6 +36,13 @@
   background:
     radial-gradient(circle at 18% 0%, rgba(233, 223, 201, 0.55), transparent 36%),
     linear-gradient(180deg, #fbf8f1 0%, #f7f4ed 46%, #f3eee4 100%);
+}
+
+/* 仅在极窄屏整体缩一档；普通 Android 手机仍为 64px 设计尺寸。 */
+@media (max-width: 340px) {
+  .map-page {
+    --map-marker-size: 56px;
+  }
 }
 
 .map-head {
@@ -2632,26 +2646,29 @@ body.map-search-open {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 54px;
-  height: 54px;
+  width: var(--map-marker-size);
+  height: var(--map-marker-size);
 }
 
 .map-dish-marker {
   position: relative;
   display: block;
-  width: 46px;
-  height: 46px;
+  box-sizing: border-box;
+  flex: 0 0 var(--map-marker-size);
+  width: var(--map-marker-size);
+  height: var(--map-marker-size);
   overflow: visible;
+  padding: var(--map-marker-padding);
   background: #fffefa;
-  border: 3px solid #fffefa;
-  border-radius: 13px;
-  box-shadow: 0 4px 14px rgba(64, 48, 34, 0.26);
+  border: var(--map-marker-border) solid #fffefa;
+  border-radius: var(--map-marker-radius);
+  box-shadow: var(--map-marker-shadow);
   cursor: pointer;
-  transition: transform 0.16s ease-out, box-shadow 0.16s;
+  transition: border-color 0.16s, box-shadow 0.16s, filter 0.16s;
 }
 
 .map-dish-marker:active {
-  transform: scale(0.94);
+  filter: brightness(0.97);
 }
 
 .map-dish-marker img {
@@ -2659,7 +2676,8 @@ body.map-search-open {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 10px;
+  object-position: center;
+  border-radius: var(--map-marker-image-radius);
 }
 
 .map-dish-marker__empty {
@@ -2668,6 +2686,45 @@ body.map-search-open {
   place-items: center;
   color: var(--map-gold);
   font-weight: 700;
+}
+
+/* 图片未加载/加载失败时，占位层仍填满同一个正方形容器。 */
+.map-marker-fallback {
+  position: absolute;
+  inset: var(--map-marker-padding);
+  z-index: 0;
+  display: grid;
+  height: auto;
+  place-items: center;
+  overflow: hidden;
+  color: var(--map-gold);
+  background: linear-gradient(145deg, #f6efe3, #ebe0cf);
+  border-radius: var(--map-marker-image-radius);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.map-dish-marker img,
+.map-checkin-marker img {
+  position: relative;
+  z-index: 1;
+}
+
+/* Leaflet 默认给 marker 内的 img 设了 width:auto；必须显式覆盖，
+   否则竖图会按原始比例缩成 45×54，容器里出现留白。 */
+.leaflet-container .map-dish-marker img,
+.leaflet-container .map-checkin-marker img {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+}
+
+.map-dish-marker img.is-image-failed,
+.map-checkin-marker img.is-image-failed {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .map-dish-marker__caption {
@@ -2696,26 +2753,29 @@ body.map-search-open {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 54px;
-  height: 54px;
+  width: var(--map-marker-size);
+  height: var(--map-marker-size);
 }
 
 .map-checkin-marker {
   position: relative;
   display: block;
-  width: 46px;
-  height: 46px;
+  box-sizing: border-box;
+  flex: 0 0 var(--map-marker-size);
+  width: var(--map-marker-size);
+  height: var(--map-marker-size);
   overflow: visible;
+  padding: var(--map-marker-padding);
   background: #fffefa;
-  border: 3px solid #fffefa;
-  border-radius: 13px;
-  box-shadow: 0 4px 14px rgba(64, 48, 34, 0.3);
+  border: var(--map-marker-border) solid #fffefa;
+  border-radius: var(--map-marker-radius);
+  box-shadow: var(--map-marker-shadow);
   cursor: pointer;
-  transition: transform 0.16s ease-out, box-shadow 0.16s;
+  transition: border-color 0.16s, box-shadow 0.16s, filter 0.16s;
 }
 
 .map-checkin-marker:active {
-  transform: scale(0.94);
+  filter: brightness(0.97);
 }
 
 .map-checkin-marker img {
@@ -2723,7 +2783,8 @@ body.map-search-open {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 10px;
+  object-position: center;
+  border-radius: var(--map-marker-image-radius);
 }
 
 .map-checkin-marker__empty {
@@ -2772,8 +2833,8 @@ body.map-search-open {
 }
 
 .map-checkin-marker.is-selected {
-  box-shadow: 0 0 0 2px rgba(185, 65, 50, 0.55), 0 6px 18px rgba(87, 43, 33, 0.34);
-  transform: scale(1.06);
+  border-color: var(--map-brand);
+  box-shadow: 0 0 0 2px rgba(185, 65, 50, 0.42), var(--map-marker-shadow);
 }
 
 .map-checkin-marker.is-selected .map-checkin-marker__caption {
@@ -3150,8 +3211,7 @@ body.map-search-open {
 
 .map-dish-marker.is-selected {
   border-color: var(--map-brand);
-  box-shadow: 0 0 0 2px rgba(185, 65, 50, 0.36), 0 6px 18px rgba(87, 43, 33, 0.3);
-  transform: scale(1.06);
+  box-shadow: 0 0 0 2px rgba(185, 65, 50, 0.42), var(--map-marker-shadow);
 }
 
 .map-dish-marker.is-selected .map-dish-marker__caption {
