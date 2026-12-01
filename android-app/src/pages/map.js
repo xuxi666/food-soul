@@ -490,7 +490,7 @@ export default {
             toast(`${name} · 正在展开`, 'info', 1200);
           },
           onCity: (cityId) => selectCity(cityId),
-          onDish: (dishId, dish) => openDishPreview(dishId, dish),
+          onDish: (dishId, dish, samePosition) => openDishPreview(dishId, dish, samePosition),
           onCluster: (dishes) => openDishCluster(dishes),
           onView: updateLevel,
           colorForCategory
@@ -566,9 +566,11 @@ export default {
       }
     }
 
-    function openDishPreview(dishId, dish = null) {
+    function openDishPreview(dishId, dish = null, samePosition = []) {
       const item = dish || state.catalog?.dishes?.find((entry) => entry.id === dishId);
       if (!item) return;
+      const stack = Array.isArray(samePosition) ? samePosition : [];
+      const overlaps = stack.filter((entry) => entry.id !== item.id);
       const tastes = (item.tasteNames || []).slice(0, 3).join(' · ');
       const sheet = openSheet({
         title: item.name,
@@ -580,6 +582,22 @@ export default {
               <p class="map-dish-preview__badge">${item.coverageScope === 'region' ? '区域代表菜 · 同省共享' : '城市代表菜 · 不是餐厅坐标'}</p>
               <p>${item.placeNote || '地图位置取城市/地区中心，仅代表这道菜的传统归属，不代表某一家餐厅。'}</p>
               ${tastes ? html`<p class="map-dish-preview__tastes">${tastes}</p>` : ''}
+              ${overlaps.length
+                ? html`<div class="map-dish-preview__stack">
+                    <p class="map-about__muted">同一坐标还有 ${overlaps.length} 道菜，位置重叠；这里单独列出，不移动地图标记。</p>
+                    <div class="map-dish-list">
+                      ${overlaps.map(
+                        (entry) => html`
+                          <button type="button" class="map-dish-list__item" data-stack-dish="${entry.id}">
+                            ${image(entry.image, entry.name, { name: entry.name, className: 'map-dish-list__img' })}
+                            <span><strong>${entry.name}</strong><small>${entry.cuisineName || '中国菜'}</small></span>
+                            ${icon('chevronRight')}
+                          </button>
+                        `
+                      )}
+                    </div>
+                  </div>`
+                : ''}
               <div class="sheet-actions">
                 <button class="btn btn--primary" type="button" data-dish-detail="${item.dishId || item.id}">查看菜品详情</button>
                 <button class="btn btn--ghost" type="button" data-sheet-close>继续看地图</button>
@@ -591,6 +609,15 @@ export default {
           qs('[data-dish-detail]', sheetRoot)?.addEventListener('click', () => {
             close();
             ctx.navigate(`/dishes/${encodeURIComponent(item.dishId || item.id)}`);
+          });
+          qsa('[data-stack-dish]', sheetRoot).forEach((button) => {
+            button.addEventListener('click', () => {
+              const next = stack.find((entry) => entry.id === button.dataset.stackDish);
+              if (!next) return;
+              map?.selectDish(next.id);
+              close();
+              openDishPreview(next.id, next, stack);
+            });
           });
         }
       });

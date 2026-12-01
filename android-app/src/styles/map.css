@@ -2506,9 +2506,6 @@ body.map-search-open {
 .map-geo-label-wrap,
 .map-city-pin-wrap,
 .map-dish-marker-wrap,
-.map-dish-overflow-wrap,
-.map-dish-cluster-wrap,
-.map-city-cluster-wrap,
 .map-user-marker-wrap {
   background: none;
   border: 0;
@@ -2591,27 +2588,7 @@ body.map-search-open {
   white-space: nowrap;
 }
 
-.map-city-cluster {
-  display: grid;
-  width: 38px;
-  height: 38px;
-  place-items: center;
-  color: #fffefa;
-  background: rgba(48, 39, 31, 0.86);
-  border: 2px solid rgba(255, 254, 250, 0.92);
-  border-radius: 50%;
-  box-shadow: 0 4px 12px rgba(64, 48, 34, 0.18);
-}
 
-.map-city-cluster b {
-  font-size: 11px;
-  line-height: 1;
-}
-
-.map-city-cluster small {
-  font-size: 6px;
-  opacity: 0.7;
-}
 
 .map-dish-marker-wrap {
   display: flex;
@@ -2632,13 +2609,11 @@ body.map-search-open {
   border-radius: 13px;
   box-shadow: 0 4px 14px rgba(64, 48, 34, 0.26);
   cursor: pointer;
-  transform: translate3d(var(--dish-dx, 0px), var(--dish-dy, 0px), 0);
-  will-change: transform;
   transition: transform 0.16s ease-out, box-shadow 0.16s;
 }
 
 .map-dish-marker:active {
-  transform: translate3d(var(--dish-dx, 0px), var(--dish-dy, 0px), 0) scale(0.94);
+  transform: scale(0.94);
 }
 
 .map-dish-marker img {
@@ -2675,85 +2650,7 @@ body.map-search-open {
   white-space: nowrap;
 }
 
-.map-dish-overflow-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 42px;
-  height: 42px;
-}
 
-.map-dish-overflow {
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 1px;
-  width: 36px;
-  height: 36px;
-  padding-top: 8px;
-  color: #fffefa;
-  background: var(--map-brand);
-  border: 2px solid #fffefa;
-  border-radius: 50%;
-  box-shadow: 0 4px 12px rgba(87, 43, 33, 0.3);
-  cursor: pointer;
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.map-dish-overflow b {
-  font-size: 13px;
-  line-height: 1;
-}
-
-.map-dish-overflow small {
-  font-size: 6px;
-  opacity: 0.8;
-}
-
-.map-dish-cluster {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  width: max-content;
-  padding: 3px 7px 3px 3px;
-  color: #fffefa;
-  background: rgba(255, 254, 250, 0.96);
-  border: 2px solid #fffefa;
-  border-radius: 14px;
-  box-shadow: 0 5px 16px rgba(64, 48, 34, 0.26);
-  cursor: pointer;
-}
-
-.map-dish-cluster__stack {
-  display: flex;
-  width: 54px;
-  height: 34px;
-  align-items: center;
-}
-
-.map-dish-cluster__stack img,
-.map-dish-cluster__empty {
-  display: block;
-  width: 28px;
-  height: 28px;
-  margin-right: -12px;
-  object-fit: cover;
-  background: #efe7d9;
-  border: 2px solid #fffefa;
-  border-radius: 8px;
-}
-
-.map-dish-cluster b {
-  color: var(--map-brand);
-  font-size: 12px;
-  line-height: 1;
-}
-
-.map-dish-cluster small {
-  color: var(--map-gold);
-  font-size: 7px;
-}
 
 .map-user-marker {
   position: relative;
@@ -2947,6 +2844,14 @@ body.map-search-open {
   font-weight: 600;
 }
 
+.map-dish-preview__stack {
+  margin: 2px 0 4px;
+}
+
+.map-dish-preview__stack .map-dish-list {
+  max-height: 30vh;
+}
+
 .map-dish-list {
   display: grid;
   gap: 7px;
@@ -2993,7 +2898,7 @@ body.map-search-open {
 .map-dish-marker.is-selected {
   border-color: var(--map-brand);
   box-shadow: 0 0 0 2px rgba(185, 65, 50, 0.36), 0 6px 18px rgba(87, 43, 33, 0.3);
-  transform: translate3d(var(--dish-dx, 0px), var(--dish-dy, 0px), 0) scale(1.06);
+  transform: scale(1.06);
 }
 
 .map-dish-marker.is-selected .map-dish-marker__caption {

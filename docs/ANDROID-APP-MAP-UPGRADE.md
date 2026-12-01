@@ -295,3 +295,14 @@ curl "http://127.0.0.1:5199/api/map/districts?adcode=130900"
 - 生产接口：`/api/map/catalog` 返回 342 城（337 目标 + 5 个历史/特别行政区）、102 条已上图菜品；`/api/map/coverage` 返回 `covered=41`、`pending=296`、`coveredRegional=0`。
 - APP **0.3.5 / versionCode 10** 已构建并上传；APK `data/app-release/food-soul-0.3.5.apk`，6,545,767 B，SHA-256 `f79ebc60fd67ec4cf9bf332f73fed6cb804e162dd65e9b8d7244a60cc0646d06`。
 - 详细覆盖台账、分省统计、字段与验收命令见 [NATIONAL-CITY-COVERAGE.md](./NATIONAL-CITY-COVERAGE.md)。
+
+## 9. 取消菜品聚合与自动位移（2026-12-01）
+
+- 删除 `leaflet.markercluster` 城市聚合，地图不再出现「几城」圆形标记。
+- 删除菜品预算、视野内隐藏、`+N 道` 溢出标记、环形避让和 `--dish-dx/--dish-dy` 屏幕偏移。
+- 每道菜按 `/api/map/catalog` 的 `coord`（当前为城市中心 `coordSource=city-center`）直接创建独立 `L.marker`；缩放、拖动只由 Leaflet 原生投影重新定位。
+- 同坐标菜品自然重叠；点击最上层图片后，预览面板会列出「同一坐标还有 N 道菜」，可继续切换，不改地图标记位置。
+- 城市点击改由市界图层承担，不再用带「X 道」缩略图的城市聚合标记。
+- 验收：102 个菜品标记在 z3.2–15 全部存在且坐标无偏移，聚合节点 0，拖动后经纬度不变。
+- APP **0.3.6 / versionCode 11** 已构建并上传；APK `data/app-release/food-soul-0.3.6.apk`，6,532,151 B，SHA-256 `e1e19fe3600c3f7fa87f9939086ad9775e09bb8df75d231396e865747133cc55`。
+- 截图：`docs/screenshots/app-dish-337-national.png`、`docs/screenshots/app-dish-337-z627-hebei.png`。
