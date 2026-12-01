@@ -195,6 +195,28 @@ GET /api/posts                           -> 200，正常返回
 7. **打卡与帖子删除半关联**：删除打卡必须选择 `post=delete|keep`；只删帖子保留打卡并标记 `postDeleted`，不伪造双向链接。
 8. **足迹个人地图空白**：首次加载后容器尺寸未稳定；在数据加载完成后显式 `map.resize()`。
 
+## 七点五、应用内更新推送验证（2026-12-01）
+
+生产已发布 `0.2.0 / versionCode 4`：
+
+```text
+GET /api/app/version  → 200
+versionCode=4 versionName=0.2.0
+apk.size=5114019
+apk.sha256=19dde3b2…4228c
+GET /api/app/download → 200 application/vnd.android.package-archive
+```
+
+真实升级流程（模拟器，Android 15）：
+
+1. 安装旧版 `0.1.2 / versionCode 3`。
+2. 启动约 2.6 秒后自动出现更新层：`v0.1.2 → v0.2.0`，显示 4 条更新说明和「立即更新 / 稍后」。
+3. 点击「立即更新」：APP 下载约 4.9MB 安装包、校验 SHA-256，成功拉起系统安装器。
+4. 系统安装器确认更新后：`versionName=0.2.0`、`versionCode=4`。
+5. 重新打开 APP：六入口「首页/AI推荐/AI厨房/美食地图/社区/我的」正常，更新层不再出现。
+
+说明：本次为可选更新（`force:false`），用户可稍后；旧版设置页的「检查更新」仍可再次触发。
+
 ## 八、已知问题与未完成边界（必须如实说明）
 
 1. **地图合规阻塞**：内置 GeoJSON 来自公开阿里云 DataV.GeoAtlas 边界，**没有审图号**。正式上架前必须替换为有审图号的标准地图并完成审核。本次代码不声称已满足地图审图/合规要求。

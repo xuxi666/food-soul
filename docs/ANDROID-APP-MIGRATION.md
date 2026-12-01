@@ -138,6 +138,64 @@ git diff -- src public index.html vite.config.js
 - `android/app/build.gradle`：`versionCode 4`、`versionName "0.2.0"`
 - 沿用现有 `AppUpdaterPlugin` 和 `/api/app/version`，未改更新机制。
 
+### 8.1 0.2.0 生产推送记录（2026-12-01）
+
+已把最终 APK 与更新清单推送到生产 APP 更新目录，不需要改服务器代码，也不需要重启服务：
+
+```text
+清单：/opt/food-soul/data/app-release.json
+安装包：/opt/food-soul/data/app-release/food-soul-0.2.0.apk
+版本：versionCode 4 / versionName 0.2.0
+大小：5,114,019 字节
+SHA-256：19dde3b296faaf9cd73828c245b8d712c85e7acb1785539c7d82f2c9d42f228c
+minVersionCode：1
+force：false（用户可稍后；旧版设置页也可手动检查）
+```
+
+清单要点：
+
+```json
+{
+  "versionCode": 4,
+  "versionName": "0.2.0",
+  "minVersionCode": 1,
+  "force": false,
+  "file": "food-soul-0.2.0.apk",
+  "size": 5114019,
+  "sha256": "19dde3b296faaf9cd73828c245b8d712c85e7acb1785539c7d82f2c9d42f228c",
+  "notes": [
+    "新增美食地图：省份、城市、菜系、味型筛选与搜索",
+    "新增美食打卡：照片、定位、隐私与社区同步",
+    "新增我的美食足迹与个人地图",
+    "修复地图纵向投影与点位显示"
+  ]
+}
+```
+
+接口：
+
+```text
+GET /api/app/version   → versionCode 4、versionName 0.2.0、下载地址、大小、SHA-256
+GET /api/app/download  → application/vnd.android.package-archive，支持 Range
+```
+
+发布后完成真实升级验证：
+
+1. 模拟器安装旧版 `0.1.2`（versionCode 3）。
+2. 启动后自动弹出更新层：`v0.1.2 → v0.2.0`，显示上述 4 条更新说明和「立即更新 / 稍后」。
+3. 点击「立即更新」，APP 下载 APK、校验 SHA-256、拉起 Android 系统安装器。
+4. 在系统安装器确认更新；安装完成后 `versionName=0.2.0`、`versionCode=4`。
+5. 重新打开 APP：六入口为「首页/AI推荐/AI厨房/美食地图/社区/我的」，不再弹出更新层。
+
+以后发版只需：
+
+1. 构建新的生产 API APK；
+2. 上传到 `/opt/food-soul/data/app-release/`；
+3. 更新 `/opt/food-soul/data/app-release.json` 的版本、文件名、大小、SHA-256、说明；
+4. 用 `/api/app/version` 与 `/api/app/download` 验证；服务会直接读取新文件，无需重启。
+
+> 清单必须是 **无 BOM 的 UTF-8 JSON**。带 BOM 时 `JSON.parse` 会失败，接口返回 `{"ok":false}`，APP 收不到更新。
+
 ## 9. 构建与运行
 
 ```bash
