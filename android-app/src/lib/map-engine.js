@@ -1,14 +1,23 @@
 /**
- * APP 独立中国地图引擎。
+ * APP 独立中国美食地图引擎。
  *
- * - 只用内置矢量行政区划边界，不加载网页端组件，也不使用静态地图图片。
- * - 负责投影、平移、双指/滚轮缩放、省份路径与城市点；
- * - 菜品卡由页面层根据 screenOf() 定位，因此卡片尺寸不会被地图缩放拉伸。
+ * 底图使用高德 GCJ-02 栅格瓦片，行政区划使用 DataV 边界，菜品标记按城市真实中心
+ * 锚定；GPS 只在显示层从 WGS84 转 GCJ-02。没有用静态截图冒充地图，也没有把
+ * 城市中心坐标伪装成餐馆地址。
  */
-import { MAP_NEUTRAL } from '../data/map-taxonomy.js';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import 'leaflet.markercluster';
+import 'leaflet.markercluster/dist/MarkerCluster.css';
+import 'leaflet.markercluster/dist/MarkerCluster.Default.css';
+import { api } from './api.js';
+import { sameAdminName, wgs84ToGcj02 } from './geo.js';
+import { MAP_NEUTRAL, colorForCategory } from '../data/map-taxonomy.js';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const MERCATOR_MAX = 85.05112878;
+const TILE_URL =
+  'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
+const TILE_SUBDOMAINS = ['1', '2', '3', '4'];
+const TILE_ATTRIBUTION = '底图 © 高德地图 · 行政区划 © 阿里云 DataV.GeoAtlas';
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -28,10 +37,9 @@ function mixHex(from, to, t) {
   const a = hexToRgb(from);
   const b = hexToRgb(to);
   const ratio = clamp(Number(t) || 0, 0, 1);
-  const r = Math.round(a.r + (b.r - a.r) * ratio);
-  const g = Math.round(a.g + (b.g - a.g) * ratio);
-  const bl = Math.round(a.b + (b.b - a.b) * ratio);
-  return `rgb(${r}, ${g}, ${bl})`;
+  return `rgb(${Math.round(a.r + (b.r - a.r) * ratio)}, ${Math.round(a.g + (b.g - a.g) * ratio)}, ${Math.round(
+    a.b + (b.b - a.b) * ratio
+  )})`;
 }
 
 function countColor(color, count, maxCount) {
@@ -40,33 +48,49 @@ function countColor(color, count, maxCount) {
   return mixHex('#F1EADF', color, ratio);
 }
 
-function mercator(lat) {
-  const safe = clamp(lat, -MERCATOR_MAX, MERCATOR_MAX);
-  return Math.log(Math.tan(Math.PI / 4 + (safe * Math.PI) / 360));
-}
-
-function inspectGeometry(geometry, visit) {
-  if (!geometry) return;
-  if (geometry.type === 'Polygon') {
-    geometry.coordinates.forEach((ring) => ring.forEach((point) => visit(point)));
-  } else if (geometry.type === 'MultiPolygon') {
-    geometry.coordinates.forEach((polygon) => polygon.forEach((ring) => ring.forEach((point) => visit(point))));
-  }
-}
-
-function featureBounds(feature) {
+function geometryBounds(feature) {
   const box = { minLng: Infinity, maxLng: -Infinity, minLat: Infinity, maxLat: -Infinity };
-  inspectGeometry(feature.geometry, ([lng, lat]) => {
-    box.minLng = Math.min(box.minLng, lng);
-    box.maxLng = Math.max(box.maxLng, lng);
-    box.minLat = Math.min(box.minLat, lat);
-    box.maxLat = Math.max(box.maxLat, lat);
-  });
+  const visit = (node) => {
+    if (!Array.isArray(node)) return;
+    if (typeof node[0] === 'number' && typeof node[1] === 'number') {
+      box.minLng = Math.min(box.minLng, node[0]);
+      box.maxLng = Math.max(box.maxLng, node[0]);
+      box.minLat = Math.min(box.minLat, node[1]);
+      box.maxLat = Math.max(box.maxLat, node[1]);
+      return;
+    }
+    node.forEach(visit);
+  };
+  visit(feature?.geometry?.coordinates);
   return box;
 }
 
-function isClosed(ring) {
-  return ring.length > 3 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1];
+function centerOf(feature) {
+  const props = feature?.properties || {};
+  if (Array.isArray(props.center) && props.center.length >= 2) return props.center;
+  if (Array.isArray(props.centroid) && props.centroid.length >= 2) return props.centroid;
+  const box = geometryBounds(feature);
+  if (!Number.isFinite(box.minLng)) return null;
+  return [(box.minLng + box.maxLng) / 2, (box.minLat + box.maxLat) / 2];
+}
+
+function levelForZoom(zoom) {
+  if (zoom >= 14) return 'street';
+  if (zoom >= 8.4) return 'city';
+  if (zoom >= 5.4) return 'regional';
+  return 'national';
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function imageUrl(value) {
+  return String(value || '').replace(/^\/+/, '/');
 }
 
 export class ChinaMap {
@@ -75,25 +99,102 @@ export class ChinaMap {
     this.options = options;
     this.onProvince = options.onProvince || (() => {});
     this.onCity = options.onCity || (() => {});
+    this.onDish = options.onDish || (() => {});
+    this.onCluster = options.onCluster || (() => {});
     this.onView = options.onView || (() => {});
     this.catalog = null;
-    this.featureByCode = new Map();
-    this.featureByShort = new Map();
-    this.provinceEls = new Map();
-    this.cityEls = [];
-    this.view = { lon: 104.2, lat: 35.4, zoom: 1 };
+    this.map = null;
+    this.engineEl = null;
+    this.baseLayer = null;
+    this.provinceLayer = null;
+    this.provinceLayers = new Map();
+    this.provinceLabels = null;
+    this.cityGeo = null;
+    this.cityLayer = null;
+    this.cityLabels = null;
+    this.cityCluster = null;
+    this.dishCluster = null;
+    this.districtLayer = null;
+    this.districtAdcode = '';
+    this.districtGeo = null;
+    this.userLayer = null;
+    this.user = null;
+    this.selectedCityId = '';
     this.mode = 'cuisine';
     this.activeId = '';
-    this.selectedCityId = '';
-    this.user = null;
-    this.moved = false;
-    this.pointers = new Map();
-    this.drag = null;
-    this.resizeObserver = null;
-    this.geoLoaded = false;
+    this.cityById = new Map();
+    this.adminByName = new Map();
+    this.adminByAdcode = new Map();
+    this.adminList = [];
+    this.cityMarkers = new Map();
+    this.dishMarkerById = new Map();
+    this.selectedDishId = '';
+    this.view = { lon: 104.2, lat: 35.4, zoom: 4, level: 'national', selectedCityId: '' };
     this.width = 0;
     this.height = 0;
-    this.projection = null;
+    this.geoLoaded = false;
+    this.viewFrame = 0;
+    this.tileWarning = null;
+    this.attribution = null;
+    this.resizeObserver = null;
+    this.loadedCities = false;
+  }
+
+  async mount() {
+    this.engineEl = document.createElement('div');
+    this.engineEl.className = 'map-engine map-leaflet';
+    this.container.prepend(this.engineEl);
+    this.container.__chinaMap = this;
+
+    this.map = L.map(this.engineEl, {
+      zoomControl: false,
+      attributionControl: false,
+      minZoom: 3.2,
+      maxZoom: 18,
+      zoomSnap: 0,
+      zoomDelta: 0.5,
+      wheelPxPerZoomLevel: 80,
+      maxBounds: L.latLngBounds([14.5, 68], [56.5, 139]),
+      maxBoundsViscosity: 0.65,
+      inertia: true,
+      inertiaDeceleration: 3200,
+      easeLinearity: 0.25,
+      worldCopyJump: false,
+      doubleClickZoom: true,
+      touchZoom: true,
+      dragging: true,
+      zoomAnimation: true,
+      fadeAnimation: true,
+      markerZoomAnimation: true,
+      tap: false
+    });
+    this.map.setView([35.4, 104.2], 4, { animate: false });
+
+    this.baseLayer = L.tileLayer(TILE_URL, {
+      subdomains: TILE_SUBDOMAINS,
+      minZoom: 3,
+      maxZoom: 18,
+      maxNativeZoom: 18,
+      attribution: TILE_ATTRIBUTION,
+      updateWhenIdle: false,
+      keepBuffer: 4,
+      className: 'map-base-tiles'
+    }).addTo(this.map);
+    this.baseLayer.on('tileerror', () => this.showTileWarning());
+    this.baseLayer.on('tileload', () => this.hideTileWarning());
+
+    this.attribution = document.createElement('div');
+    this.attribution.className = 'map-attribution';
+    this.attribution.textContent = TILE_ATTRIBUTION;
+    this.container.append(this.attribution);
+
+    this.userLayer = L.layerGroup().addTo(this.map);
+    this.map.on('move zoom resize', () => this.scheduleView());
+    this.map.on('zoomend moveend', () => this.updateZoomLayers());
+
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(this.container);
+    this.resize();
   }
 
   async load(url = '/map/china-provinces.json') {
@@ -102,605 +203,596 @@ export class ChinaMap {
     const geo = await res.json();
     if (!geo || !Array.isArray(geo.features)) throw new Error('地图边界数据格式不正确');
     this.geo = geo;
-    this.features = geo.features.filter((f) => f?.geometry && f?.properties?.name);
-    for (const feature of this.features) {
-      this.featureByCode.set(String(feature.properties.adcode || ''), feature);
-      this.featureByShort.set(String(feature.properties.shortName || feature.properties.name || ''), feature);
-    }
+    this.features = geo.features.filter((feature) => feature?.geometry && feature?.properties?.name);
+    this.buildProvinceLayer();
+    this.fitHome(false);
     this.geoLoaded = true;
-    return this;
+    this.updateZoomLayers();
+    void this.loadAdminCities();
+  }
+
+  buildProvinceLayer() {
+    if (this.provinceLayer) this.map.removeLayer(this.provinceLayer);
+    this.provinceLayers.clear();
+    this.provinceLayer = L.geoJSON(this.geo, {
+      pane: 'overlayPane',
+      style: (feature) => this.provinceStyle(feature),
+      onEachFeature: (feature, layer) => {
+        const code = String(feature.properties.adcode || '');
+        if (code === '100000_JD') return;
+        this.provinceLayers.set(code, layer);
+        layer.on('add', () => layer.getElement()?.setAttribute('data-adcode', code));
+        layer.on('click', () => {
+          this.onProvince(code, feature);
+        });
+      }
+    }).addTo(this.map);
+    this.buildProvinceLabels();
+  }
+
+  provinceStyle(feature) {
+    const code = String(feature?.properties?.adcode || '');
+    if (code === '100000_JD') {
+      return { color: '#b89a63', weight: 1.2, dashArray: '3 3', fill: false, interactive: false };
+    }
+    const total = Number(feature?.properties?.adcode ? this.provinceTotal(code) : 0);
+    const fill = total ? this.provinceColor(code) : MAP_NEUTRAL;
+    const zoom = this.map?.getZoom() || 4;
+    const opacity = zoom >= 8.4 ? 0.08 : zoom >= 6.8 ? 0.18 : 0.52;
+    return {
+      className: 'map-province',
+      color: 'rgba(255, 254, 250, 0.95)',
+      weight: zoom >= 8.4 ? 0.5 : 1,
+      fillColor: fill,
+      fillOpacity: opacity,
+      lineJoin: 'round'
+    };
+  }
+
+  provinceData(code) {
+    return this.catalog?.distribution?.[this.mode]?.[code] || { total: 0, counts: {} };
+  }
+
+  provinceTotal(code) {
+    return Number(this.provinceData(code).total) || 0;
+  }
+
+  provinceColor(code) {
+    const data = this.provinceData(code);
+    const counts = data.counts || {};
+    let max = 0;
+    let dominant = '';
+    for (const [id, count] of Object.entries(counts)) {
+      if (count > max) {
+        max = count;
+        dominant = id;
+      }
+    }
+    if (this.activeId) {
+      const count = Number(counts[this.activeId]) || 0;
+      return countColor(
+        colorForCategory(this.mode, this.activeId),
+        count,
+        max || count
+      );
+    }
+    if (!dominant) return MAP_NEUTRAL;
+    return countColor(colorForCategory(this.mode, dominant), max, max);
+  }
+
+  applyProvinceStyles() {
+    if (!this.provinceLayer) return;
+    this.provinceLayer.eachLayer((layer) => {
+      if (!layer.feature) return;
+      layer.setStyle(this.provinceStyle(layer.feature));
+    });
+    this.buildProvinceLabels();
+  }
+
+  buildProvinceLabels() {
+    if (this.provinceLabels) this.map.removeLayer(this.provinceLabels);
+    this.provinceLabels = L.layerGroup();
+    for (const feature of this.features) {
+      if (String(feature.properties.adcode || '') === '100000_JD') continue;
+      const point = centerOf(feature);
+      if (!point) continue;
+      const label = String(feature.properties.shortName || feature.properties.name || '').replace(
+        /(省|市|自治区|特别行政区)$/g,
+        ''
+      );
+      const marker = L.marker([point[1], point[0]], {
+        icon: L.divIcon({
+          className: 'map-geo-label-wrap',
+          html: `<span class="map-geo-label">${escapeHtml(label)}</span>`,
+          iconSize: [42, 16],
+          iconAnchor: [21, 8]
+        }),
+        interactive: false,
+        keyboard: false,
+        zIndexOffset: -100
+      });
+      this.provinceLabels.addLayer(marker);
+    }
+    if (this.map.getZoom() < 6.4) this.provinceLabels.addTo(this.map);
+  }
+
+  async loadAdminCities() {
+    if (this.loadedCities) return;
+    this.loadedCities = true;
+    try {
+      const res = await fetch('/map/china-cities.json', { cache: 'force-cache' });
+      if (!res.ok) return;
+      this.cityGeo = await res.json();
+      for (const feature of this.cityGeo.features || []) {
+        const props = feature.properties || {};
+        if (props.adcode) this.adminByAdcode.set(String(props.adcode), feature);
+        if (props.name) {
+          const key = `${props.provinceName || ''}|${props.name}`;
+          this.adminByName.set(key, feature);
+          this.adminList.push(feature);
+        }
+      }
+      this.cityLayer = L.geoJSON(this.cityGeo, {
+        pane: 'overlayPane',
+        style: (feature) => ({
+          className: 'map-city-boundary',
+          color: this.selectedCityId && this.cityOfFeature(feature)?.id === this.selectedCityId
+            ? 'rgba(185, 65, 50, 0.48)'
+            : 'rgba(117, 92, 62, 0.34)',
+          weight: 0.55,
+          fill: false,
+          interactive: false
+        }),
+        interactive: false
+      });
+      this.updateZoomLayers();
+    } catch {
+      /* 市级边界加载失败时仍保留省级地图和菜品图层 */
+    }
+  }
+
+  cityOfFeature(feature) {
+    const props = feature?.properties || {};
+    return (
+      this.catalog?.cities?.find(
+        (city) =>
+          (props.adcode && city.adcode && String(city.adcode) === String(props.adcode)) ||
+          (sameAdminName(city.name, props.name) &&
+            (!city.provinceName || !props.provinceName || sameAdminName(city.provinceName, props.provinceName)))
+      ) || null
+    );
+  }
+
+  async ensureDistricts(city) {
+    if (!city || !this.map) return;
+    const adcode = this.adcodeForCity(city);
+    if (!adcode || adcode === this.districtAdcode) return;
+    this.districtAdcode = adcode;
+    let geo = null;
+    try {
+      geo = await api.map.districts(adcode);
+    } catch {
+      try {
+        const res = await fetch(`/map/districts/${adcode}.json`, { cache: 'force-cache' });
+        if (res.ok) geo = await res.json();
+      } catch {
+        geo = null;
+      }
+    }
+    if (!geo || !Array.isArray(geo.features) || this.districtAdcode !== adcode) return;
+    if (this.districtLayer) this.map.removeLayer(this.districtLayer);
+    this.districtLayer = L.geoJSON(geo, {
+      pane: 'overlayPane',
+      style: () => ({
+        className: 'map-district-boundary',
+        color: 'rgba(185, 65, 50, 0.36)',
+        weight: 0.7,
+        dashArray: '3 3',
+        fill: false,
+        interactive: false
+      }),
+      onEachFeature: (feature, layer) => {
+        const point = centerOf(feature);
+        if (point) {
+          layer.bindTooltip(String(feature.properties?.name || '').replace(/区$|县$|市$/g, ''), {
+            permanent: true,
+            direction: 'center',
+            className: 'map-district-label',
+            opacity: 0.8
+          });
+        }
+      },
+      interactive: false
+    });
+    this.districtGeo = geo;
+    if (this.map.getZoom() >= 8.4) this.districtLayer.addTo(this.map);
+  }
+
+  adcodeForCity(city) {
+    if (city?.adcode) return String(city.adcode);
+    const province = city?.provinceName || '';
+    const name = city?.name || '';
+    const exact = this.adminByName.get(`${province}|${name}`) || this.adminByName.get(`${province}市|${name}市`);
+    if (exact?.properties?.adcode) return String(exact.properties.adcode);
+    const match = this.adminList.find((feature) => {
+      const props = feature.properties || {};
+      return (
+        sameAdminName(props.name, name) &&
+        (!province || !props.provinceName || sameAdminName(props.provinceName, province))
+      );
+    });
+    return String(match?.properties?.adcode || '');
+  }
+
+  fitHome(animate = true) {
+    if (!this.map) return;
+    const bounds = L.latLngBounds([17.2, 73.2], [53.8, 135.2]);
+    this.map.fitBounds(bounds, { padding: [8, 8], animate, maxZoom: 4.8 });
   }
 
   setCatalog(catalog) {
     this.catalog = catalog;
-    this.buildCityIndex();
-    this.renderProvinceData();
-    this.apply();
-    return this;
+    this.cityById = new Map((catalog?.cities || []).map((city) => [city.id, city]));
+    this.applyProvinceStyles();
+    this.buildCityMarkers();
+    this.buildDishMarkers();
+    this.updateZoomLayers();
   }
 
-  buildCityIndex() {
-    this.cities = (this.catalog?.cities || []).filter((city) => Array.isArray(city.coord) && city.coord.length === 2);
-    this.cityById = new Map(this.cities.map((city) => [city.id, city]));
-    this.dishesByCity = new Map();
-    for (const dish of this.catalog?.dishes || []) {
-      if (!dish.cityId) continue;
-      if (!this.dishesByCity.has(dish.cityId)) this.dishesByCity.set(dish.cityId, []);
-      this.dishesByCity.get(dish.cityId).push(dish);
-    }
-    this.recomputeCityMatches();
-  }
-
-  recomputeCityMatches() {
-    const mode = this.mode;
-    const active = this.activeId;
-    const countKey = mode === 'taste' ? 'tastes' : 'cuisine';
-    const counts = new Map();
-    for (const dish of this.catalog?.dishes || []) {
-      if (!dish.cityId) continue;
-      const values = countKey === 'tastes' ? dish.tastes || [] : [dish.cuisine];
-      const hit = !active || values.includes(active);
-      if (!hit) continue;
-      counts.set(dish.cityId, (counts.get(dish.cityId) || 0) + 1);
-    }
-    this.cityMatchCounts = counts;
-  }
-
-  mount() {
-    this.container.classList.add('map-engine');
-    this.svg = document.createElementNS(SVG_NS, 'svg');
-    this.svg.classList.add('map-svg');
-    this.svg.setAttribute('role', 'img');
-    this.svg.setAttribute('aria-label', '中国美食地图');
-    this.world = document.createElementNS(SVG_NS, 'g');
-    this.world.classList.add('map-world');
-    this.svg.append(this.world);
-    this.overlay = document.createElement('div');
-    this.overlay.className = 'map-overlay';
-    this.overlay.setAttribute('aria-hidden', 'false');
-    this.container.append(this.svg, this.overlay);
-    this.labelLayer = document.createElement('div');
-    this.labelLayer.className = 'map-province-labels';
-    this.markerLayer = document.createElement('div');
-    this.markerLayer.className = 'map-markers';
-    this.userLayer = document.createElement('div');
-    this.userLayer.className = 'map-user-layer';
-    this.overlay.append(this.labelLayer, this.markerLayer, this.userLayer);
-
-    this.bindPointer();
-    this.resizeObserver = new ResizeObserver(() => this.resize());
-    this.resizeObserver.observe(this.container);
-    this.resize();
-    return this;
-  }
-
-  resize() {
-    if (!this.geoLoaded) return;
-    const width = Math.max(1, Math.round(this.container.clientWidth));
-    const height = Math.max(1, Math.round(this.container.clientHeight));
-    if (width === this.width && height === this.height) return;
-    this.width = width;
-    this.height = height;
-    this.svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    this.svg.setAttribute('width', String(width));
-    this.svg.setAttribute('height', String(height));
-    this.buildProjection();
-    this.buildProvincePaths();
-    this.renderProvinceData();
-    this.apply();
-  }
-
-  buildProjection() {
-    const features = this.features.filter((f) => f.properties.adcode !== '100000_JD');
-    let minLng = Infinity;
-    let maxLng = -Infinity;
-    let minLat = Infinity;
-    let maxLat = -Infinity;
-    for (const feature of features) {
-      inspectGeometry(feature.geometry, ([lng, lat]) => {
-        if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
-        minLng = Math.min(minLng, lng);
-        maxLng = Math.max(maxLng, lng);
-        minLat = Math.min(minLat, lat);
-        maxLat = Math.max(maxLat, lat);
-      });
-    }
-    if (!Number.isFinite(minLng)) return;
-    // 不含南海附属线，避免主线被压到地图顶部。
-    minLat = Math.max(minLat, 16);
-    maxLat = Math.min(maxLat, 54.5);
-    // 经度单位是度，而 mercator() 返回的是弧度制对数；统一乘 180/π
-    // 变成“等价的度”，否则纵向会被压成几像素的一条线。
-    const minM = mercator(minLat) * (180 / Math.PI);
-    const maxM = mercator(maxLat) * (180 / Math.PI);
-    const spanLng = maxLng - minLng;
-    const spanM = maxM - minM;
-    const pad = Math.max(8, Math.min(24, this.width * 0.035));
-    const scale = Math.min((this.width - pad * 2) / spanLng, (this.height - pad * 2) / spanM);
-    const drawW = spanLng * scale;
-    const drawH = spanM * scale;
-    const offsetX = (this.width - drawW) / 2;
-    const offsetY = (this.height - drawH) / 2;
-    this.bounds = { minLng, maxLng, minLat, maxLat };
-    this.projection = {
-      project: (lng, lat) => ({
-        x: offsetX + (Number(lng) - minLng) * scale,
-        y: offsetY + (maxM - mercator(Number(lat)) * (180 / Math.PI)) * scale
-      }),
-      unproject: (x, y) => ({
-        lng: minLng + (x - offsetX) / scale,
-        lat:
-          (2 * Math.atan(Math.exp((maxM - (y - offsetY) / scale) * (Math.PI / 180))) - Math.PI / 2) *
-          (180 / Math.PI)
-      })
-    };
-    this.view.lon = clamp(this.view.lon, minLng, maxLng);
-    this.view.lat = clamp(this.view.lat, minLat, maxLat);
-  }
-
-  buildProvincePaths() {
-    this.world.replaceChildren();
-    this.provinceEls.clear();
-    for (const feature of this.features) {
-      const code = String(feature.properties.adcode || '');
-      const path = document.createElementNS(SVG_NS, 'path');
-      path.classList.add('map-province');
-      if (code === '100000_JD') path.classList.add('map-province--line');
-      const d = this.pathData(feature);
-      if (!d) continue;
-      path.setAttribute('d', d);
-      path.setAttribute('data-province', code);
-      const name = feature.properties.shortName || feature.properties.name || '';
-      path.setAttribute('data-name', name);
-      path.setAttribute('aria-label', name);
-      this.world.append(path);
-      if (code !== '100000_JD') this.provinceEls.set(code, path);
-      path.addEventListener('click', (event) => {
-        if (this.moved) return;
-        event.stopPropagation();
-        this.onProvince(code, feature);
-      });
-    }
-  }
-
-  pathData(feature) {
-    const parts = [];
-    const addRing = (ring) => {
-      if (!Array.isArray(ring) || ring.length < 3) return;
-      const list = isClosed(ring) ? ring : ring.concat([ring[0]]);
-      let started = false;
-      for (const point of list) {
-        if (!Array.isArray(point) || point.length < 2) continue;
-        const p = this.projection.project(point[0], point[1]);
-        parts.push(`${started ? 'L' : 'M'}${p.x.toFixed(2)} ${p.y.toFixed(2)}`);
-        started = true;
-      }
-      if (started) parts.push('Z');
-    };
-    if (feature.geometry.type === 'Polygon') {
-      feature.geometry.coordinates.forEach(addRing);
-    } else if (feature.geometry.type === 'MultiPolygon') {
-      feature.geometry.coordinates.forEach((polygon) => polygon.forEach(addRing));
-    }
-    return parts.join(' ');
-  }
-
-  renderProvinceData() {
-    if (!this.catalog?.distribution) return;
-    const table = this.catalog.distribution[this.mode] || {};
-    for (const [code, el] of this.provinceEls) {
-      const data = table[code] || { total: 0, counts: {} };
-      const counts = data.counts || {};
-      let max = 0;
-      let dominant = '';
-      for (const [id, count] of Object.entries(counts)) {
-        if (count > max) {
-          max = count;
-          dominant = id;
-        }
-      }
-      const color = this.colorForProvince(code, counts, max, dominant);
-      el.style.fill = color;
-      el.dataset.total = String(data.total || 0);
-      const name = el.getAttribute('data-name') || '';
-      const activeName = this.categoryName(this.activeId);
-      const text = this.activeId
-        ? `${name} · ${activeName} ${counts[this.activeId] || 0} 道`
-        : `${name} · ${data.total || 0} 道可定位菜品`;
-      el.setAttribute('aria-label', text);
-      el.querySelector?.('title')?.remove();
-      const title = document.createElementNS(SVG_NS, 'title');
-      title.textContent = text;
-      el.append(title);
-    }
-    this.renderProvinceLabels(table);
-  }
-
-  colorForProvince(code, counts, max, dominant) {
-    if (this.activeId) {
-      const count = Number(counts[this.activeId]) || 0;
-      return countColor(this.options.colorForCategory?.(this.mode, this.activeId) || '#B89A63', count, max || count);
-    }
-    if (!dominant) return MAP_NEUTRAL;
-    return countColor(this.options.colorForCategory?.(this.mode, dominant) || '#B89A63', max, max);
-  }
-
-  categoryName(id) {
-    if (!id || !this.catalog?.categories) return '';
-    const list = this.mode === 'taste' ? this.catalog.categories.tastes : this.catalog.categories.cuisines;
-    return list?.find((x) => x.id === id)?.name || '';
-  }
-
-  renderProvinceLabels(table) {
-    this.labelLayer.replaceChildren();
-    if (!this.projection) return;
-    if (this.view.zoom > 2.6) return;
-    // 省名是 HTML 叠层，必须自己做避让：全国视角下东部省份的质心
-    // 只差几个像素，直接全部铺开会叠成一团。这里按“有菜品数据优先”
-    // 做一次贪心布局，放不下的省名隐藏，省份轮廓仍可点击。
-    const candidates = [];
-    for (const feature of this.features) {
-      const code = String(feature.properties.adcode || '');
-      if (code === '100000_JD') continue;
-      const center = feature.properties.centroid || feature.properties.center;
-      if (!Array.isArray(center) || center.length < 2) continue;
-      const p = this.screenOf(center[0], center[1]);
-      if (!p) continue;
-      const name = feature.properties.shortName || feature.properties.name || '';
-      if (!name) continue;
-      const data = table?.[code];
-      // 8.5px 字号 + 左右 4px padding；高度与 map.css 的 8.5/1.1 行高一致。
-      const width = Math.max(18, name.length * 8.5 + 9);
-      const height = 14;
-      if (p.x + width / 2 < 2 || p.x - width / 2 > this.width - 2) continue;
-      if (p.y + height / 2 < 2 || p.y - height / 2 > this.height - 2) continue;
-      candidates.push({ feature, code, name, data, x: p.x, y: p.y, width, height, count: Number(data?.total) || 0 });
-    }
-    candidates.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-Hans-CN'));
-
-    const placed = [];
-    const offsets = [
-      [0, 0],
-      [0, -14],
-      [0, 14],
-      [-12, 0],
-      [12, 0]
-    ];
-    for (const candidate of candidates) {
-      const { name, data, feature, code } = candidate;
-      let spot = null;
-      for (const [dx, dy] of offsets) {
-        const centerX = candidate.x + dx;
-        const centerY = candidate.y + dy;
-        const x1 = centerX - candidate.width / 2 - 2;
-        const y1 = centerY - candidate.height / 2 - 2;
-        const x2 = centerX + candidate.width / 2 + 2;
-        const y2 = centerY + candidate.height / 2 + 2;
-        if (x1 < 0 || y1 < 0 || x2 > this.width || y2 > this.height) continue;
-        if (placed.some((r) => x1 < r.x2 && x2 > r.x1 && y1 < r.y2 && y2 > r.y1)) continue;
-        spot = { centerX, centerY, x1, y1, x2, y2 };
-        break;
-      }
-      if (!spot) continue;
-      const el = document.createElement('button');
-      el.type = 'button';
-      el.className = 'map-province-label';
-      el.textContent = name;
-      el.style.left = `${spot.centerX}px`;
-      el.style.top = `${spot.centerY}px`;
-      el.title = data ? `${name} · ${data.total || 0} 道可定位菜品` : `${name} · 暂无站内可定位菜品`;
-      el.addEventListener('click', (event) => {
-        event.stopPropagation();
-        this.onProvince(code, feature);
-      });
-      this.labelLayer.append(el);
-      placed.push(spot);
-    }
-  }
-
-  apply() {
-    if (!this.projection) return;
-    const c = this.projection.project(this.view.lon, this.view.lat);
-    const zoom = clamp(this.view.zoom, 1, 9);
-    this.view.zoom = zoom;
-    const tx = this.width / 2 - c.x * zoom;
-    const ty = this.height / 2 - c.y * zoom;
-    this.world.setAttribute('transform', `translate(${tx.toFixed(2)} ${ty.toFixed(2)}) scale(${zoom.toFixed(4)})`);
-    this.renderProvinceLabels(this.catalog?.distribution?.[this.mode]);
-    this.renderMarkers();
-    this.renderUser();
-    const level = zoom < 1.85 ? 'national' : zoom < 3.15 ? 'regional' : 'city';
-    this.options.onView?.({
-      zoom,
-      level,
-      center: { lon: this.view.lon, lat: this.view.lat },
-      selectedCityId: this.selectedCityId
+  filteredDishes(cityId = '') {
+    const dishes = this.catalog?.dishes || [];
+    return dishes.filter((dish) => {
+      if (cityId && dish.cityId !== cityId) return false;
+      if (!this.activeId) return true;
+      return this.mode === 'taste'
+        ? (dish.tastes || []).includes(this.activeId)
+        : dish.cuisine === this.activeId;
     });
   }
 
-  screenOf(lng, lat) {
-    if (!this.projection) return null;
-    const p = this.projection.project(lng, lat);
-    const c = this.projection.project(this.view.lon, this.view.lat);
-    return {
-      x: (p.x - c.x) * this.view.zoom + this.width / 2,
-      y: (p.y - c.y) * this.view.zoom + this.height / 2
-    };
+  cityMarkerHtml(city, dishes) {
+    const lead = dishes[0];
+    const thumb = lead?.image
+      ? `<img src="${escapeHtml(imageUrl(lead.image))}" alt="" loading="lazy" />`
+      : '<span class="map-city-pin__empty">食</span>';
+    return `<span class="map-city-pin" data-city="${escapeHtml(city.id)}">
+      <span class="map-city-pin__thumb">${thumb}</span>
+      <span class="map-city-pin__text"><strong>${escapeHtml(city.name)}</strong><small>${dishes.length} 道</small></span>
+    </span>`;
   }
 
-  screenToGeo(x, y) {
-    if (!this.projection) return null;
-    const c = this.projection.project(this.view.lon, this.view.lat);
-    const baseX = c.x + (x - this.width / 2) / this.view.zoom;
-    const baseY = c.y + (y - this.height / 2) / this.view.zoom;
-    return this.projection.unproject(baseX, baseY);
-  }
-
-  renderMarkers() {
-    if (!this.markerLayer) return;
-    this.markerLayer.replaceChildren();
-    this.cityEls = [];
-    const candidates = (this.cities || [])
-      .map((city) => ({
-        city,
-        count: this.cityMatchCounts.get(city.id) || 0,
-        checkins: Number(city.checkinCount) || 0,
-        point: this.screenOf(city.coord[0], city.coord[1])
-      }))
-      .filter((item) => item.point && item.count + item.checkins > 0);
-
-    if (this.view.zoom < 1.85) {
-      const clusters = [];
-      for (const item of candidates.sort((a, b) => b.count - a.count)) {
-        let cluster = clusters.find(
-          (c) => Math.hypot(c.x - item.point.x, c.y - item.point.y) < 46
-        );
-        if (!cluster) {
-          cluster = { x: item.point.x, y: item.point.y, items: [], count: 0, checkins: 0 };
-          clusters.push(cluster);
-        }
-        cluster.items.push(item);
-        cluster.count += item.count;
-        cluster.checkins += item.checkins;
-        cluster.x = cluster.items.reduce((sum, i) => sum + i.point.x, 0) / cluster.items.length;
-        cluster.y = cluster.items.reduce((sum, i) => sum + i.point.y, 0) / cluster.items.length;
-      }
-      for (const cluster of clusters) {
-        const el = document.createElement('button');
-        el.type = 'button';
-        el.className = `map-cluster ${cluster.items.length > 1 ? 'is-cluster' : ''}`;
-        el.style.left = `${cluster.x}px`;
-        el.style.top = `${cluster.y}px`;
-        el.innerHTML = `<span class="map-cluster__count">${cluster.items.length > 1 ? cluster.items.length : cluster.count || cluster.checkins}</span><span class="map-cluster__dot"></span>`;
-        const names = cluster.items.map((i) => i.city.name).join('、');
-        el.title = `${names}${cluster.count ? ` · ${cluster.count} 道` : ''}${cluster.checkins ? ` · ${cluster.checkins} 条打卡` : ''}`;
-        el.setAttribute('aria-label', el.title);
-        el.addEventListener('click', (event) => {
-          event.stopPropagation();
-          if (cluster.items.length === 1) this.onCity(cluster.items[0].city.id);
-          else this.focusCluster(cluster.items);
-        });
-        this.markerLayer.append(el);
-      }
-      return;
-    }
-
-    for (const item of candidates) {
-      const { city, point } = item;
-      const el = document.createElement('button');
-      el.type = 'button';
-      el.className = `map-city-marker ${city.id === this.selectedCityId ? 'is-selected' : ''}`;
-      el.style.left = `${point.x}px`;
-      el.style.top = `${point.y}px`;
-      el.dataset.cityId = city.id;
-      el.innerHTML = `<span class="map-city-marker__dot"></span><span class="map-city-marker__label">${city.name}<small>${item.count || item.checkins}</small></span>`;
-      el.title = `${city.name} · ${item.count} 道可定位菜品${item.checkins ? ` · ${item.checkins} 条公开打卡` : ''}`;
-      el.addEventListener('click', (event) => {
-        event.stopPropagation();
-        this.onCity(city.id);
+  buildCityMarkers() {
+    if (!this.map) return;
+    if (this.cityCluster) this.map.removeLayer(this.cityCluster);
+    this.cityCluster = L.markerClusterGroup({
+      maxClusterRadius: 34,
+      showCoverageOnHover: false,
+      spiderfyOnMaxZoom: false,
+      zoomToBoundsOnClick: true,
+      disableClusteringAtZoom: 7,
+      iconCreateFunction: (cluster) =>
+        L.divIcon({
+          className: 'map-city-cluster-wrap',
+          html: `<span class="map-city-cluster"><b>${cluster.getChildCount()}</b><small>城</small></span>`,
+          iconSize: [38, 38],
+          iconAnchor: [19, 19]
+        })
+    });
+    this.cityMarkers.clear();
+    for (const city of this.catalog?.cities || []) {
+      const dishes = this.filteredDishes(city.id);
+      if (!dishes.length || !Array.isArray(city.coord)) continue;
+      const marker = L.marker([city.coord[1], city.coord[0]], {
+        icon: L.divIcon({
+          className: 'map-city-pin-wrap',
+          html: this.cityMarkerHtml(city, dishes),
+          iconSize: [156, 38],
+          iconAnchor: [20, 19]
+        }),
+        riseOnHover: true,
+        keyboard: false
       });
-      this.markerLayer.append(el);
-      this.cityEls.push(el);
+      marker.options.cityId = city.id;
+      marker.on('click', () => this.onCity(city.id));
+      this.cityMarkers.set(city.id, marker);
+      this.cityCluster.addLayer(marker);
     }
+    if (this.map.getZoom() < 7.4) this.cityCluster.addTo(this.map);
   }
 
-  renderUser() {
-    if (!this.userLayer) return;
-    this.userLayer.replaceChildren();
-    if (!this.user) return;
-    const p = this.screenOf(this.user.lng, this.user.lat);
-    if (!p) return;
-    const dot = document.createElement('div');
-    dot.className = 'map-user-dot';
-    dot.style.left = `${p.x}px`;
-    dot.style.top = `${p.y}px`;
-    dot.title = '本次定位位置，仅用于附近美食';
-    dot.innerHTML = '<span></span>';
-    this.userLayer.append(dot);
+  dishMarkerHtml(dish) {
+    const img = dish.image
+      ? `<img src="${escapeHtml(imageUrl(dish.image))}" alt="${escapeHtml(dish.name)}" loading="lazy" />`
+      : '<span class="map-dish-marker__empty">食</span>';
+    return `<span class="map-dish-marker ${this.selectedDishId === dish.id ? 'is-selected' : ''}" title="${escapeHtml(`${dish.name} · ${dish.cityName || ''}`)}">
+      ${img}<span class="map-dish-marker__caption">${escapeHtml(dish.name)}</span>
+    </span>`;
+  }
+
+  buildDishMarkers() {
+    if (!this.map) return;
+    if (this.dishCluster) this.map.removeLayer(this.dishCluster);
+    this.dishMarkerById.clear();
+    this.dishCluster = L.markerClusterGroup({
+      maxClusterRadius: 42,
+      showCoverageOnHover: false,
+      spiderfyOnMaxZoom: true,
+      zoomToBoundsOnClick: false,
+      removeOutsideVisibleBounds: true,
+      iconCreateFunction: (cluster) => {
+        const children = cluster.getAllChildMarkers();
+        const dishes = children.map((m) => m.options.dish).filter(Boolean);
+        const images = dishes
+          .slice(0, 3)
+          .map((dish) =>
+            dish.image
+              ? `<img src="${escapeHtml(imageUrl(dish.image))}" alt="" loading="lazy" />`
+              : '<i class="map-dish-cluster__empty">食</i>'
+          )
+          .join('');
+        return L.divIcon({
+          className: 'map-dish-cluster-wrap',
+          html: `<span class="map-dish-cluster"><span class="map-dish-cluster__stack">${images}</span><b>${dishes.length}</b><small>道</small></span>`,
+          iconSize: [68, 52],
+          iconAnchor: [34, 26]
+        });
+      }
+    });
+    for (const dish of this.filteredDishes()) {
+      const city = this.cityById.get(dish.cityId);
+      if (!city || !Array.isArray(city.coord)) continue;
+      const marker = L.marker([city.coord[1], city.coord[0]], {
+        icon: L.divIcon({
+          className: 'map-dish-marker-wrap',
+          html: this.dishMarkerHtml(dish),
+          iconSize: [50, 50],
+          iconAnchor: [25, 25]
+        }),
+        riseOnHover: true,
+        keyboard: true
+      });
+      marker.options.dish = dish;
+      marker.on('click', () => {
+        this.selectDish(dish.id);
+        this.onDish(dish.id, dish);
+      });
+      this.dishMarkerById.set(dish.id, marker);
+      this.dishCluster.addLayer(marker);
+    }
+    this.dishCluster.on('clusterclick', (event) => {
+      L.DomEvent.stopPropagation(event);
+      const dishes = event.layer
+        .getAllChildMarkers()
+        .map((marker) => marker.options.dish)
+        .filter(Boolean);
+      if (this.options.onCluster) this.onCluster(dishes);
+      else event.layer.zoomToBounds();
+    });
+    if (this.map.getZoom() >= 7.4) this.dishCluster.addTo(this.map);
+  }
+
+  selectDish(dishId) {
+    this.selectedDishId = dishId || '';
+    for (const [id, marker] of this.dishMarkerById) {
+      const dish = marker.options.dish;
+      marker.setIcon(
+        L.divIcon({
+          className: 'map-dish-marker-wrap',
+          html: this.dishMarkerHtml(dish),
+          iconSize: [50, 50],
+          iconAnchor: [25, 25]
+        })
+      );
+      if (id === this.selectedDishId) marker.setZIndexOffset(900);
+      else marker.setZIndexOffset(0);
+    }
   }
 
   setMode(mode, activeId = '') {
     this.mode = mode === 'taste' ? 'taste' : 'cuisine';
     this.activeId = activeId || '';
-    this.recomputeCityMatches();
-    this.renderProvinceData();
-    this.apply();
+    this.applyProvinceStyles();
+    this.buildCityMarkers();
+    this.buildDishMarkers();
+    this.updateZoomLayers();
   }
 
   setSelectedCity(cityId) {
     this.selectedCityId = cityId || '';
-    this.apply();
+    if (this.cityLayer) {
+      this.cityLayer.setStyle((feature) => ({
+        className: 'map-city-boundary',
+        color:
+          this.selectedCityId && this.cityOfFeature(feature)?.id === this.selectedCityId
+            ? 'rgba(185, 65, 50, 0.48)'
+            : 'rgba(117, 92, 62, 0.34)',
+        weight: 0.55,
+        fill: false,
+        interactive: false
+      }));
+    }
+    const city = this.cityById.get(this.selectedCityId);
+    if (city) void this.ensureDistricts(city);
+    this.updateZoomLayers();
   }
 
-  setUserLocation(lat, lng) {
-    this.user = { lat: Number(lat), lng: Number(lng) };
-    this.renderUser();
+  updateZoomLayers() {
+    if (!this.map) return;
+    const zoom = this.map.getZoom();
+    if (this.cityLayer) {
+      if (zoom >= 5.2 && !this.map.hasLayer(this.cityLayer)) this.cityLayer.addTo(this.map);
+      if (zoom < 5.2 && this.map.hasLayer(this.cityLayer)) this.map.removeLayer(this.cityLayer);
+    }
+    if (this.provinceLabels) {
+      if (zoom < 6.4 && !this.map.hasLayer(this.provinceLabels)) this.provinceLabels.addTo(this.map);
+      if (zoom >= 6.4 && this.map.hasLayer(this.provinceLabels)) this.map.removeLayer(this.provinceLabels);
+    }
+    if (this.cityCluster) {
+      if (zoom < 7.4 && !this.map.hasLayer(this.cityCluster)) this.cityCluster.addTo(this.map);
+      if (zoom >= 7.4 && this.map.hasLayer(this.cityCluster)) this.map.removeLayer(this.cityCluster);
+    }
+    if (this.dishCluster) {
+      if (zoom >= 7.4 && !this.map.hasLayer(this.dishCluster)) this.dishCluster.addTo(this.map);
+      if (zoom < 7.4 && this.map.hasLayer(this.dishCluster)) this.map.removeLayer(this.dishCluster);
+    }
+    if (this.districtLayer) {
+      if (zoom >= 8.4 && !this.map.hasLayer(this.districtLayer)) this.districtLayer.addTo(this.map);
+      if (zoom < 8.4 && this.map.hasLayer(this.districtLayer)) this.map.removeLayer(this.districtLayer);
+    }
+    if (this.provinceLayer) {
+      this.provinceLayer.eachLayer((layer) => {
+        if (layer.feature) layer.setStyle(this.provinceStyle(layer.feature));
+      });
+    }
   }
 
-  clearUserLocation() {
-    this.user = null;
-    this.renderUser();
+  scheduleView() {
+    if (this.viewFrame) return;
+    this.viewFrame = requestAnimationFrame(() => {
+      this.viewFrame = 0;
+      const center = this.map.getCenter();
+      const zoom = this.map.getZoom();
+      this.view = {
+        lon: center.lng,
+        lat: center.lat,
+        zoom,
+        level: levelForZoom(zoom),
+        selectedCityId: this.selectedCityId
+      };
+      this.onView(this.view);
+    });
   }
 
-  focusCity(cityId, zoom = 4.2) {
-    const city = this.cityById?.get(cityId);
-    if (!city) return;
+  resize() {
+    if (!this.map) return;
+    this.map.invalidateSize({ pan: false });
+    const box = this.container.getBoundingClientRect();
+    this.width = box.width;
+    this.height = box.height;
+  }
+
+  screenOf(lng, lat) {
+    if (!this.map) return null;
+    const point = this.map.latLngToContainerPoint([Number(lat), Number(lng)]);
+    return { x: point.x, y: point.y };
+  }
+
+  restoreView(lon, lat, zoom) {
+    if (!this.map || !Number.isFinite(Number(lon)) || !Number.isFinite(Number(lat))) return;
+    this.map.setView([Number(lat), Number(lon)], clamp(Number(zoom) || 4, 3.2, 18), { animate: false });
+  }
+
+  focusCity(cityId, zoom = 10.5) {
+    const city = this.cityById.get(cityId);
+    if (!city || !Array.isArray(city.coord)) return;
     this.selectedCityId = cityId;
-    this.view.lon = city.coord[0];
-    this.view.lat = city.coord[1];
-    this.view.zoom = zoom;
-    this.apply();
+    this.map.setView([city.coord[1], city.coord[0]], zoom, { animate: true });
+    void this.ensureDistricts(city);
+    this.updateZoomLayers();
   }
 
-  focusCluster(items) {
-    if (!items.length) return;
-    const lng = items.reduce((sum, i) => sum + i.city.coord[0], 0) / items.length;
-    const lat = items.reduce((sum, i) => sum + i.city.coord[1], 0) / items.length;
-    this.view.lon = lng;
-    this.view.lat = lat;
-    this.view.zoom = Math.min(3.6, this.view.zoom + 1.25);
-    this.apply();
+  focusAdminCity(adcode, coord, zoom = 10.5) {
+    if (!Array.isArray(coord) || coord.length < 2) return;
+    this.map.setView([coord[1], coord[0]], zoom, { animate: true });
+    const feature = this.adminByAdcode.get(String(adcode));
+    if (feature) {
+      const city = this.cityOfFeature(feature);
+      if (city) this.selectedCityId = city.id;
+      void this.ensureDistricts({ ...(city || {}), adcode: String(adcode), name: city?.name || feature.properties?.name || '' });
+    }
+    this.updateZoomLayers();
   }
 
   focusProvince(adcode) {
-    const feature = this.featureByCode.get(String(adcode || ''));
+    const feature = this.features?.find((f) => String(f.properties.adcode) === String(adcode));
     if (!feature) return;
-    const box = featureBounds(feature);
+    const box = geometryBounds(feature);
     if (!Number.isFinite(box.minLng)) return;
-    const a = this.projection.project(box.minLng, box.maxLat);
-    const b = this.projection.project(box.maxLng, box.minLat);
-    const dx = Math.max(1, b.x - a.x);
-    const dy = Math.max(1, b.y - a.y);
-    const target = Math.min((this.width - 54) / dx, (this.height - 90) / dy);
-    this.view.lon = (box.minLng + box.maxLng) / 2;
-    this.view.lat = (box.minLat + box.maxLat) / 2;
-    this.view.zoom = clamp(target, 1.1, 2.95);
-    this.apply();
+    this.selectedCityId = '';
+    this.map.fitBounds(
+      L.latLngBounds([box.minLat, box.minLng], [box.maxLat, box.maxLng]),
+      { paddingTopLeft: [24, 66], paddingBottomRight: [14, 76], animate: true, maxZoom: 7.4 }
+    );
+    this.updateZoomLayers();
   }
 
   reset() {
     this.selectedCityId = '';
-    this.view.zoom = 1;
-    if (this.bounds) {
-      this.view.lon = (this.bounds.minLng + this.bounds.maxLng) / 2;
-      this.view.lat = (this.bounds.minLat + this.bounds.maxLat) / 2;
-    }
-    this.apply();
+    this.fitHome(true);
+    this.updateZoomLayers();
+    this.onView({ ...this.view, level: 'national', selectedCityId: '' });
   }
 
   zoomBy(factor, anchor = null) {
-    const screen = anchor || { x: this.width / 2, y: this.height / 2 };
-    const geo = this.screenToGeo(screen.x, screen.y);
-    this.view.zoom = clamp(this.view.zoom * factor, 1, 8);
-    if (geo) {
-      const p = this.projection.project(geo.lng, geo.lat);
-      const base = this.projection.project(this.view.lon, this.view.lat);
-      // 把缩放前的锚点地理坐标重新放回锚点屏幕位置。
-      const targetBaseX = p.x - (screen.x - this.width / 2) / this.view.zoom;
-      const targetBaseY = p.y - (screen.y - this.height / 2) / this.view.zoom;
-      const center = this.projection.unproject(targetBaseX, targetBaseY);
-      this.view.lon = center.lng;
-      this.view.lat = center.lat;
-      void base;
+    if (!this.map) return;
+    const point = anchor
+      ? L.point(anchor.x, anchor.y)
+      : this.map.getSize().divideBy(2);
+    const target = this.map.containerPointToLatLng(point);
+    const zoom = clamp(this.map.getZoom() + Math.log2(factor), 3.2, 18);
+    this.map.setZoomAround(target, zoom, { animate: true });
+  }
+
+  setUserLocation(lat, lng, accuracy = null, label = '') {
+    if (!this.map) return;
+    const gcj = wgs84ToGcj02(lng, lat);
+    if (!Number.isFinite(gcj.lat) || !Number.isFinite(gcj.lng)) return;
+    this.user = { lat: gcj.lat, lng: gcj.lng, accuracy: Number(accuracy) || null, label };
+    this.userLayer.clearLayers();
+    if (Number.isFinite(this.user.accuracy) && this.user.accuracy > 0) {
+      L.circle([this.user.lat, this.user.lng], {
+        radius: Math.min(3000, Math.max(8, this.user.accuracy)),
+        color: 'rgba(59, 123, 220, 0.45)',
+        weight: 1,
+        fillColor: 'rgba(59, 123, 220, 0.1)',
+        fillOpacity: 0.55,
+        interactive: false
+      }).addTo(this.userLayer);
     }
-    this.apply();
+    L.marker([this.user.lat, this.user.lng], {
+      icon: L.divIcon({
+        className: 'map-user-marker-wrap',
+        html: `<span class="map-user-marker"><span class="map-user-marker__dot"></span><span class="map-user-marker__label">${escapeHtml(label || '当前位置')}</span></span>`,
+        iconSize: [26, 26],
+        iconAnchor: [13, 13]
+      }),
+      interactive: false,
+      keyboard: false,
+      zIndexOffset: 1200
+    }).addTo(this.userLayer);
   }
 
-  bindPointer() {
-    const stage = this.container;
-    stage.addEventListener('pointerdown', (event) => {
-      if (event.button != null && event.button !== 0) return;
-      // 城市点/省份文字是按钮，点击时不要让地图拖拽吞掉 click。
-      if (event.target?.closest?.('button')) return;
-      stage.setPointerCapture?.(event.pointerId);
-      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      this.moved = false;
-      if (this.pointers.size === 1) {
-        this.drag = { x: event.clientX, y: event.clientY, lng: this.view.lon, lat: this.view.lat };
-      } else if (this.pointers.size === 2) {
-        this.pinch = this.pinchState();
-      }
-    });
-    stage.addEventListener('pointermove', (event) => {
-      if (!this.pointers.has(event.pointerId)) return;
-      this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (this.pointers.size === 1 && this.drag) {
-        const dx = event.clientX - this.drag.x;
-        const dy = event.clientY - this.drag.y;
-        if (Math.hypot(dx, dy) > 5) this.moved = true;
-        const start = this.projection.project(this.drag.lng, this.drag.lat);
-        const center = this.projection.unproject(start.x - dx / this.view.zoom, start.y - dy / this.view.zoom);
-        this.view.lon = clamp(center.lng, this.bounds.minLng, this.bounds.maxLng);
-        this.view.lat = clamp(center.lat, this.bounds.minLat, this.bounds.maxLat);
-        this.apply();
-      } else if (this.pointers.size === 2 && this.pinch) {
-        const next = this.pinchState();
-        if (!next) return;
-        this.moved = true;
-        const factor = next.distance / Math.max(1, this.pinch.distance);
-        const anchor = { x: next.x, y: next.y };
-        this.view.zoom = clamp(this.pinch.zoom * factor, 1, 8);
-        const geo = this.screenToGeo(anchor.x, anchor.y);
-        if (geo) {
-          const p = this.projection.project(geo.lng, geo.lat);
-          const center = this.projection.unproject(
-            p.x - (anchor.x - this.width / 2) / this.view.zoom,
-            p.y - (anchor.y - this.height / 2) / this.view.zoom
-          );
-          this.view.lon = clamp(center.lng, this.bounds.minLng, this.bounds.maxLng);
-          this.view.lat = clamp(center.lat, this.bounds.minLat, this.bounds.maxLat);
-        }
-        this.apply();
-      }
-    });
-    const finish = (event) => {
-      this.pointers.delete(event.pointerId);
-      if (this.pointers.size === 0) {
-        this.drag = null;
-        this.pinch = null;
-        setTimeout(() => {
-          this.moved = false;
-        }, 30);
-      } else if (this.pointers.size === 1) {
-        const first = this.pointers.values().next().value;
-        this.drag = { x: first.x, y: first.y, lng: this.view.lon, lat: this.view.lat };
-        this.pinch = null;
-      }
-    };
-    stage.addEventListener('pointerup', finish);
-    stage.addEventListener('pointercancel', finish);
-    stage.addEventListener(
-      'wheel',
-      (event) => {
-        event.preventDefault();
-        const rect = stage.getBoundingClientRect();
-        this.zoomBy(event.deltaY < 0 ? 1.14 : 0.88, {
-          x: event.clientX - rect.left,
-          y: event.clientY - rect.top
-        });
-      },
-      { passive: false }
-    );
-    stage.addEventListener('dblclick', (event) => {
-      const rect = stage.getBoundingClientRect();
-      this.zoomBy(1.45, { x: event.clientX - rect.left, y: event.clientY - rect.top });
-    });
+  clearUserLocation() {
+    this.user = null;
+    this.userLayer?.clearLayers();
   }
 
-  pinchState() {
-    const values = [...this.pointers.values()];
-    if (values.length < 2) return null;
-    const [a, b] = values;
-    return {
-      distance: Math.hypot(a.x - b.x, a.y - b.y),
-      x: (a.x + b.x) / 2 - this.container.getBoundingClientRect().left,
-      y: (a.y + b.y) / 2 - this.container.getBoundingClientRect().top,
-      zoom: this.view.zoom
-    };
+  focusUser(lat, lng, zoom = 12) {
+    const gcj = wgs84ToGcj02(lng, lat);
+    if (!Number.isFinite(gcj.lat)) return;
+    this.map.setView([gcj.lat, gcj.lng], zoom, { animate: true });
+  }
+
+  showTileWarning() {
+    if (this.tileWarning || !this.container) return;
+    this.tileWarning = document.createElement('div');
+    this.tileWarning.className = 'map-tile-warning';
+    this.tileWarning.textContent = '底图瓦片暂不可用；行政区划和菜品仍可浏览';
+    this.container.append(this.tileWarning);
+  }
+
+  hideTileWarning() {
+    if (!this.tileWarning) return;
+    this.tileWarning.remove();
+    this.tileWarning = null;
   }
 
   destroy() {
+    if (this.viewFrame) cancelAnimationFrame(this.viewFrame);
     this.resizeObserver?.disconnect();
-    this.container.replaceChildren();
+    this.map?.remove();
+    this.engineEl?.remove();
+    this.attribution?.remove();
+    this.tileWarning?.remove();
   }
 }

@@ -4,6 +4,8 @@
  */
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
+import { sameAdminName } from './geo.js';
+import { api } from './api.js';
 
 function normalizeError(error) {
   const rawCode = Number(error?.code);
@@ -70,6 +72,32 @@ export async function getCurrentPosition({ timeout = 15_000 } = {}) {
       { enableHighAccuracy: true, timeout, maximumAge: 0 }
     );
   });
+}
+
+/**
+ * 逆地理编码：把设备 WGS84 经纬度解析成省、市、区县、街道。
+ * 服务端代理查询并缓存；不会用 IP 或“最近城市”冒充定位结果。
+ */
+export async function reverseGeocode(latitude, longitude) {
+  const data = await api.map.reverse(latitude, longitude);
+  return {
+    ...data,
+    province: data.province || '',
+    city: data.city || '',
+    district: data.district || '',
+    street: data.street || '',
+    cityAdcode: data.cityAdcode || '',
+    districtAdcode: data.districtAdcode || ''
+  };
+}
+
+export function findCatalogCity(cities, address) {
+  if (!Array.isArray(cities) || !address) return null;
+  const byCode = address.cityAdcode
+    ? cities.find((city) => city.adcode && String(city.adcode) === String(address.cityAdcode))
+    : null;
+  if (byCode) return byCode;
+  return cities.find((city) => sameAdminName(city.name, address.city)) || null;
 }
 
 /** 城市中心之间的球面距离（km）。只用于“最近城市”，不用于精确导航。 */

@@ -58,6 +58,7 @@ export const CITIES = [
   { id: 'beijing', name: '北京', provinceId: '110000', coord: [116.4074, 39.9042] },
   { id: 'tianjin', name: '天津', provinceId: '120000', coord: [117.2008, 39.0842] },
   { id: 'shijiazhuang', name: '石家庄', provinceId: '130000', coord: [114.5149, 38.0428] },
+  { id: 'cangzhou', name: '沧州', provinceId: '130000', coord: [116.8387, 38.3045], adcode: '130900', noDishNote: '沧州暂无已确认城市归属的站内菜品，地图保留定位与打卡入口。' },
   { id: 'taiyuan', name: '太原', provinceId: '140000', coord: [112.5489, 37.8706] },
   { id: 'huhehaote', name: '呼和浩特', provinceId: '150000', coord: [111.7492, 40.8426] },
   { id: 'shenyang', name: '沈阳', provinceId: '210000', coord: [123.4315, 41.8057] },
@@ -209,8 +210,10 @@ function cityPublic(city) {
     provinceName: province?.shortName || '',
     provinceFullName: province?.name || '',
     coord: city.coord,
+    adcode: city.adcode || '',
     dishCount: 0,
-    checkinCount: 0
+    checkinCount: 0,
+    ...(city.noDishNote ? { note: city.noDishNote } : {})
   };
 }
 
@@ -260,11 +263,15 @@ export const MAP_META = {
   unmappedDishes,
   mappingRule:
     '只收录能明确对应传统发源地或公认代表城市的菜品；通用家常菜没有可靠城市归属时不进入地图，也不按菜系默认省份强行分配。',
-  geoSource: '阿里云 DataV.GeoAtlas 行政区划边界（开发阶段）',
+  geoSource:
+    '底图：高德地图 GCJ-02 栅格瓦片（当前为未配置正式 key 的内测接入）；行政区划：阿里云 DataV.GeoAtlas；逆地理：BigDataCloud（GeoNames/OpenStreetMap）',
   geoLicenseNote:
-    '公开 GeoJSON 未附正式审图号；正式上架前必须替换为有审图号的标准地图并完成合规审核。',
-  cityCoordNote: '城市坐标为城市中心附近，仅用于地图锚点，不作为导航或精确地址。',
-  updatedAt: '2026-07-11'
+    '当前底图不是正式授权的高德/腾讯商用底图，DataV GeoJSON 也未附审图号；正式上架前必须替换为有审图号的标准地图、取得底图服务授权，并完成个人信息与位置合规审核。',
+  reverseGeoNote:
+    '定位坐标来自设备 GPS（WGS84），只在前台使用；地图显示转换为 GCJ-02。逆地理只把省市区街道用于本次展示，不写入公开精确位置。',
+  cityCoordNote:
+    '城市坐标是城市中心附近，菜品标记是“地域代表菜品”，不是餐厅坐标；没有真实餐厅数据时不会伪装成餐馆。',
+  updatedAt: '2026-12-01'
 };
 
 export function listProvinces() {

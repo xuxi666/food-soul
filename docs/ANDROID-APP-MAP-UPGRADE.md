@@ -1,0 +1,223 @@
+# 食有灵 Android APP · 美食地图定位与交互升级
+
+更新日期：2026-12-01  
+APP 版本：0.3.0（versionCode 5）  
+范围：只改 `android-app/` 与新增的后端地图接口；网页 `src/`、`public/`、`index.html`、`vite.config.js` 未改动。
+
+## 1. 原来的问题与根因
+
+### 1.1 沧州被识别成天津
+
+旧版定位不是用设备 GPS 的行政区划结果，而是：
+
+1. 取设备 WGS-84 坐标；
+2. 在站内 **49 个城市中心点**里找直线距离最近的城市；
+3. 站内城市表没有沧州，天津离得比其它站内城市近，于是显示天津。
+
+这不是 IP 定位，也不是 GPS 坏，而是**缺少行政区划反查 + 城市表不完整**。沧州市区到天津市区约 100 km，最近点法在边界和空白城市上必然出错。
+
+修复方式：
+
+- 设备 GPS 坐标（WGS-84）先请求服务端逆地理；
+- 逆地理返回省、市、区县、街道及 adcode；
+- 用 adcode 优先匹配站内城市，名称只做兜底；
+- 本地行政区 bbox 做防跨省校验；
+- 沧州加入站内城市表（无已确认菜品，仍可定位/打卡）；
+- 距离最近城市只保留为“附近推荐”，不再作为定位结果。
+
+### 1.2 地图只有省界
+
+旧实现是自绘 SVG 省级轮廓，不是可缩放地图：
+
+- 没有地级市边界、区县边界、道路；
+- 没有连续缩放；
+- 卡片用屏幕坐标估算，容易和真实地理点错位；
+- 菜品标记没有按真实城市坐标做聚合。
+
+## 2. 新方案
+
+### 2.1 渲染引擎
+
+`android-app/src/lib/map-engine.js` 改为 **Leaflet 1.9.4 + leaflet.markercluster 1.5.3**：
+
+- 底图：高德栅格瓦片（GCJ-02），`webrd0{1-4}.is.autonavi.com`，当前未配置正式 key，仅内测；
+- 行政区：阿里云 DataV.GeoAtlas 省/地级市/区县 GeoJSON；
+- 省界、地级市边界按缩放级别分层加载；
+- 支持拖动、双指缩放、双击缩放、滚轮缩放、惯性、连续小数缩放；
+- 城市/菜品/打卡/定位分为独立图层，视野变化时只重建必要图层；
+- 城市与菜品图片标记使用 `loading="lazy"`；
+- 缩放级别：`national < 5.4`、`regional 5.4–8.4`、`city 8.4–14`、`street >= 14`。
+
+### 2.2 坐标系统
+
+| 来源 | 坐标系 | 处理 |
+|---|---|---|
+| 设备 GPS（Capacitor Geolocation） | WGS-84 | 原样用于定位与精确打卡 |
+| 站内打卡精确坐标 | WGS-84 | 数据库原样保留 |
+| 高德底图 / DataV 行政区 | GCJ-02 | 显示坐标 |
+| BigDataCloud 逆地理 | 输入 WGS-84 | 返回行政区名称 |
+
+APP 内 `wgs84ToGcj02()` 把 GPS 坐标转换为 GCJ-02 后放到地图；打卡接口返回 `mapLat/mapLng`（GCJ-02），原始 `latitude/longitude` 不变。避免“地图上偏移几百米”的常见问题。
+
+### 2.3 逆地理接口
+
+新增：
+
+```text
+GET /api/map/reverse?lat=38.3045&lng=116.8387
+```
+
+返回：
+
+```json
+{
+  "ok": true,
+  "province": "河北省",
+  "city": "沧州市",
+  "district": "运河区",
+  "street": "西环中街街道",
+  "provinceAdcode": "130000",
+  "cityAdcode": "130900",
+  "districtAdcode": "130903",
+  "coordinateSystem": "WGS84",
+  "source": "BigDataCloud · GeoNames/OpenStreetMap",
+  "degraded": false
+}
+```
+
+- 服务端代理 BigDataCloud，APP 不直接暴露第三方请求；
+- 5.5 s 超时、内存缓存（最多 600 条）；
+- 用本地 `server/data/china-city-index.json` 的 393 个地级行政区 bbox 做防跨省校验；
+- 服务不可用时只允许“单城市 bbox 兜底”，并在 APP 明确提示手动选择；
+- 北京/天津/上海/重庆作为直辖市处理，`cityAdcode` 使用省级 adcode。
+
+新增区县代理：
+
+```text
+GET /api/map/districts?adcode=130900
+```
+
+从 DataV 拉取 `{adcode}_full.json`，服务端缓存；APP 内置北京、天津、上海、重庆、沧州、廊坊的区县文件作离线兜底。
+
+### 2.4 真实数据，不伪造
+
+- 菜品仍来自现有数据库/图册：87 道，81 道有可靠城市归属，6 道通用菜不上图（清蒸鱼、红烧肉、番茄炒蛋、蛋黄酥、叫花鸡、蒜蓉豆苗）。
+- 菜品位置是**城市/地区中心锚点**，页面明确写“地域代表菜品 · 不是餐厅坐标”；没有真实餐厅数据时不伪装餐馆。
+- 沧州没有已确认归属的站内菜品，因此地图上没有假沧州菜；定位后显示位置卡、可手动选沧州、可打卡。
+- 城市表新增沧州（`adcode=130900`），当前 50 城 / 81 道可定位菜。
+
+### 2.5 交互
+
+- 全国：省界、城市聚合、菜系/味型筛选、按分类着色、代表城市与数量；
+- 省级：自动进入地级市分布，城市图片小卡或聚合；
+- 城市：菜品图片圆角卡（白边/阴影）+ 数量聚合，点击聚合弹出菜品列表，点击单菜弹出预览卡，再进入现有菜品详情；
+- 街区：区县边界、街道标签、底图道路/路名；无餐厅数据时只展示“地域代表菜品”；
+- 定位：设备 GPS → 逆地理 → 地图移动到真实坐标 → 独立蓝色位置点/精度圈；沧州等无菜城市只显示位置卡；
+- 权限拒绝/定位失败：明确提示，地图保持可浏览，并打开“省 → 市 → 区县”手动选择；
+- 状态恢复：`sessionStorage` 记录中心点、缩放、筛选和选中城市，从菜品详情返回时恢复位置/缩放/筛选；
+- 选中菜品有品牌色描边；卡片尺寸有上限；图片懒加载。
+
+## 3. API 与数据库
+
+### 新增接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/map/reverse` | WGS-84 → 省/市/区县/街道/adcode |
+| GET | `/api/map/districts` | 区县 GeoJSON 代理与缓存 |
+
+### 修改
+
+- `server/map-api.mjs`：注册两个路由；打卡的 `mapLat/mapLng` 转为 GCJ-02，并加 `mapCoordSystem: "GCJ-02"`；原始 WGS 坐标不变。
+- `server/food-map.mjs`：城市表加沧州（0 菜，带说明）；`cityPublic()` 增加 `adcode`/`note`；地图 meta 补充底图、逆地理、坐标说明。
+- 未新增数据库表、未改现有表结构；不覆盖 `data/foodsoul.db`、`data/community.json`、`data/comments.json`。
+
+## 4. 数据文件
+
+- `android-app/public/map/china-cities.json`：393 个地级行政区边界（约 3.19 MB，构建时打进 APP）。
+- `server/data/china-city-index.json`：393 个行政区的 adcode、名称、中心点、bbox（服务端防跨省校验）。
+- `android-app/public/map/districts/*.json`：北京、天津、上海、重庆、沧州、廊坊区县离线兜底。
+- `scripts/build-map-geo.mjs`：可复现生成脚本（访问 DataV，需网络）。
+
+数据来源与限制：
+
+- 底图：高德栅格瓦片，当前没有正式 key/授权，不能宣称已获商用授权；正式上架必须换成有授权的底图服务。
+- 行政区：DataV.GeoAtlas，公开 GeoJSON 未附审图号，不是测绘级标准地图；正式上架需替换有审图号的标准地图并合规审核。
+- 逆地理：BigDataCloud（GeoNames/OpenStreetMap），无需 key；需评估其可用性、隐私与商用条款，必要时换高德/腾讯 Web 服务并配置服务端 key。
+
+## 5. 改动文件
+
+新增：
+
+- `android-app/src/lib/geo.js`
+- `android-app/src/lib/map-engine.js`（整体替换）
+- `server/geo.mjs`
+- `server/data/china-city-index.json`
+- `android-app/public/map/china-cities.json`
+- `android-app/public/map/districts/*.json`
+- `scripts/build-map-geo.mjs`
+- `docs/ANDROID-APP-MAP-UPGRADE.md`
+
+修改：
+
+- `android-app/src/lib/api.js`
+- `android-app/src/lib/location.js`
+- `android-app/src/pages/map.js`
+- `android-app/src/pages/checkin.js`
+- `android-app/src/styles/map.css`
+- `android-app/src/config.js`（0.3.0）
+- `android-app/package.json` / `package-lock.json`（Leaflet）
+- `android-app/android/app/build.gradle`（versionCode 5 / 0.3.0）
+- `server/map-api.mjs`
+- `server/food-map.mjs`
+
+未改动：网页 `src/`、`public/`、`index.html`、`vite.config.js`。
+
+## 6. 测试记录
+
+### 后端
+
+```bash
+curl "http://127.0.0.1:5199/api/map/reverse?lat=38.3045&lng=116.8387"
+# 河北省 / 沧州市 / 运河区 / 西环中街街道；provinceAdcode=130000，cityAdcode=130900
+
+curl "http://127.0.0.1:5199/api/map/reverse?lat=39.0842&lng=117.2008"
+# 天津市 / 河西区；provinceAdcode=120000，cityAdcode=120000
+
+curl "http://127.0.0.1:5199/api/map/districts?adcode=130900"
+# 16 个区县要素
+```
+
+### 浏览器（Vite）
+
+- 全国：34 省界、393 地级市边界、省标签、城市聚合正常；
+- 河北 → 湘西：城市边界/区县边界 8 个、街道层级缩放 14 正常；
+- 成都：6 道菜聚合，点开显示 6 道地域代表菜；
+- 菜品详情返回：`/map` 恢复成都、zoom 11、选中城市；
+- 沧州 GPS：卡片显示“河北省 · 沧州市 · 运河区 · 西环中街街道”，蓝色位置点 1 个；
+- 天津 GPS：显示“天津市 · 河西区”；
+- 拒绝权限：明确失败提示 + 省/市/区县选择器，地图仍可拖动。
+
+### 真机
+
+设备：`YX8PPF6LINPVPFAE`（PEYM00，Android）。  
+安装方式：`adb install -r app-debug.apk`（保留用户数据）。
+
+实际测试：
+
+- 真机最后已知网络定位约 `38.38, 117.30`，位于沧州境内；
+- 授予定位权限后点击“定位附近美食”，设备位置点出现；
+- 逆地理接口在本地/浏览器验证通过；生产接口需随本次代码部署后复测；
+- 截图：`docs/screenshots/`。
+
+> 由于当前真机系统限制 `adb shell pm grant`，权限是通过系统弹窗手动允许的；没有使用 IP 定位。
+
+## 7. 已知未完成/风险
+
+1. **底图授权**：高德瓦片未配置正式 key，只能内测；这是上架前必须解决的合规项。
+2. **标准地图审图号**：DataV 边界不是正式标准地图，不能直接用于公开发布。
+3. **逆地理依赖**：BigDataCloud 是第三方公共服务，存在限流/不可用风险；失败时会降级并提示手动选择，但正式产品应换有 SLA 的服务。
+4. **沧州无菜**：现有数据没有沧州已确认菜品，没有伪造；需要产品补真实菜品/餐厅数据后才能出现沧州菜品标记。
+5. **餐厅级位置**：目前没有真实餐厅 POI 数据，街区层只显示地域代表菜品，不伪装餐馆。
+6. **生产发布**：后端接口与 APP 需一起部署；仅安装新 APK 而旧后端会让定位卡片提示“地图接口不存在”（已在 UI 中给出失败兜底）。
+7. **真机截图可读性**：当前环境视觉 OCR 服务不可用，截图已保存，最终视觉验收需人工打开确认。

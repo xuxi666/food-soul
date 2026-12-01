@@ -20,8 +20,8 @@ export const API_BASE = (
 
 export const IS_DEV = Boolean(import.meta.env.DEV);
 export const APP_NAME = '食有灵 FOOD SOUL';
-export const APP_VERSION = '0.2.0';
-export const APP_BUILD = 4;
+export const APP_VERSION = '0.3.0';
+export const APP_BUILD = 5;
 export const API_TIMEOUT = 45_000;
 export const AI_TIMEOUT = 120_000;
 

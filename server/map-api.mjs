@@ -30,6 +30,7 @@ import {
   updateCheckin
 } from './checkin-store.mjs';
 import { addPost, findPost, findPostByCheckin, softDeletePost, syncCheckinPost } from './community.mjs';
+import { reverseGeocode, wgs84ToGcj02 } from './geo.mjs';
 
 function send(res, status, payload) {
   res.statusCode = status;
@@ -102,8 +103,9 @@ function serializeCheckin(c, { viewerId = '', postCache = new Map() } = {}) {
   const post = c.postId ? (postCache.has(c.postId) ? postCache.get(c.postId) : findPost(c.postId)) : null;
   if (c.postId && !postCache.has(c.postId)) postCache.set(c.postId, post);
   const exact = c.locationPrecision === 'exact' && c.latitude != null && c.longitude != null;
-  const mapLat = exact ? c.latitude : city?.coord?.[1] ?? null;
-  const mapLng = exact ? c.longitude : city?.coord?.[0] ?? null;
+  const exactGcj = exact ? wgs84ToGcj02(c.longitude, c.latitude) : null;
+  const mapLat = exact ? exactGcj.lat : city?.coord?.[1] ?? null;
+  const mapLng = exact ? exactGcj.lng : city?.coord?.[0] ?? null;
   return {
     id: c.id,
     dishId: c.dishId || '',
@@ -118,6 +120,7 @@ function serializeCheckin(c, { viewerId = '', postCache = new Map() } = {}) {
     longitude: isOwner || exact ? c.longitude : null,
     mapLat,
     mapLng,
+    mapCoordSystem: 'GCJ-02',
     locationAccuracy: isOwner ? c.locationAccuracy : null,
     locationSource: isOwner ? c.locationSource : '',
     visibility: c.visibility,
@@ -543,12 +546,82 @@ async function handleFootprints(req, res, url) {
   });
 }
 
+const districtCache = new Map();
+const districtInflight = new Map();
+const DISTRICTS_MAX = 80;
+
+async function fetchDistricts(adcode) {
+  if (districtCache.has(adcode)) return districtCache.get(adcode);
+  if (districtInflight.has(adcode)) return districtInflight.get(adcode);
+  const task = (async () => {
+    const source = `https://geo.datav.aliyun.com/areas_v3/bound/${adcode}_full.json`;
+    const response = await fetch(source, {
+      headers: { Accept: 'application/json', 'User-Agent': 'FoodSoul-Android-Map/0.3' },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) throw new Error(`区县边界服务 HTTP ${response.status}`);
+    const payload = await response.json();
+    if (!Array.isArray(payload?.features)) throw new Error('区县边界数据格式不正确');
+    if (districtCache.size >= DISTRICTS_MAX) {
+      const first = districtCache.keys().next().value;
+      if (first) districtCache.delete(first);
+    }
+    districtCache.set(adcode, payload);
+    return payload;
+  })();
+  districtInflight.set(adcode, task);
+  try {
+    return await task;
+  } finally {
+    districtInflight.delete(adcode);
+  }
+}
+
+async function handleReverse(req, res, url) {
+  const latitude = url.searchParams.get('lat') ?? url.searchParams.get('latitude');
+  const longitude = url.searchParams.get('lng') ?? url.searchParams.get('longitude');
+  if (latitude == null || longitude == null) {
+    return send(res, 400, { error: '缺少经纬度参数' });
+  }
+  try {
+    const result = await reverseGeocode(latitude, longitude);
+    return send(res, 200, result);
+  } catch (error) {
+    const status = Number(error?.status) || 502;
+    return send(res, status, {
+      error: error?.message || '暂时无法解析当前位置',
+      code: 'REVERSE_GEOCODE_FAILED'
+    });
+  }
+}
+
+async function handleDistricts(req, res, url) {
+  const adcode = String(url.searchParams.get('adcode') || '').trim();
+  if (!/^\d{6}$/.test(adcode)) {
+    return send(res, 400, { error: 'adcode 必须是 6 位行政区划代码' });
+  }
+  try {
+    const payload = await fetchDistricts(adcode);
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.end(JSON.stringify(payload));
+  } catch (error) {
+    return send(res, 502, {
+      error: error?.message || '区县边界暂时不可用',
+      code: 'DISTRICTS_UNAVAILABLE'
+    });
+  }
+}
+
 export async function handleMapApi(req, res, url) {
   const path = url.pathname.replace(/^\/api\/map\/?/, '');
   const parts = path.split('/').filter(Boolean);
   try {
     if (req.method === 'GET' && !parts.length) return send(res, 200, publicOnlyCatalog());
     if (req.method === 'GET' && parts[0] === 'catalog') return await handleCatalog(req, res);
+    if (req.method === 'GET' && parts[0] === 'reverse') return await handleReverse(req, res, url);
+    if (req.method === 'GET' && parts[0] === 'districts') return await handleDistricts(req, res, url);
     if (req.method === 'GET' && parts[0] === 'cities' && parts[1]) return await handleCity(req, res, parts[1]);
     if (req.method === 'GET' && parts[0] === 'checkins' && !parts[1]) return await handleListCheckins(req, res, url);
     if (req.method === 'GET' && parts[0] === 'checkins' && parts[1]) return await handleGetCheckin(req, res, parts[1]);

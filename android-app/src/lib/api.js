@@ -227,6 +227,10 @@ export const api = {
 
   map: {
     catalog: () => request('/api/map/catalog'),
+    reverse: (latitude, longitude) =>
+      request(`/api/map/reverse${query({ lat: latitude, lng: longitude })}`, { timeout: 12_000 }),
+    districts: (adcode) =>
+      request(`/api/map/districts${query({ adcode })}`, { timeout: 12_000 }),
     city: (id) => request(`/api/map/cities/${encodeURIComponent(id)}`),
     checkins: ({ cityId = '', userId = '', bbox = '', limit = 200 } = {}) =>
       request(`/api/map/checkins${query({ cityId, userId, bbox, limit })}`),

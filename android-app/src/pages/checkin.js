@@ -15,7 +15,12 @@ import {
   toast
 } from '../lib/ui.js';
 import { TASTES } from '../data/taxonomy.js';
-import { formatAccuracy, getCurrentPosition, nearestCity } from '../lib/location.js';
+import {
+  findCatalogCity,
+  formatAccuracy,
+  getCurrentPosition,
+  reverseGeocode
+} from '../lib/location.js';
 
 function newClientId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID().replace(/-/g, '');
@@ -466,15 +471,21 @@ export default {
     async function useGps() {
       const approved = await openConfirm({
         title: '使用本次位置？',
-        message: '只在前台获取一次，用于找最近城市。不会后台追踪，也不会自动把精确坐标公开。',
+        message:
+          '只在前台获取一次，用设备 GPS 解析省、市、区县，不会用 IP 猜城市。不会后台追踪，也不会自动把精确坐标公开。',
         confirmText: '允许本次定位'
       });
       if (!approved) return;
       try {
         const pos = await getCurrentPosition();
-        const nearest = nearestCity(state.catalog?.cities || [], pos.latitude, pos.longitude);
-        if (!nearest) throw new Error('附近没有可用城市，请手动选择');
-        state.cityId = nearest.city.id;
+        const address = await reverseGeocode(pos.latitude, pos.longitude);
+        const city = findCatalogCity(state.catalog?.cities || [], address);
+        if (!city) {
+          throw new Error(
+            `当前位置解析为${[address.city, address.district].filter(Boolean).join('·') || '未知城市'}，站内暂未收录该城市，请手动选择实际吃饭城市`
+          );
+        }
+        state.cityId = city.id;
         state.location = {
           latitude: pos.latitude,
           longitude: pos.longitude,
@@ -483,9 +494,13 @@ export default {
           precision: 'city'
         };
         const citySelect = qs('[data-city-select]', root);
-        if (citySelect) citySelect.value = nearest.city.id;
+        if (citySelect) citySelect.value = city.id;
         renderLocation();
-        toast(`定位到${nearest.city.name}附近；默认按城市展示`, 'success', 3200);
+        toast(
+          `已定位到${[address.city, address.district, address.street].filter(Boolean).join('·')}；默认按城市展示`,
+          'success',
+          3600
+        );
       } catch (error) {
         toast(error?.message || '定位失败，请手动选择城市', 'err', 3800);
       }

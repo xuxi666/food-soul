@@ -22,13 +22,40 @@ import {
   MAP_TASTE_COLORS,
   colorForCategory
 } from '../data/map-taxonomy.js';
-import { formatDistance, getCurrentPosition, nearestCity } from '../lib/location.js';
+import {
+  findCatalogCity,
+  formatAccuracy,
+  getCurrentPosition,
+  reverseGeocode
+} from '../lib/location.js';
 
 const LEVEL_TEXT = {
   national: '全国视角',
-  regional: '区域视角',
-  city: '城市视角'
+  regional: '省级 · 城市视角',
+  city: '城市 · 街区视角',
+  street: '街区视角'
 };
+const MAP_VIEW_KEY = 'foodsoul.map.view.v2';
+
+function readSavedView() {
+  try {
+    const raw = sessionStorage.getItem(MAP_VIEW_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw);
+    if (!Number.isFinite(value?.zoom) || !Number.isFinite(value?.lon) || !Number.isFinite(value?.lat)) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedView(value) {
+  try {
+    sessionStorage.setItem(MAP_VIEW_KEY, JSON.stringify(value));
+  } catch {
+    /* 隐私模式禁用 sessionStorage 时不影响地图 */
+  }
+}
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -92,6 +119,7 @@ export default {
             <small>加载省级边界与菜品分布</small>
           </div>
           <div class="map-level-badge" data-map-level>全国视角</div>
+          <div class="map-location-card" data-map-location-card hidden></div>
           <div class="map-controls" data-map-controls>
             <button type="button" data-map-zoom="in" aria-label="放大地图">${icon('plus')}</button>
             <button type="button" data-map-zoom="out" aria-label="缩小地图">${icon('minus')}</button>
@@ -121,6 +149,7 @@ export default {
     const chips = qs('[data-map-chips]', root);
     const legend = qs('[data-map-legend]', root);
     const levelBadge = qs('[data-map-level]', root);
+    const locationCard = qs('[data-map-location-card]', root);
     const dataNote = qs('[data-map-data-note]', root);
 
     const state = {
@@ -135,6 +164,8 @@ export default {
       searchOpen: false,
       nearbyBusy: false,
       cardFrame: 0,
+      location: null,
+      adminCities: null,
       user: currentUser(),
       query: ctx.query || {}
     };
@@ -176,6 +207,7 @@ export default {
           map?.setMode(state.mode, state.activeId);
           renderChips();
           renderLegend();
+          persistView();
           if (state.activeId) {
             const c = categoryColor(state.mode, state.activeId);
             const name = categoryName(state.mode, state.activeId);
@@ -221,6 +253,7 @@ export default {
       map?.setMode(state.mode, '');
       renderChips();
       renderLegend();
+      persistView();
     }
 
     function scheduleCards() {
@@ -253,85 +286,9 @@ export default {
     }
 
     function renderCards() {
+      // 菜品图片标记已由地图引擎原生渲染并参与聚合；这里不再重复画四张悬浮卡，
+      // 避免旧卡片遮住真实瓦片、道路和城市标记。
       cardLayer.replaceChildren();
-      const city = state.selectedCity;
-      if (!city || state.view.level === 'national') return;
-      const dishes = cardsForCity();
-      if (!dishes.length) return;
-      const anchor = map?.screenOf(city.coord[0], city.coord[1]);
-      if (!anchor) return;
-      const stageRect = stage.getBoundingClientRect();
-      const cityPoint = { x: anchor.x, y: anchor.y };
-      const cardW = 132;
-      const cardH = 102;
-      const offsets = [
-        [0, -124],
-        [150, -76],
-        [-150, -76],
-        [150, 58],
-        [-150, 58],
-        [0, 92]
-      ];
-      const placed = [];
-      const lines = [];
-      const cardNodes = [];
-      for (let index = 0; index < Math.min(dishes.length, 4); index += 1) {
-        const dish = dishes[index];
-        let chosen = null;
-        for (const [dx, dy] of offsets) {
-          const left = clamp(cityPoint.x + dx - cardW / 2, 8, stageRect.width - cardW - 8);
-          const top = clamp(cityPoint.y + dy - cardH / 2, 54, stageRect.height - cardH - 12);
-          const rect = { left, top, right: left + cardW, bottom: top + cardH };
-          if (!placed.some((p) => overlaps(p, rect))) {
-            chosen = rect;
-            break;
-          }
-        }
-        if (!chosen) continue;
-        placed.push(chosen);
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.className = 'map-dish-card';
-        card.style.left = `${chosen.left}px`;
-        card.style.top = `${chosen.top}px`;
-        card.dataset.dishId = dish.id;
-        card.innerHTML = `
-          <span class="map-dish-card__img">${image(dish.image, dish.name, { name: dish.name, className: 'map-dish-card__image' })}</span>
-          <span class="map-dish-card__body">
-            <strong>${dish.name}</strong>
-            <small>${dish.cuisineName || ''}${dish.cityName ? ` · ${dish.cityName}` : ''}</small>
-          </span>
-        `;
-        card.addEventListener('click', (event) => {
-          event.stopPropagation();
-          ctx.navigate(`/dishes/${encodeURIComponent(dish.id)}`);
-        });
-        cardLayer.append(card);
-        cardNodes.push(card);
-        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-        line.setAttribute('x1', cityPoint.x);
-        line.setAttribute('y1', cityPoint.y);
-        line.setAttribute('x2', chosen.left + cardW / 2);
-        line.setAttribute('y2', chosen.top + cardH / 2);
-        line.setAttribute('class', 'map-card-line');
-        lines.push(line);
-      }
-      if (lines.length) {
-        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.classList.add('map-card-lines');
-        svg.setAttribute('width', '100%');
-        svg.setAttribute('height', '100%');
-        lines.forEach((line) => svg.append(line));
-        cardLayer.prepend(svg);
-      }
-      if (dishes.length > cardNodes.length) {
-        const more = document.createElement('span');
-        more.className = 'map-card-more';
-        more.textContent = `还有 ${dishes.length - cardNodes.length} 道`;
-        more.style.left = `${Math.min(stageRect.width - 76, cityPoint.x + 18)}px`;
-        more.style.top = `${Math.max(54, cityPoint.y - 138)}px`;
-        cardLayer.append(more);
-      }
     }
 
     function renderCheckinPins() {
@@ -343,7 +300,7 @@ export default {
         if (!item?.id || seen.has(item.id)) continue;
         seen.add(item.id);
         if (!Number.isFinite(item.mapLat) || !Number.isFinite(item.mapLng)) continue;
-        if (state.view.zoom < 1.9 && item.author?.id !== user?.id) continue;
+        if (state.view.zoom < 7.4 && item.author?.id !== user?.id) continue;
         const p = map?.screenOf(item.mapLng, item.mapLat);
         if (!p || p.x < 10 || p.y < 10 || p.x > stage.clientWidth - 10 || p.y > stage.clientHeight - 10) continue;
         const pin = document.createElement('button');
@@ -374,7 +331,7 @@ export default {
       state.cityDetail = null;
       // 先把视图推到城市级，避免 setSelectedCity 在旧 zoom 下触发“全国视角”
       // 把刚选中的城市清空。
-      if (focus) map?.focusCity(city.id, Math.max(3.75, map.view.zoom));
+      if (focus) map?.focusCity(city.id, Math.max(10.5, map?.view?.zoom || 10.5));
       else map?.setSelectedCity(city.id);
       if (open) {
         panel.hidden = false;
@@ -443,10 +400,10 @@ export default {
               </div>
             `
           : html`<p class="map-city-panel__empty">还没有公开打卡。你可以成为第一个在这里留下味觉记忆的人。</p>`}
-        <p class="map-city-panel__source">${dishes[0]?.placeNote || '城市归属按传统发源地/公认代表城市整理；不是官方认定。'}</p>
+        <p class="map-city-panel__source">${city.note || dishes[0]?.placeNote || '城市归属按传统发源地/公认代表城市整理；不是官方认定。'}</p>
       `;
       qs('[data-map-city-close]', panel)?.addEventListener('click', closeCityPanel);
-      qs('[data-map-city-focus]', panel)?.addEventListener('click', () => map?.focusCity(city.id, 4.5));
+      qs('[data-map-city-focus]', panel)?.addEventListener('click', () => map?.focusCity(city.id, 11));
       scheduleCards();
     }
 
@@ -468,7 +425,8 @@ export default {
           content: html`
             <div class="map-about">
               <p>${meta.mappingRule}</p>
-              <p>城市坐标是城市中心附近，用于地图锚点，不是餐厅位置，也不是你的精确位置。</p>
+              <p>${meta.cityCoordNote || '城市坐标是城市中心附近，用于地图锚点，不是餐厅位置。'}</p>
+              <p>${meta.reverseGeoNote || ''}</p>
               <p>${meta.geoLicenseNote}</p>
               <p class="map-about__muted">未进入地图的 ${meta.unmappedDishTotal} 道菜：${meta.unmappedDishes.map((d) => d.name).join('、') || '无'}。</p>
             </div>
@@ -477,10 +435,24 @@ export default {
       });
     }
 
+    function persistView() {
+      const view = map?.view;
+      if (!view || !Number.isFinite(view.lon) || !Number.isFinite(view.lat) || !Number.isFinite(view.zoom)) return;
+      writeSavedView({
+        lon: view.lon,
+        lat: view.lat,
+        zoom: view.zoom,
+        selectedCityId: view.selectedCityId || state.selectedCity?.id || '',
+        mode: state.mode,
+        activeId: state.activeId
+      });
+    }
+
     function updateLevel(view) {
       state.view = view;
       levelBadge.textContent = LEVEL_TEXT[view.level] || '全国视角';
       levelBadge.dataset.level = view.level;
+      persistView();
       if (view.level === 'national') {
         closeCityPanel();
         state.selectedCity = null;
@@ -511,6 +483,8 @@ export default {
             toast(`${name} · 正在展开`, 'info', 1200);
           },
           onCity: (cityId) => selectCity(cityId),
+          onDish: (dishId, dish) => openDishPreview(dishId, dish),
+          onCluster: (dishes) => openDishCluster(dishes),
           onView: updateLevel,
           colorForCategory
         });
@@ -521,11 +495,27 @@ export default {
         map.resize();
         map.setCatalog(catalog);
         qs('[data-map-loading]', stage)?.remove();
+        const saved = readSavedView();
+        if (saved) {
+          state.mode = saved.mode === 'taste' ? 'taste' : 'cuisine';
+          state.activeId = saved.activeId || '';
+          state.selectedCity = catalog.cities.find((city) => city.id === saved.selectedCityId) || null;
+          qsa('[data-map-mode]', root).forEach((button) => {
+            button.classList.toggle('is-active', button.dataset.mapMode === state.mode);
+          });
+          map.setMode(state.mode, state.activeId);
+          map.restoreView(saved.lon, saved.lat, saved.zoom);
+          if (state.selectedCity) {
+            map.setSelectedCity(state.selectedCity.id);
+            void selectCity(state.selectedCity.id, { focus: false, open: true });
+          }
+        } else {
+          map.reset();
+        }
         renderChips();
         renderLegend();
         renderDataNote();
-        map.reset();
-        updateLevel({ zoom: map.view.zoom, level: 'national', selectedCityId: '' });
+        updateLevel(map.view);
 
         const query = state.query || {};
         if (query.city) {
@@ -537,7 +527,7 @@ export default {
             const { checkin } = await api.map.checkin(query.checkin);
             if (checkin?.cityId) {
               await selectCity(checkin.cityId, { focus: true, open: true });
-              map.focusCity(checkin.cityId, 5);
+              map.focusCity(checkin.cityId, 11);
             }
           } catch {
             /* 打卡不存在时保留地图 */
@@ -567,6 +557,239 @@ export default {
       } catch {
         /* 打卡图层失败不影响地图浏览；用户仍可搜索与查看菜品 */
       }
+    }
+
+    function openDishPreview(dishId, dish = null) {
+      const item = dish || state.catalog?.dishes?.find((entry) => entry.id === dishId);
+      if (!item) return;
+      const tastes = (item.tasteNames || []).slice(0, 3).join(' · ');
+      const sheet = openSheet({
+        title: item.name,
+        sub: `${item.cityName || '地域代表'} · ${item.cuisineName || '中国菜'}`,
+        content: html`
+          <div class="map-dish-preview">
+            ${image(item.image, item.name, { name: item.name, className: 'map-dish-preview__img' })}
+            <div class="map-dish-preview__body">
+              <p class="map-dish-preview__badge">地域代表菜品 · 不是餐厅坐标</p>
+              <p>${item.placeNote || '地图位置取城市/地区中心，仅代表这道菜的传统归属，不代表某一家餐厅。'}</p>
+              ${tastes ? html`<p class="map-dish-preview__tastes">${tastes}</p>` : ''}
+              <div class="sheet-actions">
+                <button class="btn btn--primary" type="button" data-dish-detail="${item.id}">查看菜品详情</button>
+                <button class="btn btn--ghost" type="button" data-sheet-close>继续看地图</button>
+              </div>
+            </div>
+          </div>
+        `,
+        onMount: (sheetRoot, close) => {
+          qs('[data-dish-detail]', sheetRoot)?.addEventListener('click', () => {
+            close();
+            ctx.navigate(`/dishes/${encodeURIComponent(item.id)}`);
+          });
+        }
+      });
+      void sheet;
+    }
+
+    function openDishCluster(dishes) {
+      if (!Array.isArray(dishes) || !dishes.length) return;
+      const cityName = dishes[0]?.cityName || '这座城';
+      const sheet = openSheet({
+        title: `${cityName} · ${dishes.length} 道地域代表菜`,
+        sub: '同一城市的多道菜叠在一起，点开选择',
+        content: html`
+          <p class="map-about__muted">这些位置是城市/地区中心锚点，不是餐厅位置。</p>
+          <div class="map-dish-list">
+            ${dishes.map(
+              (dish) => html`
+                <button type="button" class="map-dish-list__item" data-cluster-dish="${dish.id}">
+                  ${image(dish.image, dish.name, { name: dish.name, className: 'map-dish-list__img' })}
+                  <span><strong>${dish.name}</strong><small>${dish.cuisineName || ''}${(dish.tasteNames || []).length ? ` · ${(dish.tasteNames || []).slice(0, 2).join(' · ')}` : ''}</small></span>
+                  ${icon('chevronRight')}
+                </button>
+              `
+            )}
+          </div>
+        `,
+        onMount: (sheetRoot, close) => {
+          qsa('[data-cluster-dish]', sheetRoot).forEach((button) => {
+            button.addEventListener('click', () => {
+              const dish = dishes.find((entry) => entry.id === button.dataset.clusterDish);
+              close();
+              if (dish) openDishPreview(dish.id, dish);
+            });
+          });
+        }
+      });
+      void sheet;
+    }
+
+    function locationTitle(location) {
+      if (!location) return '位置未确认';
+      return [location.city, location.district].filter(Boolean).join(' · ') || '当前位置';
+    }
+
+    function renderLocationCard() {
+      const location = state.location;
+      if (!locationCard) return;
+      if (!location) {
+        locationCard.hidden = true;
+        locationCard.innerHTML = '';
+        return;
+      }
+      locationCard.hidden = false;
+      locationCard.classList.toggle('is-error', Boolean(location.error));
+      locationCard.innerHTML = html`
+        <div class="map-location-card__top">
+          <span>${location.error ? '位置没有确认' : location.manual ? '手动选择的位置' : '当前位置'}</span>
+          <button type="button" class="map-location-card__close" data-location-close aria-label="收起位置卡片">${icon('close')}</button>
+        </div>
+        <strong>${locationTitle(location)}</strong>
+        <p>${location.error || location.displayName || location.street || [location.province, location.city, location.district].filter(Boolean).join(' · ')}</p>
+        <small>${location.accuracy
+          ? `定位精度 ${formatAccuracy(location.accuracy)} · ${
+              location.error
+                ? location.city
+                  ? '地址不完整，请手动补区县'
+                  : '位置已取到，但地址服务未返回省市区，请手动选择'
+                : location.degraded
+                  ? '地址服务只返回了城市，请手动补区县'
+                  : '由设备 GPS 逆地理得到'
+            }`
+          : location.manual
+            ? '未使用 GPS，不会显示当前位置圆点'
+            : ''}</small>
+        <div class="map-location-card__actions">
+          ${location.latitude != null ? html`<button type="button" data-location-focus>${icon('mapPin')} 回到我的位置</button>` : ''}
+          <button type="button" data-location-pick>${icon('search')} 换城市/区县</button>
+        </div>
+      `;
+      qs('[data-location-close]', locationCard)?.addEventListener('click', () => {
+        state.location = null;
+        renderLocationCard();
+      });
+      qs('[data-location-focus]', locationCard)?.addEventListener('click', () => {
+        if (state.location?.latitude != null) {
+          map?.focusUser(state.location.latitude, state.location.longitude, 13);
+        }
+      });
+      qs('[data-location-pick]', locationCard)?.addEventListener('click', () => openRegionPicker());
+    }
+
+    async function ensureAdminCities() {
+      if (state.adminCities) return state.adminCities;
+      const res = await fetch('/map/china-cities.json', { cache: 'force-cache' });
+      if (!res.ok) throw new Error('城市行政区数据加载失败');
+      const geo = await res.json();
+      state.adminCities = (geo.features || [])
+        .map((feature) => {
+          const props = feature.properties || {};
+          return {
+            adcode: String(props.adcode || ''),
+            name: String(props.name || ''),
+            provinceName: String(props.provinceName || ''),
+            center: Array.isArray(props.center) ? props.center : null
+          };
+        })
+        .filter((city) => city.adcode && city.name && city.center)
+        .sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'));
+      return state.adminCities;
+    }
+
+    async function openRegionPicker() {
+      closeSheet();
+      const sheet = openSheet({
+        title: '手动选择位置',
+        sub: '定位被拒绝、失败或地址不准确时，可以按省 → 市 → 区县手动选择',
+        content: html`
+          <div class="map-region-picker">
+            <p class="map-region-picker__loading" data-region-loading>正在加载全国城市…</p>
+            <label class="field"><span>省份</span><select data-region-province disabled><option value="">先选省份</option></select></label>
+            <label class="field"><span>城市</span><select data-region-city disabled><option value="">先选省份</option></select></label>
+            <label class="field"><span>区县（可选）</span><select data-region-district disabled><option value="">先选城市</option></select></label>
+            <div class="sheet-actions">
+              <button class="btn btn--primary" type="button" data-region-confirm disabled>定位到这座城市</button>
+              <button class="btn btn--ghost" type="button" data-sheet-close>取消</button>
+            </div>
+          </div>
+        `,
+        onMount: async (sheetRoot, close) => {
+          const loading = qs('[data-region-loading]', sheetRoot);
+          const provinceSelect = qs('[data-region-province]', sheetRoot);
+          const citySelect = qs('[data-region-city]', sheetRoot);
+          const districtSelect = qs('[data-region-district]', sheetRoot);
+          const confirm = qs('[data-region-confirm]', sheetRoot);
+          try {
+            const cities = await ensureAdminCities();
+            const provinces = [...new Set(cities.map((city) => city.provinceName).filter(Boolean))].sort((a, b) =>
+              a.localeCompare(b, 'zh-Hans-CN')
+            );
+            provinceSelect.innerHTML = ['<option value="">选择省份</option>']
+              .concat(provinces.map((name) => `<option value="${name}">${name}</option>`))
+              .join('');
+            provinceSelect.disabled = false;
+            loading.hidden = true;
+            const fillCities = () => {
+              const province = provinceSelect.value;
+              const list = cities.filter((city) => city.provinceName === province);
+              citySelect.innerHTML = ['<option value="">选择城市</option>']
+                .concat(list.map((city) => `<option value="${city.adcode}">${city.name}${city.adcode.slice(-2) === '00' ? '' : ''}</option>`))
+                .join('');
+              citySelect.disabled = !province;
+              districtSelect.innerHTML = '<option value="">先选城市</option>';
+              districtSelect.disabled = true;
+              confirm.disabled = true;
+            };
+            const fillDistricts = async () => {
+              const city = cities.find((entry) => entry.adcode === citySelect.value);
+              if (!city) return;
+              districtSelect.innerHTML = '<option value="">区县加载中…</option>';
+              districtSelect.disabled = true;
+              confirm.disabled = true;
+              try {
+                const geo = await api.map.districts(city.adcode);
+                const list = (geo.features || [])
+                  .map((feature) => String(feature.properties?.name || ''))
+                  .filter(Boolean);
+                districtSelect.innerHTML = ['<option value="">不指定区县</option>']
+                  .concat(list.map((name) => `<option value="${name}">${name}</option>`))
+                  .join('');
+                districtSelect.disabled = false;
+              } catch {
+                districtSelect.innerHTML = '<option value="">区县数据暂不可用</option>';
+                districtSelect.disabled = true;
+              }
+              confirm.disabled = false;
+            };
+            provinceSelect.addEventListener('change', fillCities);
+            citySelect.addEventListener('change', () => void fillDistricts());
+            confirm.addEventListener('click', () => {
+              const city = cities.find((entry) => entry.adcode === citySelect.value);
+              if (!city) return;
+              close();
+              const catalogCity = findCatalogCity(state.catalog?.cities || [], {
+                city: city.name,
+                cityAdcode: city.adcode
+              });
+              if (catalogCity) selectCity(catalogCity.id, { focus: true, open: true });
+              else map?.focusAdminCity(city.adcode, city.center, 11);
+              state.location = {
+                manual: true,
+                province: city.provinceName,
+                city: city.name,
+                district: districtSelect.value || '',
+                districtAdcode: '',
+                displayName: [city.provinceName, city.name, districtSelect.value].filter(Boolean).join(' · '),
+                error: ''
+              };
+              renderLocationCard();
+              toast(`已手动定位到${city.name}`, 'success', 2400);
+            });
+          } catch (error) {
+            loading.textContent = error?.message || '城市数据加载失败，请稍后重试';
+          }
+        }
+      });
+      void sheet;
     }
 
     function openSearch() {
@@ -682,7 +905,7 @@ export default {
       `;
       qs('[data-map-search-close]', searchPanel)?.addEventListener('click', closeSearch);
       qs('[data-map-nearby]', searchPanel)?.addEventListener('click', requestNearby);
-      qs('[data-map-pick-city]', searchPanel)?.addEventListener('click', openCityPicker);
+      qs('[data-map-pick-city]', searchPanel)?.addEventListener('click', openRegionPicker);
       bindSearchResults();
     }
 
@@ -741,33 +964,81 @@ export default {
       if (state.nearbyBusy) return;
       const approved = await openConfirm({
         title: '只使用这一次位置？',
-        message: '定位只用于找最近城市和附近菜品，不会后台追踪，也不会自动公开你的精确位置。拒绝后仍可手动选城市。',
+        message:
+          '定位只用于这一次把地图移到你的真实位置，并解析省、市、区县、街道。不会后台追踪，也不会自动公开精确位置。拒绝后仍可手动选择省、市、区县。',
         confirmText: '允许本次定位'
       });
       if (!approved) return;
       state.nearbyBusy = true;
       const button = qs('[data-map-nearby]', searchPanel);
       if (button) button.disabled = true;
+      let pos = null;
       try {
-        const pos = await getCurrentPosition();
-        const nearest = nearestCity(state.catalog?.cities || [], pos.latitude, pos.longitude);
-        if (!nearest) throw new Error('附近没有可用城市');
-        map?.setUserLocation(pos.latitude, pos.longitude);
+        pos = await getCurrentPosition();
+        let address;
+        try {
+          address = await reverseGeocode(pos.latitude, pos.longitude);
+        } catch (reverseError) {
+          state.location = {
+            error: reverseError?.message || '逆地理服务暂时不可用',
+            latitude: pos.latitude,
+            longitude: pos.longitude,
+            accuracy: pos.accuracy,
+            degraded: true
+          };
+          map?.setUserLocation(pos.latitude, pos.longitude, pos.accuracy, '当前位置（地址待确认）');
+          map?.focusUser(pos.latitude, pos.longitude, 13);
+          renderLocationCard();
+          throw reverseError;
+        }
+        state.location = {
+          ...address,
+          latitude: pos.latitude,
+          longitude: pos.longitude,
+          accuracy: pos.accuracy
+        };
+        map?.setUserLocation(
+          pos.latitude,
+          pos.longitude,
+          pos.accuracy,
+          address.city ? `${address.city}${address.district ? ` · ${address.district}` : ''}` : '当前位置'
+        );
+        map?.focusUser(pos.latitude, pos.longitude, 13);
         closeSearch();
-        await selectCity(nearest.city.id, { focus: true, open: true });
-        toast(`定位到${nearest.city.name}附近 · ${formatDistance(nearest.distance)}`, 'success', 3000);
+        const city = findCatalogCity(state.catalog?.cities || [], address);
+        if (city && city.dishCount > 0) {
+          await selectCity(city.id, { focus: false, open: true });
+          // 城市面板打开后再回到设备真实坐标，而不是城市中心锚点。
+          map?.focusUser(pos.latitude, pos.longitude, 13);
+        } else {
+          closeCityPanel();
+          state.selectedCity = null;
+          map?.setSelectedCity('');
+        }
+        renderLocationCard();
+        toast(`已定位到 ${locationTitle(state.location)}`, 'success', 3200);
       } catch (error) {
         const raw = String(error?.message || '');
         const text =
           error?.code === 1 || /denied|permission/i.test(raw)
-            ? '定位权限被拒绝，请手动选择城市'
+            ? '定位权限被拒绝，请手动选择省、市、区县'
             : error?.code === 3 || /timeout|超时/i.test(raw)
-              ? '定位超时，请重试或手动选择城市'
-              : '定位失败，请手动选择城市';
-        toast(text, 'error', 3600);
-        openCityPicker();
+              ? '定位超时，请重试或手动选择位置'
+              : /逆地理|解析|地址/.test(raw)
+                ? `位置已取到，但${raw}；可以手动选择区县`
+                : '定位失败，请手动选择省、市、区县';
+        if (!pos) {
+          map?.clearUserLocation();
+          state.location = { error: text, degraded: true };
+        } else if (!state.location?.error) {
+          state.location = { ...state.location, error: text };
+        }
+        renderLocationCard();
+        toast(text, 'error', 4200);
+        void openRegionPicker();
       } finally {
         state.nearbyBusy = false;
+        if (button) button.disabled = false;
       }
     }
 
@@ -839,6 +1110,7 @@ export default {
         void refreshCheckins();
       },
       onLeave() {
+        persistView();
         closeSheet();
       }
     };
