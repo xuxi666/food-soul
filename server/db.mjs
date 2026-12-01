@@ -267,6 +267,11 @@ export function findUserById(id) {
   return db.prepare('SELECT * FROM users WHERE id = ?').get(String(id || '')) || null;
 }
 
+export function updateUserName(id, name) {
+  db.prepare('UPDATE users SET name = ? WHERE id = ?').run(String(name || ''), String(id || ''));
+  return findUserById(id);
+}
+
 /* ---------------- sessions ---------------- */
 
 export function createSession({ tokenHash, userId, expiresAt }) {

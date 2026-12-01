@@ -1,15 +1,34 @@
 import { openAuthSheet } from '../components/auth.js';
 import { POST_KINDS } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
-import { currentUser } from '../lib/store.js';
+import { clearRecipeShareDraft, currentUser, getRecipeShareDraft } from '../lib/store.js';
 import { compressImage, html, icon, image, pageHeader, qs, toast } from '../lib/ui.js';
 import { navigate } from '../router.js';
 
 export default {
   title: '发布 · 食有灵',
-  tab: 'discover',
+  tab: 'community',
   mount(root, ctx) {
-    const state = { kind: POST_KINDS[0], images: [], busy: false };
+    const shared = ctx.query.share === 'kitchen' ? getRecipeShareDraft() : null;
+    const sharedRecipe = shared?.recipe || null;
+    const recipeText = (recipe) => {
+      if (!recipe) return '';
+      const ingredients = (recipe.ingredients || [])
+        .map((item) => `${item.name}${item.amount ? ` ${item.amount}${item.unit || ''}` : ''}`)
+        .join('、');
+      const steps = (recipe.steps || [])
+        .map((step, index) => `${index + 1}. ${step.action || ''}${step.minutes ? `（${step.minutes} 分钟）` : ''}`)
+        .join('\n');
+      return [recipe.intro, ingredients ? `食材：${ingredients}` : '', steps].filter(Boolean).join('\n\n').slice(0, 800);
+    };
+    const state = {
+      kind: sharedRecipe ? '菜谱分享' : POST_KINDS[0],
+      images: [],
+      busy: false,
+      shareRecipe: sharedRecipe,
+      title: sharedRecipe?.title || '',
+      content: recipeText(sharedRecipe)
+    };
 
     const draw = () => {
       const user = currentUser();
@@ -22,8 +41,21 @@ export default {
               <div class="compose__kind">
                 ${POST_KINDS.map((kind) => html`<button class="chip ${state.kind === kind ? 'is-on' : ''}" type="button" data-kind="${kind}">${kind}</button>`)}
               </div>
-              <label class="field"><span class="field__label">标题 <span class="field__hint">可选</span></span><input class="input" name="title" maxlength="60" placeholder="给这段内容一个标题" /></label>
-              <label class="field"><span class="field__label">正文</span><textarea class="textarea textarea--tall" name="content" maxlength="800" rows="7" placeholder="这道菜怎么做的？哪里好吃？或者你想问什么…" required></textarea></label>
+              ${state.shareRecipe
+                ? html`<section class="share-recipe">
+                    <span class="eyebrow">FROM AI KITCHEN</span>
+                    <h3>${state.shareRecipe.title || 'AI 原创菜'}</h3>
+                    <p>${state.shareRecipe.intro || '这道菜从 AI 厨房带来，食材与步骤会随帖子一起发布。'}</p>
+                    <div class="share-recipe__facts">
+                      <span>${icon('leaf')} ${(state.shareRecipe.ingredients || []).length} 种食材</span>
+                      <span>${icon('book')} ${(state.shareRecipe.steps || []).length} 个步骤</span>
+                      ${state.shareRecipe.minutes ? html`<span>${icon('clock')} 约 ${state.shareRecipe.minutes} 分钟</span>` : ''}
+                    </div>
+                    <p class="share-recipe__hint">${icon('info')} 没有自动配图，可在下面补一张成品图；菜谱结构不会因为换设备或清空输入而丢失。</p>
+                  </section>`
+                : ''}
+              <label class="field"><span class="field__label">标题 <span class="field__hint">可选</span></span><input class="input" name="title" maxlength="60" placeholder="给这段内容一个标题" value="${state.title}" data-compose-title /></label>
+              <label class="field"><span class="field__label">正文</span><textarea class="textarea textarea--tall" name="content" maxlength="800" rows="7" placeholder="这道菜怎么做的？哪里好吃？或者你想问什么…" required data-compose-content>${state.content}</textarea></label>
               <div class="field">
                 <span class="field__label">图片 <span class="field__hint">最多 3 张，每张不超过 3MB</span></span>
                 <div class="compose__images" data-images></div>
@@ -48,6 +80,12 @@ export default {
         });
       });
       paintImages();
+      qs('[data-compose-title]', root)?.addEventListener('input', (event) => {
+        state.title = event.target.value;
+      });
+      qs('[data-compose-content]', root)?.addEventListener('input', (event) => {
+        state.content = event.target.value;
+      });
       qs('[data-files]', root)?.addEventListener('change', addFiles);
       qs('[data-compose]', root)?.addEventListener('submit', submit);
     };
@@ -110,6 +148,8 @@ export default {
         openAuthSheet({ message: '登录后即可发布。' });
         return;
       }
+      state.title = title;
+      state.content = content;
       state.busy = true;
       draw();
       const formNow = qs('[data-compose]', root);
@@ -121,9 +161,11 @@ export default {
           title,
           content,
           images: state.images,
-          ...(ctx.query.dishId ? { dishId: ctx.query.dishId } : {})
+          ...(ctx.query.dishId ? { dishId: ctx.query.dishId } : {}),
+          ...(state.shareRecipe ? { recipe: state.shareRecipe } : {})
         });
         const created = res.post;
+        if (state.shareRecipe) clearRecipeShareDraft();
         toast('已发布', 'ok');
         if (created?.id) navigate(`/community/${encodeURIComponent(created.id)}`);
         else navigate('/community');

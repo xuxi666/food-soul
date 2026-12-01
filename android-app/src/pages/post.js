@@ -1,7 +1,7 @@
 import { openAuthSheet } from '../components/auth.js';
 import { CUISINE_BY_ID, TASTE_BY_ID } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
-import { currentUser } from '../lib/store.js';
+import { currentUser, isPostFavorite, recordInteraction } from '../lib/store.js';
 import { avatar, formatTime, html, icon, image, openConfirm, pageHeader, qs, toast } from '../lib/ui.js';
 
 function commentHtml(comment, replies = []) {
@@ -17,7 +17,7 @@ function commentHtml(comment, replies = []) {
 
 export default {
   title: '',
-  tab: 'discover',
+  tab: 'community',
   async mount(root, ctx) {
     const state = { post: null, loading: true, error: '', replyTo: null, busy: false };
     root.innerHTML = html`
@@ -56,6 +56,7 @@ export default {
       const user = currentUser();
       const liked = user && Array.isArray(post.likedBy) ? post.likedBy.includes(user.id) : false;
       const images = (Array.isArray(post.images) && post.images.length ? post.images : post.image ? [post.image] : []).slice(0, 3);
+      const remember = (type, label) => recordInteraction({ id: post.id, title: post.title || String(post.content || '').slice(0, 40), type, label });
       if (ctx.isCurrent?.() !== false) document.title = `${post.title || post.content?.slice(0, 16) || '帖子'} · 食有灵`;
 
       root.innerHTML = html`
@@ -77,10 +78,25 @@ export default {
               </div>`
             : ''}
           ${post.recipe
-            ? html`<section class="post-detail__recipe"><h3>${post.recipe.dish_name || '附带菜谱'}</h3><p>${post.recipe.intro || ''}</p><ol>${(post.recipe.steps || []).map((step) => html`<li>${step.action || step.title || step.description || ''}</li>`)}</ol></section>`
+            ? html`<section class="post-detail__recipe">
+                <span class="eyebrow">RECIPE</span>
+                <h3>${post.recipe.title || post.recipe.dish_name || '附带菜谱'}</h3>
+                <p>${post.recipe.intro || ''}</p>
+                <div class="post-detail__recipe-meta">
+                  ${post.recipe.cuisine ? html`<span>${icon('mapPin')} ${post.recipe.cuisine}</span>` : ''}
+                  ${post.recipe.minutes ? html`<span>${icon('clock')} 约 ${post.recipe.minutes} 分钟</span>` : ''}
+                  ${post.recipe.difficulty ? html`<span>${icon('flame')} ${post.recipe.difficulty === 'easy' ? '简单' : post.recipe.difficulty === 'hard' ? '进阶' : '中等'}</span>` : ''}
+                </div>
+                ${(post.recipe.ingredients || []).length
+                  ? html`<h4>食材</h4><ul class="post-recipe-ingredients">${post.recipe.ingredients.map((item) => html`<li><span>${item.name}</span><b>${item.amount ? `${item.amount}${item.unit || ''}` : ''}</b></li>`)}</ul>`
+                  : ''}
+                <h4>步骤</h4>
+                <ol class="post-recipe-steps">${(post.recipe.steps || []).map((step) => html`<li><span>${step.action || step.title || step.description || ''}</span>${step.minutes ? html`<em>${step.minutes} 分钟</em>` : ''}</li>`)}</ol>
+              </section>`
             : ''}
           <footer class="post-detail__actions">
             <button type="button" data-like class="${liked ? 'is-on' : ''}">${icon(liked ? 'heartFill' : 'heart')} ${Number(post.likes) || 0}</button>
+            <button type="button" data-post-fav="${post.id}" data-post-title="${post.title || ''}" data-post-excerpt="${String(post.content || '').slice(0, 120)}" data-post-image="${post.image || post.images?.[0] || ''}" data-post-author="${post.author?.name || '食客'}" data-post-created="${post.createdAt || Date.now()}" class="${isPostFavorite(post.id) ? 'is-on' : ''}" aria-pressed="${isPostFavorite(post.id)}">${icon(isPostFavorite(post.id) ? 'heartFill' : 'heart')} ${isPostFavorite(post.id) ? '已收藏' : '收藏'}</button>
             <span>${icon('chat')} ${comments.length} 条讨论</span>
             ${post.dishId ? html`<button type="button" data-ai-reply>${icon('sparkles')} 让菜品 AI 回一句</button>` : ''}
           </footer>
@@ -110,6 +126,7 @@ export default {
         button.disabled = true;
         try {
           const res = await api.posts.like(post.id);
+          if (res.liked) remember('like', '点赞了这条帖子');
           button.classList.toggle('is-on', Boolean(res.liked));
           button.innerHTML = `${icon(res.liked ? 'heartFill' : 'heart')} ${Number(res.likes) || 0}`;
         } catch (error) {
@@ -167,6 +184,7 @@ export default {
         state.busy = true;
         try {
           const res = await api.posts.comment(post.id, { content, parentId: state.replyTo || undefined });
+          remember(state.replyTo ? 'reply' : 'comment', content.slice(0, 80));
           post.comments = [...(post.comments || []), res.comment];
           state.replyTo = null;
           toast('已发表', 'ok');

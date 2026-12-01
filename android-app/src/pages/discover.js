@@ -2,11 +2,11 @@ import { CUISINES, QUICK_STARTS, TASTES } from '../data/taxonomy.js';
 import { html, icon, pageHeader } from '../lib/ui.js';
 
 export default {
-  title: '发现 · 食有灵',
-  tab: 'discover',
+  title: '探索 · 食有灵',
+  tab: 'home',
   mount(root) {
     root.innerHTML = html`
-      ${pageHeader({ title: '发现', sub: '从菜系、味型与场景进入', back: false, actions: html`<a class="icon-button" href="/search" data-nav aria-label="搜索">${icon('search')}</a>` })}
+      ${pageHeader({ title: '探索', sub: '从菜系、味型与场景进入', back: true, actions: html`<a class="icon-button" href="/search" data-nav aria-label="搜索">${icon('search')}</a>` })}
       <section class="discover-hero">
         <div>
           <span class="eyebrow">Atlas & Flavor</span>

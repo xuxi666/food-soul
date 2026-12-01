@@ -1,13 +1,13 @@
 import { App } from '@capacitor/app';
 import { refreshAuth } from './components/auth.js';
 import { closeSheet, icon, installImageFallback, installNativeImageLoader, openSheet, toast } from './lib/ui.js';
-import { back, installRouter, navigate, switchTab } from './router.js';
+import { back, installRouter, navigate, refreshCurrent, switchTab } from './router.js';
 
 const NAV = [
   { tab: 'home', href: '/', label: '首页', icon: 'home' },
-  { tab: 'discover', href: '/discover', label: '发现', icon: 'compass' },
-  { tab: 'recommend', href: '/recommend', label: 'AI 推荐', icon: 'sparkles', ai: true },
-  { tab: 'kitchen', href: '/kitchen', label: '厨房', icon: 'chef' },
+  { tab: 'recommend', href: '/recommend', label: 'AI推荐', icon: 'sparkles' },
+  { tab: 'kitchen', href: '/kitchen', label: 'AI厨房', icon: 'chef' },
+  { tab: 'community', href: '/community', label: '社区', icon: 'users' },
   { tab: 'profile', href: '/profile', label: '我的', icon: 'user' }
 ];
 
@@ -18,7 +18,7 @@ function shellHTML() {
       <nav class="bottom-nav" aria-label="主导航">
         ${NAV.map(
           (item) => `
-          <button class="nav-item ${item.ai ? 'nav-item--ai' : ''}" type="button" data-tab="${item.tab}" aria-label="${item.label}">
+          <button class="nav-item" type="button" data-tab="${item.tab}" aria-label="${item.label}">
             ${icon(item.icon)}
             <span>${item.label}</span>
           </button>`
@@ -66,6 +66,33 @@ function bindGlobalClicks() {
       });
       return;
     }
+    const postFav = event.target.closest('[data-post-fav]');
+    if (postFav) {
+      event.preventDefault();
+      event.stopPropagation();
+      import('./lib/store.js').then(({ recordInteraction, togglePostFavorite }) => {
+        const post = {
+          id: postFav.dataset.postFav,
+          title: postFav.dataset.postTitle,
+          content: postFav.dataset.postExcerpt,
+          image: postFav.dataset.postImage,
+          author: { name: postFav.dataset.postAuthor },
+          createdAt: Number(postFav.dataset.postCreated) || Date.now()
+        };
+        const on = togglePostFavorite(post);
+        if (on) {
+          recordInteraction({ id: post.id, title: post.title || post.content || '一条帖子', type: 'favorite', label: '收藏了这条帖子' });
+        }
+        document.querySelectorAll('[data-post-fav]').forEach((node) => {
+          if (node.dataset.postFav !== post.id) return;
+          node.classList.toggle('is-on', on);
+          node.setAttribute('aria-pressed', String(on));
+          node.innerHTML = `${icon(on ? 'heartFill' : 'heart')} ${on ? '已收藏' : '收藏'}`;
+        });
+        toast(on ? '已收藏这条帖子' : '已取消收藏', 'ok', 1800);
+      });
+      return;
+    }
     const openAuth = event.target.closest('[data-open-auth]');
     if (openAuth) {
       event.preventDefault();
@@ -96,7 +123,7 @@ function bindNativeBack() {
       closeSheet();
       return;
     }
-    const tabRoots = new Set(['/discover', '/recommend', '/kitchen', '/profile']);
+    const tabRoots = new Set(['/discover', '/recommend', '/kitchen', '/community', '/profile']);
     if (location.pathname === '/') {
       App.exitApp();
       return;
@@ -126,7 +153,7 @@ function showFirstRunNote() {
         <div class="intro-sheet__mark">食</div>
         <p>APP 与网页共用同一套菜品、菜谱、社区和 AI 服务，但导航、画册阅读和交互是重新设计的移动端，不是网页套壳。</p>
         <ul class="intro-list">
-          <li><b>底部五栏</b><span>首页、发现、AI 推荐、厨房、我的</span></li>
+          <li><b>底部五栏</b><span>首页、AI推荐、AI厨房、社区、我的</span></li>
           <li><b>数据同源</b><span>菜品与社区内容来自线上 API，不使用假数据</span></li>
           <li><b>本机优先</b><span>收藏与浏览历史只存在本机；后端暂无同步接口</span></li>
         </ul>
@@ -156,7 +183,9 @@ export async function startApp() {
   requestAnimationFrame(() => {
     document.getElementById('boot')?.classList.add('is-off');
   });
-  refreshAuth().catch(() => {});
+  refreshAuth()
+    .then(() => refreshCurrent())
+    .catch(() => {});
   setTimeout(showFirstRunNote, 850);
 
   window.addEventListener('fs:route-error', (event) => {

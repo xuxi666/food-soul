@@ -95,6 +95,7 @@ export const QUICK_STARTS = [
 ];
 
 export const POST_SORTS = [
+  { id: 'recommended', label: '推荐' },
   { id: 'latest', label: '最新' },
   { id: 'hot', label: '热门' },
   { id: 'discussed', label: '讨论最多' }

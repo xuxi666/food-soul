@@ -7,7 +7,7 @@ const PAGE_SIZE = 24;
 
 export default {
   title: '美食图鉴 · 食有灵',
-  tab: 'discover',
+  tab: 'home',
   async mount(root) {
     const state = {
       mode: '',

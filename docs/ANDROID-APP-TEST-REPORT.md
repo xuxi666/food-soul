@@ -6,7 +6,65 @@
 >
 > 重要限制：只验证了 Debug 包；没有 Android 16、Android 6–12 设备，没有发布签名；写路径使用本地隔离后端，未写入生产账号与生产内容。
 >
-> 最终包：`android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,554 字节，SHA-256 `609BFCFE47AFF8FA76D6A2F01FF969F9971A40B3D181B728F068DCCC80385269`。
+> 最终包：`android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,641 字节，SHA-256 `5E9FA339D13630CACAD8A8B2E10091D06501E2C023625791C3F672302D3534DB`。
+
+## 0. 五栏导航专项回归（2026-12-01）
+
+### 0.1 构建与隔离
+
+| 项目 | 结果 |
+| --- | --- |
+| APP `npm run build` | 通过，42 个模块；CSS 93.33 kB，主 JS 61.49 kB |
+| `node --check` | `server/api.mjs`、`server/db.mjs`、`server/community.mjs`、APP 路由/页面脚本全部通过 |
+| `npx cap sync android` | 通过，已复制 `dist` 与 Capacitor 配置 |
+| `gradlew assembleDebug` | 通过（Gradle 8.11.1 / JDK 21 / compileSdk 35） |
+| 网页端隔离 | `git diff -- src public index.html vite.config.js` 为空 |
+| 新 APK | 4,466,641 字节；SHA-256 `5E9FA339D13630CACAD8A8B2E10091D06501E2C023625791C3F672302D3534DB` |
+
+### 0.2 浏览器移动端验收（360×748 / 764×360）
+
+| 场景 | 结果 | 证据 |
+| --- | --- | --- |
+| 五个入口顺序与文案 | 通过 | DOM 依次为 `首页 / AI推荐 / AI厨房 / 社区 / 我的`，均为按钮，无额外一级 Tab |
+| 五栏等宽与无溢出 | 通过 | 360px 下每项 68.79px；`scrollWidth === innerWidth`；文字单行不截断 |
+| 图标在上、文字在下 | 通过 | 360px 下 `.nav-item` flex 列、gap 4px、10px 文字、22px 图标 |
+| 激活色 | 通过 | 活动项 `rgb(185,65,50)`，非活动项 `rgb(179,169,155)` |
+| 横屏适配 | 通过 | 764×360 下底栏宽 640、居中等宽 5 栏、高 58px，无横向溢出 |
+| 首页映射 | 通过 | 品牌/今日一味/AI推荐/图鉴/八大菜系/口味/热门菜品/社区精选均存在，链接指向真实路由 |
+| AI推荐映射 | 通过 | `/recommend`；真实 `POST /api/recommendations/generate` 200，随后 5 次 `/api/recommendations/image`；结果卡、详情弹层、历史、继续推荐可用 |
+| AI厨房映射 | 通过 | `/kitchen`；功能条 5 项跳转、食材详情、Epicure 状态、菜谱生成、营养分析、分享社区全部可用 |
+| 社区映射 | 通过 | `/community`；推荐/最新/热门/讨论最多切换、卡片信息流、自动加载、详情返回保留筛选 |
+| 我的映射 | 通过 | `/profile`；游客登录态、登录后昵称/邮箱、收藏/历史/帖子/菜谱/互动/模型/设置/通知/关于、管理员条件显示 |
+| 二级页归属 | 通过 | `/discover` 显示“探索”、首页 Tab 激活、有返回；`/community/:id` 社区 Tab 激活；`/settings` 我的 Tab 激活 |
+| 滚动与筛选保持 | 通过 | 社区滚动到 3040px、加载 16 条后切到我的再切回，滚动 3025px、16 条仍在，排序仍为原选择 |
+| 自动加载 | 通过 | 滚动触底 8 → 16 → 24 条，无重复卡片，元信息显示 27 条 |
+| 控制台 | 基本通过 | 仅 1 条缺失种子菜品图 `/dishes/generated/ai-f6fd907a04.jpg` 404，图片回退占位正常；无 JS 运行时错误 |
+
+### 0.3 业务功能验收
+
+| 场景 | 结果 | 证据 |
+| --- | --- | --- |
+| AI厨房真实生成 | 通过 | Epicure 显示“已连接 · 13 个工具可用 · 4641 ms”；选鱿鱼+玉米后生成“玉米炒鱿”，含 11 种食材、4 步、风味依据、模型 `glm-4-flash`、约 23 秒 |
+| 营养分析 | 通过（带边界提示） | 373 千卡/份、蛋白质 39.9g、脂肪 12.5g、碳水 26.5g；明确显示“数据不完整”“缺少 3 项数据”“未匹配食材：红椒” |
+| 菜谱分享社区 | 通过 | 点击“分享到社区”进入 `/community/new?share=kitchen`，标题/正文/食材/步骤预填；发布后帖子详情显示完整菜谱；草稿发布成功后清空 |
+| 帖子收藏与互动 | 通过 | 详情收藏后按钮变“已收藏”，个人页收藏出现该帖子；点赞、收藏进入互动记录，显示“点赞/收藏 · 日期” |
+| 我的内容真实过滤 | 通过 | 本地隔离库测试账号按 `authorId` 拉取，初始 0 条；发布 1 条后显示“帖子 1 / 菜谱 1”；服务端默认列表仍为 27 条，证明是增量过滤 |
+| 昵称编辑 | 通过 | `PATCH /api/auth/profile` 将“导航测试”改为“导航测试改”，本地 auth 与页面标题同步更新；资料弹层明确无头像上传 |
+| 设置页 | 通过 | AI 模型、通知未开放、关于、清空浏览历史/搜索记录均可进入或执行 |
+| 游客限制 | 通过 | 未登录 `/profile/content` 显示登录/注册空态，不展示任何人的私有内容 |
+
+### 0.4 真机安装
+
+- 新 APK 已通过 `adb install -r` 安装到 OPPO PEYM00（Android 13 / API 33），`lastUpdateTime=2026-12-01 13:15:05`，`versionName=0.1.0`。
+- WebView 调试目标已建立：`https://localhost/`，标题 `食有灵 FOOD SOUL`，证明原生启动与新资源加载成功。
+- 本次安装后设备处于安全锁屏，无法在不输入锁屏密码的情况下重复截图/点击验收；因此本轮不声称已完成真机五栏视觉复测。五栏布局、横竖屏、返回键与安全区仍沿用上一轮真机验收基线，新增页面以浏览器移动端仿真为准。
+
+### 0.5 本轮未覆盖
+
+1. 安全锁屏解除后的真机五栏视觉复测、横竖屏与系统返回键复测。
+2. 生产后端账号的昵称更新、`authorId` 过滤与菜谱分享写入。
+3. 真实头像上传（当前无接口，页面已如实说明）。
+4. Android 16、Android 6–12 与发布签名包。
 
 ## 1. 构建与包信息
 
@@ -21,7 +79,7 @@
 | 应用名 / 启动 Activity | `食有灵 FOOD SOUL` / `com.foodsoul.app.MainActivity` |
 | 最低 / 目标 SDK | 23 / 35 |
 | 签名 | Android Debug 证书，`C=US, O=Android, CN=Android Debug`；SHA-256 `47baa62b7b54cb66d7e1357a82f600c2c3d0a9d196ca95cc78a51dfd57f3db23` |
-| 大小 / SHA-256 | 4,466,554 字节 / `609BFCFE47AFF8FA76D6A2F01FF969F9971A40B3D181B728F068DCCC80385269` |
+| 大小 / SHA-256 | 4,466,641 字节 / `5E9FA339D13630CACAD8A8B2E10091D06501E2C023625791C3F672302D3534DB` |
 | 资源检查 | APK 内含自适应/圆形/各密度启动图标、横竖屏 splash、`assets/public/index.html` 与绝对 `/assets` 产物 |
 | 网页端根构建 `npm run build` | 通过（85 模块）；`git diff -- src/ public/ index.html vite.config.js` 为空 |
 

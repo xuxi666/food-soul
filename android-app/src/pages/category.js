@@ -5,7 +5,7 @@ import { debounce, errorState, html, icon, notice, pageHeader, qs, skeletonCards
 
 export default {
   title: '',
-  tab: 'discover',
+  tab: 'home',
   async mount(root, ctx) {
     const isTaste = ctx.path.startsWith('/tastes/');
     const kind = isTaste ? 'taste' : 'cuisine';

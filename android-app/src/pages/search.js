@@ -12,7 +12,7 @@ function normalize(value) {
 
 export default {
   title: '搜索 · 食有灵',
-  tab: 'discover',
+  tab: 'home',
   async mount(root, ctx) {
     const state = { all: [], query: ctx.query.q || '', loading: true, error: '' };
 

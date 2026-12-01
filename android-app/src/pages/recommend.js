@@ -1,7 +1,7 @@
 import { BUDGETS, CUISINE_BY_ID, DIETS, DIFFICULTY_LABEL, MOODS, PEOPLE, QUICK_STARTS, SCENES, TASTES, TASTE_BY_ID, TIMES } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
-import { currentUser, pushRecommendationHistory } from '../lib/store.js';
-import { debounce, html, icon, pageHeader, qs, toast } from '../lib/ui.js';
+import { currentUser, listRecommendationHistory, pushRecommendationHistory } from '../lib/store.js';
+import { debounce, html, icon, image, openSheet, pageHeader, qs, toast } from '../lib/ui.js';
 
 const DIFFICULTIES = [
   { id: '', label: '不限' },
@@ -183,7 +183,12 @@ function recCard(item, index, { top = false } = {}) {
   const flavors = item?.flavor || item?.tasteNames || [];
   const costs = costLabel(item);
   return html`
-    <article class="rec-result-card ${top ? 'rec-result-card--top' : ''}" data-rec="${item.aiDishId || item.dishId || item.name}">
+    <article class="rec-result-card ${top ? 'rec-result-card--top' : ''}" data-rec="${item.aiDishId || item.dishId || item.name}" data-rec-name="${item.name || ''}">
+      <div class="rec-result-card__media" data-rec-media>
+        ${item.image || item.imageUrl
+          ? image(item.image || item.imageUrl, `${item.name} 配图`, { name: item.name, className: 'rec-result-card__img', eager: top })
+          : html`<div class="rec-result-card__media-empty">${icon('image')}<span>正在寻找配图…</span></div>`}
+      </div>
       <header class="rec-result-card__head">
         <span class="rec-result-card__rank">${top ? '首推' : String(index).padStart(2, '0')}</span>
         <div><h3>${item.name}</h3><p>${flavors.join(' · ') || 'AI 原创构思'}</p></div>
@@ -200,6 +205,7 @@ function recCard(item, index, { top = false } = {}) {
       </div>
       <footer class="rec-result-card__foot">
         <button type="button" class="rec-dislike" data-dislike>不喜欢</button>
+        <button type="button" class="rec-detail" data-rec-detail>${icon('info')} 详情</button>
         <a class="btn btn--soft btn--xs" href="${recChatHref(item)}" data-nav>${icon('chat')} 问 AI</a>
         <a class="btn btn--primary btn--xs" href="/recipe?name=${encodeURIComponent(item.name)}&source=recommendation" data-nav>${icon('book')} 生成菜谱</a>
       </footer>
@@ -239,7 +245,7 @@ function resultHtml(data) {
 }
 
 export default {
-  title: 'AI 推荐 · 食有灵',
+  title: 'AI推荐 · 食有灵',
   tab: 'recommend',
   async mount(root, ctx) {
     const state = makeState();
@@ -258,7 +264,7 @@ export default {
     }
 
     root.innerHTML = html`
-      ${pageHeader({ title: 'AI 推荐', sub: '把这一顿想清楚', back: false, actions: html`<a class="icon-button" href="/chat" data-nav aria-label="对话">${icon('chat')}</a>` })}
+      ${pageHeader({ title: 'AI推荐', sub: '把这一顿想清楚', back: false, actions: html`<button class="icon-button" type="button" data-rec-history aria-label="推荐历史">${icon('clock')}</button><a class="icon-button" href="/chat" data-nav aria-label="对话">${icon('chat')}</a>` })}
       <section class="rec-hero">
         <span class="eyebrow">CULINARY INTELLIGENCE</span>
         <h1>说出你的条件，<br /><em>让味道自己靠近。</em></h1>
@@ -395,6 +401,7 @@ export default {
         output.innerHTML = resultHtml(data).toString();
         pushRecommendationHistory({ id: data.recommendationId || `local-${Date.now()}`, at: Date.now(), query: payload(), result: data });
         bindResult();
+        hydrateImages(data);
         toast(action === 'refresh' ? '换了一批' : '这一桌已经备好', 'ok');
       } catch (error) {
         const needsAuth = error.status === 401 || error.status === 403;
@@ -417,6 +424,106 @@ export default {
       }
     }
 
+    async function hydrateImages(data) {
+      const items = [data?.topPick, ...(Array.isArray(data?.recommendations) ? data.recommendations : [])].filter(Boolean);
+      await Promise.allSettled(
+        items.map(async (item) => {
+          if (!item?.name) return;
+          const card = [...output.querySelectorAll('[data-rec-media]')].find(
+            (node) => node.closest('[data-rec]')?.dataset.recName === item.name && !node.querySelector('img')
+          );
+          if (!card) return;
+          card.innerHTML = html`<div class="rec-result-card__media-empty">${icon('image')}<span>正在寻找配图…</span></div>`.toString();
+          try {
+            const res = await api.recommendations.image(item);
+            if (!card.isConnected) return;
+            const url = res?.imageUrl || res?.image || '';
+            card.innerHTML = url
+              ? image(url, `${item.name} 配图`, { name: item.name, className: 'rec-result-card__img' }).toString()
+              : html`<div class="rec-result-card__media-empty">${icon('image')}<span>暂无配图</span></div>`.toString();
+          } catch {
+            if (card.isConnected) {
+              card.innerHTML = html`<div class="rec-result-card__media-empty">${icon('image')}<span>配图暂不可用</span></div>`.toString();
+            }
+          }
+        })
+      );
+    }
+
+    function openDishDetail(item) {
+      if (!item) return;
+      const flavors = item.flavor || item.tasteNames || [];
+      const costs = costLabel(item);
+      openSheet({
+        title: item.name || '推荐菜品',
+        sub: 'AI 独立构思 · 不在图鉴库',
+        content: html`
+          <div class="rec-dish-detail">
+            ${item.description ? html`<p class="rec-dish-detail__intro">${item.description}</p>` : ''}
+            ${item.matchReason ? html`<p class="rec-dish-detail__reason">${icon('sparkles')} ${item.matchReason}</p>` : ''}
+            <div class="rec-dish-detail__meta">
+              <span>${icon('clock')}${timeLabel(item)}</span>
+              ${item.cookingMethod ? html`<span>${icon('chef')}${Array.isArray(item.cookingMethod) ? item.cookingMethod.join(' / ') : item.cookingMethod}</span>` : ''}
+              ${costs ? html`<span>${icon('utensils')}${costs}</span>` : ''}
+              ${item.difficulty ? html`<span>${icon('flame')}${DIFFICULTY_LABEL[item.difficulty] || item.difficulty}</span>` : ''}
+            </div>
+            ${flavors.length ? html`<div class="rec-dish-detail__block"><h4>风味</h4><div class="chip-row">${flavors.map((flavor) => html`<span class="tag">${flavor}</span>`)}</div></div>` : ''}
+            ${ingredientNames(item).length ? html`<div class="rec-dish-detail__block"><h4>主要食材</h4><div class="chip-row">${ingredientNames(item).map((name) => html`<span class="tag">${name}</span>`)}</div></div>` : ''}
+            <p class="rec-footnote">${icon('info')} 价格、时间、难度为估算；菜名和做法由当前模型生成，可能不在站内图鉴中。</p>
+            <div class="rec-dish-detail__actions">
+              <a class="btn btn--soft btn--sm" href="${recChatHref(item)}" data-nav>${icon('chat')} 问 AI</a>
+              <a class="btn btn--primary btn--sm" href="/recipe?name=${encodeURIComponent(item.name)}&source=recommendation" data-nav>${icon('book')} 生成菜谱</a>
+            </div>
+          </div>
+        `
+      });
+    }
+
+    function openHistory() {
+      const records = listRecommendationHistory();
+      if (!records.length) {
+        toast('还没有推荐历史；生成一次后会保存在本机', 'info', 2600);
+        return;
+      }
+      const sheet = openSheet({
+        title: '推荐历史',
+        sub: '只保存在这台设备，最多 6 次',
+        content: html`
+          <div class="rec-history-list">
+            ${records.map((record) => {
+              const first = record.result?.topPick || record.result?.recommendations?.[0];
+              const date = new Date(record.at || Date.now());
+              return html`
+                <button class="rec-history-row" type="button" data-history="${record.id}">
+                  <span class="rec-history-row__time">${date.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                  <strong>${first?.name || '一次推荐'}</strong>
+                  <em>${record.result?.summary || `${(record.result?.recommendations || []).length + (record.result?.topPick ? 1 : 0)} 道菜`}</em>
+                  ${icon('chevronRight')}
+                </button>
+              `;
+            })}
+          </div>
+          <p class="rec-footnote">${icon('info')} 历史是本机快照，不会上传到账号，也不代表当前模型仍然可用。</p>
+        `,
+        onMount(body, close) {
+          body.querySelectorAll('[data-history]').forEach((button) => {
+            button.addEventListener('click', () => {
+              const record = records.find((x) => x.id === button.dataset.history);
+              if (!record?.result) return;
+              lastData = record.result;
+              disliked = new Set();
+              output.innerHTML = resultHtml(record.result).toString();
+              bindResult();
+              hydrateImages(record.result);
+              close();
+              output.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
+          });
+        }
+      });
+      return sheet;
+    }
+
     function bindResult() {
       output.querySelector('[data-rec-refresh]')?.addEventListener('click', () => generate('refresh'));
       output.querySelectorAll('[data-tune]').forEach((button) => {
@@ -430,6 +537,13 @@ export default {
           };
           state.refine = map[button.dataset.tune] || '';
           generate('refresh', state.refine);
+        });
+      });
+      output.querySelectorAll('[data-rec-detail]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const name = button.closest('[data-rec]')?.dataset.recName;
+          const item = [lastData?.topPick, ...(lastData?.recommendations || [])].find((entry) => entry?.name === name);
+          openDishDetail(item);
         });
       });
       output.querySelectorAll('[data-dislike]').forEach((button) => {
@@ -468,6 +582,8 @@ export default {
         toast('已填入一个起点，可以继续调整', 'info', 2200);
       });
     });
+
+    qs('[data-rec-history]', root)?.addEventListener('click', openHistory);
 
     bindForm();
 

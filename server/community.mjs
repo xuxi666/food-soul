@@ -93,10 +93,11 @@ function write(state) {
 
 export const KINDS = ['讨论', '菜谱分享', '提问', '角色话题'];
 
-export function listPosts({ sort = 'latest', dishId = '', page = 1, pageSize = 6 } = {}) {
+export function listPosts({ sort = 'latest', dishId = '', authorId = '', page = 1, pageSize = 6 } = {}) {
   const { posts } = read();
   let list = posts.filter((p) => !p.deletedAt);
   if (dishId) list = list.filter((p) => p.dishId === dishId);
+  if (authorId) list = list.filter((p) => p.author?.id === authorId);
   const heat = (p) => (p.likes || 0) + (p.comments?.length || 0) * 2;
   if (sort === 'hot') list.sort((a, b) => heat(b) - heat(a) || b.createdAt - a.createdAt);
   else if (sort === 'discussed') list.sort((a, b) => (b.comments?.length || 0) - (a.comments?.length || 0));

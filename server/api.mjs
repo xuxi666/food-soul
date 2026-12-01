@@ -25,7 +25,7 @@ import { personaForCategory, dishesForCategory } from '../src/data/categories.js
 import { extractJSON } from './json-utils.mjs';
 import { chatStream, complete } from './ai-adapter.mjs';
 import { getCurrentUser, setSessionCookie, clearSessionCookie, requireUser, requireAdmin, sameOrigin, syncRole } from './auth.mjs';
-import { createUser, findUserByEmail, insertRecommendationFeedback } from './db.mjs';
+import { createUser, findUserByEmail, insertRecommendationFeedback, updateUserName } from './db.mjs';
 import { hashPassword, verifyPassword } from './security.mjs';
 import { getAIStatus, getAIConfig, testUserConfig, saveUserConfig, deleteUserConfig, listUserModels, markAIConfigStatus } from './ai-config.mjs';
 import { resolveAIConfig, getSiteMode, getSiteAIStatus } from './site-ai.mjs';
@@ -220,6 +220,17 @@ async function handleLogin(req, res) {
   }
   setSessionCookie(req, res, row.id);
   return send(res, 200, authPayload(syncRole({ id: row.id, email: row.email, name: row.name, role: row.role })));
+}
+
+async function handleUpdateProfile(req, res) {
+  if (!sameOrigin(req)) return send(res, 403, { error: '非法请求来源' });
+  const user = requireUser(req, res, send);
+  if (!user) return;
+  const body = await readJson(req);
+  const name = String(body.name || '').trim().slice(0, 20);
+  if (name.length < 1) return send(res, 400, { error: '昵称至少 1 个字' });
+  updateUserName(user.id, name);
+  return send(res, 200, authPayload({ ...user, name }));
 }
 
 async function handleLogout(req, res) {
@@ -1358,7 +1369,8 @@ async function handlePosts(req, res, url) {
     const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
     const pageSize = Math.min(12, Math.max(3, Number(url.searchParams.get('pageSize')) || 6));
     const dishId = url.searchParams.get('dishId') || '';
-    return send(res, 200, listPosts({ sort, dishId, page, pageSize }));
+    const authorId = String(url.searchParams.get('authorId') || '').slice(0, 80);
+    return send(res, 200, listPosts({ sort, dishId, authorId, page, pageSize }));
   }
 
   if (req.method === 'POST' && !parts.length) {
@@ -1568,6 +1580,7 @@ export async function handleApi(req, res) {
     /* ---------------- 账号 ---------------- */
     if (req.method === 'POST' && path === '/api/auth/register') return await handleRegister(req, res);
     if (req.method === 'POST' && path === '/api/auth/login') return await handleLogin(req, res);
+    if (req.method === 'PATCH' && path === '/api/auth/profile') return await handleUpdateProfile(req, res);
     if (req.method === 'POST' && path === '/api/auth/logout') return await handleLogout(req, res);
     if (req.method === 'GET' && path === '/api/auth/me') return await handleMe(req, res);
 

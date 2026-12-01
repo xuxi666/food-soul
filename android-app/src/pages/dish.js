@@ -38,7 +38,7 @@ function ingredientLine(item) {
 
 export default {
   title: '',
-  tab: 'discover',
+  tab: 'home',
   async mount(root, ctx) {
     root.innerHTML = html`
       ${pageHeader({ title: '菜品', back: true })}

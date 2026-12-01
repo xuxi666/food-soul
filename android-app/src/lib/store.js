@@ -151,6 +151,54 @@ export function clearHistory() {
   emit('history', []);
 }
 
+/* ---------------- 本机帖子收藏 ---------------- */
+export function listPostFavorites() {
+  const value = read('postFavorites', []);
+  return Array.isArray(value) ? value : [];
+}
+
+export function isPostFavorite(id) {
+  return listPostFavorites().some((x) => x.id === id);
+}
+
+export function togglePostFavorite(post) {
+  if (!post?.id) return false;
+  const list = listPostFavorites();
+  const at = list.findIndex((x) => x.id === post.id);
+  if (at >= 0) {
+    list.splice(at, 1);
+    write('postFavorites', list);
+    emit('postFavorites', list);
+    return false;
+  }
+  list.unshift({
+    id: post.id,
+    title: post.title || String(post.content || '').slice(0, 40),
+    excerpt: String(post.content || '').slice(0, 120),
+    image: post.image || post.images?.[0] || '',
+    author: post.author?.name || '食客',
+    createdAt: post.createdAt || Date.now(),
+    savedAt: Date.now()
+  });
+  write('postFavorites', list.slice(0, 60));
+  emit('postFavorites', list);
+  return true;
+}
+
+/* ---------------- 本机互动记录 ---------------- */
+export function listInteractions() {
+  const value = read('interactions', []);
+  return Array.isArray(value) ? value : [];
+}
+
+export function recordInteraction(entry) {
+  if (!entry?.id || !entry?.title) return;
+  const list = listInteractions().filter((x) => !(x.id === entry.id && x.type === entry.type));
+  list.unshift({ ...entry, at: Date.now() });
+  write('interactions', list.slice(0, 40));
+  emit('interactions', list);
+}
+
 /* ---------------- 搜索历史 ---------------- */
 export function listSearchHistory() {
   const value = read('searchHistory', []);
@@ -183,6 +231,25 @@ export function pushRecommendationHistory(record) {
   list.unshift(record);
   write('recommendationHistory', list.slice(0, 6));
   emit('recommendationHistory', list);
+}
+
+/* ---------------- 厨房菜谱分享草稿 ---------------- */
+export function setRecipeShareDraft(draft) {
+  if (!draft?.recipe) return null;
+  const value = { ...draft, at: Date.now() };
+  write('recipeShareDraft', value);
+  emit('recipeShareDraft', value);
+  return value;
+}
+
+export function getRecipeShareDraft() {
+  const value = read('recipeShareDraft', null);
+  return value && value.recipe ? value : null;
+}
+
+export function clearRecipeShareDraft() {
+  write('recipeShareDraft', null);
+  emit('recipeShareDraft', null);
 }
 
 /* ---------------- 厨房选料 ---------------- */

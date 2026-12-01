@@ -5,10 +5,18 @@ import { html, icon, pageHeader, qs, skeletonCards } from '../lib/ui.js';
 
 export default {
   title: '食客社区 · 食有灵',
-  tab: 'discover',
+  tab: 'community',
   async mount(root, ctx) {
-    const state = { sort: ctx.query.sort || 'latest', items: [], page: 1, hasMore: true, loading: true, error: '', kind: '' };
+    const state = { sort: ctx.query.sort || 'recommended', items: [], page: 1, hasMore: true, loading: true, error: '', kind: '' };
     let seq = 0;
+    let observer = null;
+
+    function sortRecommended(items) {
+      return [...items].sort((a, b) => {
+        const score = (x) => (Number(x.likes) || 0) * 2 + (Array.isArray(x.comments) ? x.comments.length : Number(x.commentCount) || 0) * 3;
+        return score(b) - score(a) || Number(b.createdAt) - Number(a.createdAt);
+      });
+    }
 
     root.innerHTML = html`
       ${pageHeader({
@@ -30,6 +38,7 @@ export default {
         <span class="community-toolbar__meta" data-community-meta></span>
       </div>
       <div class="community-feed" data-community-feed>${skeletonCards(3)}</div>
+      <div class="community-sentinel" data-community-sentinel aria-hidden="true"></div>
       <div class="load-more" data-community-more></div>
     `;
 
@@ -58,6 +67,7 @@ export default {
     }
 
     async function load(reset = true) {
+      if (!reset && (state.loading || !state.hasMore)) return;
       const my = ++seq;
       if (reset) {
         state.page = 1;
@@ -67,9 +77,18 @@ export default {
       state.loading = true;
       paint();
       try {
-        const res = await api.posts.list({ sort: state.sort, page: state.page, pageSize: 8 });
+        const apiSort = state.sort === 'recommended' ? 'latest' : state.sort;
+        const res = await api.posts.list({ sort: apiSort, page: state.page, pageSize: 8 });
         if (my !== seq) return;
-        state.items = reset ? res.items || [] : [...state.items, ...(res.items || [])];
+        const incoming = res.items || [];
+        const merged = reset ? incoming : [...state.items, ...incoming];
+        const seen = new Set();
+        const deduped = merged.filter((post) => {
+          if (!post?.id || seen.has(post.id)) return false;
+          seen.add(post.id);
+          return true;
+        });
+        state.items = state.sort === 'recommended' ? sortRecommended(deduped) : deduped;
         state.total = res.total || state.items.length;
         state.hasMore = Boolean(res.hasMore);
         state.page += 1;
@@ -83,6 +102,14 @@ export default {
         }
       }
     }
+
+    observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) load(false);
+      },
+      { rootMargin: '320px 0px' }
+    );
+    observer.observe(qs('[data-community-sentinel]', root));
 
     root.querySelectorAll('[data-sort]').forEach((button) => {
       button.addEventListener('click', () => {

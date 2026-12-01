@@ -8,34 +8,35 @@
 
 const ROUTES = [
   { pattern: '/', load: () => import('./pages/home.js'), tab: 'home', title: '食有灵 FOOD SOUL' },
-  { pattern: '/discover', load: () => import('./pages/discover.js'), tab: 'discover', title: '发现 · 食有灵' },
-  { pattern: '/atlas', load: () => import('./pages/atlas.js'), tab: 'discover', title: '美食图鉴 · 食有灵' },
-  { pattern: '/cuisines/:id', load: () => import('./pages/category.js'), tab: 'discover', title: '菜系 · 食有灵' },
-  { pattern: '/tastes/:id', load: () => import('./pages/category.js'), tab: 'discover', title: '口味 · 食有灵' },
-  { pattern: '/dishes/:id', load: () => import('./pages/dish.js'), tab: 'discover', title: '菜品 · 食有灵' },
-  { pattern: '/recommend', load: () => import('./pages/recommend.js'), tab: 'recommend', title: 'AI 推荐 · 食有灵' },
+  { pattern: '/discover', load: () => import('./pages/discover.js'), tab: 'home', title: '探索 · 食有灵' },
+  { pattern: '/atlas', load: () => import('./pages/atlas.js'), tab: 'home', title: '美食图鉴 · 食有灵' },
+  { pattern: '/cuisines/:id', load: () => import('./pages/category.js'), tab: 'home', title: '菜系 · 食有灵' },
+  { pattern: '/tastes/:id', load: () => import('./pages/category.js'), tab: 'home', title: '口味 · 食有灵' },
+  { pattern: '/dishes/:id', load: () => import('./pages/dish.js'), tab: 'home', title: '菜品 · 食有灵' },
+  { pattern: '/recommend', load: () => import('./pages/recommend.js'), tab: 'recommend', title: 'AI推荐 · 食有灵' },
   { pattern: '/chat/:id?', load: () => import('./pages/chat.js'), tab: 'recommend', title: '与食物对话 · 食有灵' },
   { pattern: '/recipe', load: () => import('./pages/recipe.js'), tab: 'kitchen', title: '结构化菜谱 · 食有灵' },
-  { pattern: '/kitchen/:tab?', load: () => import('./pages/kitchen.js'), tab: 'kitchen', title: '食材厨房 · 食有灵' },
-  { pattern: '/community', load: () => import('./pages/community.js'), tab: 'home', title: '美食社区 · 食有灵' },
-  { pattern: '/community/new', load: () => import('./pages/community-new.js'), tab: 'home', title: '发布 · 食有灵' },
-  { pattern: '/community/:id', load: () => import('./pages/post.js'), tab: 'home', title: '帖子 · 食有灵' },
+  { pattern: '/kitchen/:tab?', load: () => import('./pages/kitchen.js'), tab: 'kitchen', title: 'AI厨房 · 食有灵' },
+  { pattern: '/community', load: () => import('./pages/community.js'), tab: 'community', title: '食客社区 · 食有灵' },
+  { pattern: '/community/new', load: () => import('./pages/community-new.js'), tab: 'community', title: '发布 · 食有灵' },
+  { pattern: '/community/:id', load: () => import('./pages/post.js'), tab: 'community', title: '食客帖子 · 食有灵' },
   { pattern: '/profile', load: () => import('./pages/profile.js'), tab: 'profile', title: '我的 · 食有灵' },
   { pattern: '/profile/ai', load: () => import('./pages/ai-settings.js'), tab: 'profile', title: 'AI 设置 · 食有灵' },
   { pattern: '/profile/favorites', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '本机收藏 · 食有灵' },
   { pattern: '/profile/history', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '浏览历史 · 食有灵' },
   { pattern: '/profile/content', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '我的内容 · 食有灵' },
+  { pattern: '/settings', load: () => import('./pages/settings.js'), tab: 'profile', title: '设置 · 食有灵' },
   { pattern: '/notifications', load: () => import('./pages/notifications.js'), tab: 'profile', title: '通知 · 食有灵' },
   { pattern: '/about', load: () => import('./pages/about.js'), tab: 'profile', title: '关于 · 食有灵' },
-  { pattern: '/search', load: () => import('./pages/search.js'), tab: 'discover', title: '搜索 · 食有灵' },
+  { pattern: '/search', load: () => import('./pages/search.js'), tab: 'home', title: '搜索 · 食有灵' },
   { pattern: '/admin/:section?', load: () => import('./pages/admin.js'), tab: 'profile', title: '管理 · 食有灵' }
 ];
 
 const TABS = {
   home: '/',
-  discover: '/discover',
   recommend: '/recommend',
   kitchen: '/kitchen',
+  community: '/community',
   profile: '/profile'
 };
 
@@ -46,7 +47,7 @@ let currentRoute = null;
 let sequence = 0;
 const cache = new Map();
 const scrollPositions = new Map();
-const tabLast = { home: '/', discover: '/discover', recommend: '/recommend', kitchen: '/kitchen', profile: '/profile' };
+const tabLast = { home: '/', recommend: '/recommend', kitchen: '/kitchen', community: '/community', profile: '/profile' };
 
 export const TAB_ROOTS = TABS;
 
@@ -112,10 +113,11 @@ export function resolveRoute(input) {
 export function tabForPath(path) {
   const hit = resolveRoute(path);
   if (hit?.tab) return hit.tab;
-  if (path.startsWith('/cuisines') || path.startsWith('/tastes') || path.startsWith('/dishes') || path.startsWith('/atlas') || path.startsWith('/search')) return 'discover';
+  if (path.startsWith('/discover') || path.startsWith('/cuisines') || path.startsWith('/tastes') || path.startsWith('/dishes') || path.startsWith('/atlas') || path.startsWith('/search')) return 'home';
   if (path.startsWith('/chat') || path.startsWith('/recommend')) return 'recommend';
   if (path.startsWith('/kitchen') || path.startsWith('/recipe')) return 'kitchen';
-  if (path.startsWith('/profile') || path.startsWith('/admin') || path.startsWith('/notifications') || path.startsWith('/about')) return 'profile';
+  if (path.startsWith('/community')) return 'community';
+  if (path.startsWith('/profile') || path.startsWith('/admin') || path.startsWith('/notifications') || path.startsWith('/about') || path.startsWith('/settings')) return 'profile';
   return 'home';
 }
 

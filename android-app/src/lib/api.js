@@ -168,6 +168,7 @@ export const api = {
     me: () => request('/api/auth/me'),
     login: (payload) => request('/api/auth/login', { method: 'POST', body: payload }),
     register: (payload) => request('/api/auth/register', { method: 'POST', body: payload }),
+    updateProfile: (payload) => request('/api/auth/profile', { method: 'PATCH', body: payload }),
     logout: () => request('/api/auth/logout', { method: 'POST', body: {} })
   },
 
@@ -223,8 +224,8 @@ export const api = {
   upload: (dataUrl) => request('/api/upload', { method: 'POST', body: { image: dataUrl }, timeout: 60_000 }),
 
   posts: {
-    list: ({ sort = 'latest', page = 1, pageSize = 8, dishId = '' } = {}) =>
-      request(`/api/posts${query({ sort, page, pageSize, dishId })}`),
+    list: ({ sort = 'latest', page = 1, pageSize = 8, dishId = '', authorId = '' } = {}) =>
+      request(`/api/posts${query({ sort, page, pageSize, dishId, authorId })}`),
     find: findPost,
     add: (payload) => request('/api/posts', { method: 'POST', body: payload, timeout: 70_000 }),
     like: (id) => request(`/api/posts/${encodeURIComponent(id)}/like`, { method: 'POST', body: {} }),

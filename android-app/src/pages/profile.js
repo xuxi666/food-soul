@@ -1,14 +1,17 @@
-import { logout, openAuthSheet } from '../components/auth.js';
+import { logout, openAuthSheet, refreshAuth } from '../components/auth.js';
 import { APP_NAME, APP_VERSION } from '../config.js';
 import { api } from '../lib/api.js';
-import { clearHistory, currentUser, isAdmin, listFavorites, listHistory } from '../lib/store.js';
-import { avatar, formatDate, html, icon, openConfirm, pageHeader, qs, toast } from '../lib/ui.js';
+import { clearHistory, currentUser, isAdmin, listFavorites, listHistory, listPostFavorites } from '../lib/store.js';
+import { avatar, formatDate, html, icon, openConfirm, openSheet, pageHeader, qs, toast } from '../lib/ui.js';
 
 const MENU = [
-  { href: '/profile/favorites', icon: 'heart', title: '本机收藏', sub: '换设备不同步' },
+  { href: '/profile/favorites', icon: 'heart', title: '我的收藏', sub: '菜品与帖子，换设备不同步' },
   { href: '/profile/history', icon: 'clock', title: '浏览历史', sub: '只保存在这台设备' },
-  { href: '/profile/content', icon: 'chat', title: '我的内容', sub: '查看发帖与评论说明' },
+  { href: '/profile/content?view=posts', icon: 'edit', title: '我的帖子', sub: '当前账号发布的社区内容' },
+  { href: '/profile/content?view=recipes', icon: 'book', title: '我的菜谱', sub: '从 AI厨房分享的原创菜谱' },
+  { href: '/profile/content?view=interactions', icon: 'chat', title: '互动记录', sub: '本机点赞、收藏与评论动作' },
   { href: '/profile/ai', icon: 'sparkles', title: '我的模型', sub: '接入自己的 AI' },
+  { href: '/settings', icon: 'settings', title: '设置', sub: '模型、本机数据与通知' },
   { href: '/notifications', icon: 'bell', title: '通知', sub: '站内通知尚未开放' },
   { href: '/about', icon: 'info', title: '关于食有灵', sub: `${APP_NAME} v${APP_VERSION}` }
 ];
@@ -22,6 +25,7 @@ export default {
     const paint = () => {
       const user = currentUser();
       const favorites = listFavorites();
+      const postFavorites = listPostFavorites();
       const history = listHistory();
       root.innerHTML = html`
         ${pageHeader({ title: '我的', sub: '账号、本机数据与设置', back: false, actions: html`<a class="icon-button" href="/about" data-nav aria-label="关于">${icon('info')}</a>` })}
@@ -37,6 +41,7 @@ export default {
                 </div>
               </div>
               <div class="profile-head__actions">
+                <button class="btn btn--soft btn--sm" type="button" data-edit-profile>${icon('edit')} 编辑资料</button>
                 ${isAdmin() ? html`<a class="btn btn--soft btn--sm" href="/admin" data-nav>${icon('shield')} 管理后台</a>` : ''}
                 <button class="btn btn--ghost btn--sm" type="button" data-logout>退出登录</button>
               </div>
@@ -52,9 +57,9 @@ export default {
         </section>
 
         <section class="profile-stats">
-          <a href="/profile/favorites" data-nav><strong>${favorites.length}</strong><span>本机收藏</span></a>
+          <a href="/profile/favorites" data-nav><strong>${favorites.length + postFavorites.length}</strong><span>我的收藏</span></a>
           <a href="/profile/history" data-nav><strong>${history.length}</strong><span>浏览记录</span></a>
-          <a href="/recipe" data-nav><strong>${icon('book')}</strong><span>菜谱工坊</span></a>
+          <a href="/profile/content?view=recipes" data-nav><strong>${icon('book')}</strong><span>我的菜谱</span></a>
         </section>
 
         <section class="section">
@@ -98,6 +103,55 @@ export default {
       `;
 
       qs('[data-login]', root)?.addEventListener('click', () => openAuthSheet({ message: '登录后可以发帖、评论、点赞和保存模型配置。' }));
+      qs('[data-edit-profile]', root)?.addEventListener('click', () => {
+        const person = currentUser();
+        if (!person) return;
+        openSheet({
+          title: '编辑资料',
+          sub: '新昵称会用于之后发布的内容',
+          content: html`
+            <form class="profile-edit" data-profile-form>
+              <div class="profile-edit__avatar">
+                ${avatar(person.name || person.email || '食客', 'lg')}
+                <p>头像按昵称首字生成。当前版本没有头像上传接口，也不会假装上传成功。</p>
+              </div>
+              <label class="field"><span class="field__label">昵称 <span class="field__hint">1–20 字</span></span><input class="input" name="name" maxlength="20" value="${person.name || ''}" required data-profile-name /></label>
+              <label class="field"><span class="field__label">邮箱 <span class="field__hint">账号唯一标识，暂不支持修改</span></span><input class="input" value="${person.email || ''}" disabled /></label>
+              <p class="profile-edit__note">${icon('info')} 昵称保存在共用账号数据库，网页端与 APP 会看到同一个名字；历史帖子保留发布时的作者名。邮箱与密码仍由原账号体系统一管理。</p>
+              <div class="sheet-actions"><button class="btn btn--primary btn--wide" type="submit">保存昵称</button></div>
+            </form>
+          `,
+          onMount(body, close) {
+            const form = body.querySelector('[data-profile-form]');
+            const input = body.querySelector('[data-profile-name]');
+            input?.focus();
+            form?.addEventListener('submit', async (event) => {
+              event.preventDefault();
+              const name = String(input?.value || '').trim();
+              if (!name) {
+                toast('昵称不能为空', 'err');
+                return;
+              }
+              if (name === person.name) {
+                close();
+                return;
+              }
+              const button = form.querySelector('button[type="submit"]');
+              if (button) button.disabled = true;
+              try {
+                await api.auth.updateProfile({ name });
+                await refreshAuth();
+                toast('昵称已更新', 'ok');
+                close();
+                paint();
+              } catch (error) {
+                toast(error.message || '资料保存失败', 'err');
+                if (button) button.disabled = false;
+              }
+            });
+          }
+        });
+      });
       qs('[data-logout]', root)?.addEventListener('click', async () => {
         const ok = await openConfirm({ title: '退出登录', message: '退出后仍可浏览公开内容；本机收藏和历史不会被删除。', confirmText: '退出' });
         if (ok) await logout();

@@ -118,7 +118,7 @@ function dishSection(dishList, error) {
   if (error) {
     return html`
       <section class="section">
-        <div class="section-title"><div><h2>今日推荐</h2><p>来自站内真实菜品</p></div></div>
+        <div class="section-title"><div><h2>热门菜品</h2><p>来自站内真实菜品</p></div></div>
         ${notice('菜品数据暂时没有加载出来。分类和 AI 入口仍然可用，稍后可下拉重试。', 'warn')}
       </section>
     `;
@@ -126,7 +126,7 @@ function dishSection(dishList, error) {
   return html`
     <section class="section">
       <div class="section-title">
-        <div><h2>今日推荐</h2><p>从已收录的菜里挑几道</p></div>
+        <div><h2>热门菜品</h2><p>从已收录的菜里挑几道</p></div>
         <a href="/atlas" data-nav>更多 ${icon('chevronRight')}</a>
       </div>
       <div class="dish-grid">
@@ -137,14 +137,14 @@ function dishSection(dishList, error) {
 }
 
 function communitySection(posts, error) {
-  if (error) return html`<section class="section"><div class="section-title"><div><h2>食客记录</h2><p>社区暂时没有连上</p></div><a href="/community" data-nav>去看看</a></div>${notice('社区内容加载失败。APP 没有用假帖子填充。', 'warn')}</section>`;
+  if (error) return html`<section class="section"><div class="section-title"><div><h2>社区精选</h2><p>社区暂时没有连上</p></div><a href="/community" data-nav>去看看</a></div>${notice('社区内容加载失败。APP 没有用假帖子填充。', 'warn')}</section>`;
   if (!posts.length) {
-    return html`<section class="section"><div class="section-title"><div><h2>食客记录</h2><p>第一批记录等你写下</p></div><a href="/community/new" data-nav>写一条</a></div>${notice('社区还没有内容。登录后可以发布第一条真实记录。', 'soft')}</section>`;
+    return html`<section class="section"><div class="section-title"><div><h2>社区精选</h2><p>第一批记录等你写下</p></div><a href="/community/new" data-nav>写一条</a></div>${notice('社区还没有内容。登录后可以发布第一条真实记录。', 'soft')}</section>`;
   }
   return html`
     <section class="section">
       <div class="section-title">
-        <div><h2>食客记录</h2><p>真实的餐桌，真实的问题</p></div>
+        <div><h2>社区精选</h2><p>真实的餐桌，真实的问题</p></div>
         <a href="/community" data-nav>进入社区 ${icon('chevronRight')}</a>
       </div>
       <div class="post-stack">${posts.slice(0, 2).map((post) => postCard(post, { compact: true }))}</div>
@@ -155,7 +155,7 @@ function communitySection(posts, error) {
 function entryGrid() {
   const entries = [
     { href: '/recipe', icon: 'book', title: '结构化菜谱', desc: '把一道菜拆成能照着做的步骤' },
-    { href: '/kitchen', icon: 'pot', title: '食材厨房', desc: '冰箱里有什么，就做什么' },
+    { href: '/kitchen', icon: 'pot', title: 'AI 厨房', desc: '冰箱里有什么，就做什么' },
     { href: '/chat', icon: 'chat', title: '与食物对话', desc: '关于味道、做法与来历' },
     { href: '/community', icon: 'globe', title: '食客社区', desc: '晒菜、提问、交换经验' }
   ];
@@ -183,7 +183,7 @@ function tasteRail() {
     <section class="section">
       <div class="section-title">
         <div><h2>今天想吃什么味道</h2><p>味型是打开菜系的另一把钥匙</p></div>
-        <a href="/discover" data-nav>发现 ${icon('chevronRight')}</a>
+        <a href="/discover" data-nav>全部口味 ${icon('chevronRight')}</a>
       </div>
       <div class="taste-list">
         ${TASTES.slice(0, 4).map(
@@ -207,7 +207,7 @@ function kitchenCta() {
         <span class="eyebrow">Kitchen</span>
         <h2>打开冰箱，<br />让食材自己报菜名。</h2>
         <p>选几样手边食材，厨房会用 Epicure 风味数据帮你搭配，再生成一份能落地的菜谱。</p>
-        <a class="btn btn--gold" href="/kitchen" data-nav>${icon('chef')} 进入食材厨房</a>
+        <a class="btn btn--gold" href="/kitchen" data-nav>${icon('chef')} 进入 AI 厨房</a>
       </div>
       <div class="kitchen-cta__art" aria-hidden="true">
         <span class="kitchen-cta__pot">${icon('pot')}</span>

@@ -6,6 +6,25 @@
 > 结论：网页端是「画册外壳 + 站内视图 + Node API」；APP 不复用画册交互，独立实现移动端页面，复用 `/api/`、账号、内容和 AI/Epicure 服务。  
 > 交付快照（2026-12-01）：APP 前端、Android 工程与 Debug APK 已生成；浏览器端 22 条路由完成竖屏/横屏巡检；APK 已在 **Android 15（API 35）Pixel 6 模拟器**和 **OPPO PEYM00（Android 13 / API 33）真机**安装，跑通原生启动、五栏导航、深路径重载、系统返回键、横竖屏、真实账号只读浏览和本地隔离后端写路径（生产写未验收）。按产品要求，APP 已移除全部做菜视频功能与背景音乐；详细证据见 [`ANDROID-APP-TEST-REPORT.md`](./ANDROID-APP-TEST-REPORT.md)。
 
+## 0. 五栏导航重构交付（2026-12-01）
+
+本轮把 Android APP 底部导航固定为五个等宽入口，顺序与文案严格为：
+
+`首页` ｜ `AI推荐` ｜ `AI厨房` ｜ `社区` ｜ `我的`
+
+- 每个入口对应真实模块：首页 `/`、AI推荐 `/recommend`、AI厨房 `/kitchen`、社区 `/community`、我的 `/profile`。
+- 五个入口均为图标在上、文字在下；当前项使用品牌朱砂色，非当前项为浅灰棕；无额外 Tab、无 AI 特殊凸起、无活动小圆点。
+- 内容区底部留出导航高度与安全区；竖屏 360×748、横屏 764×360 均无横向溢出，横屏五栏仍等宽。
+- 删除原「发现」一级入口，但 `/discover` 仍作为首页二级页可达；`/atlas`、`/cuisines/:id`、`/tastes/:id`、`/dishes/:id`、`/search` 归首页，`/community/*` 归社区，未删除任何既有业务页。
+- 页面按 URL 缓存 DOM 与滚动位置；切换 Tab 恢复上次路径、筛选、表单和滚动；二级页返回其上级或对应 Tab；原生返回键优先关弹层，Tab 根回首页，首页才退出 APP。
+- 首页补齐品牌/今日一味/AI 推荐/图鉴/八大菜系/口味/热门菜品/社区精选入口；所有卡片指向真实路由。
+- AI推荐保留真实 `/api/recommendations/generate` 调用，新增结果配图异步补全、菜品详情弹层、继续推荐与本机历史；后端无图时显示“暂无配图”，不伪造图片。
+- AI厨房保留 Epicure 食材库/风味图谱/配方设计/AI 菜谱/营养分析真实链路；新增顶部功能跳转、食材详情、菜谱分享到社区草稿、生成后营养分析；`toShareRecipe` 映射后端 `cleanRecipe` 需要的字段。
+- 社区新增推荐/最新/热门（保留既有讨论最多）排序、卡片信息流、滚动自动加载、帖子收藏、点赞/评论/回复本机互动记录；推荐排序按点赞与讨论量加时间衰减。
+- 我的新增收藏/历史/帖子/菜谱/互动记录/模型/设置/通知/关于入口；帖子与菜谱通过 `GET /api/posts?authorId=` 拉取当前账号真实内容；游客只看到登录/注册，不展示私有数据；管理员入口仅管理员可见。
+- 新增 `PATCH /api/auth/profile` 仅更新昵称（1–20 字），邮箱/密码仍由原账号体系管理；资料弹层明确“无头像上传接口”，头像只按昵称首字生成。
+- 服务端新增 `authorId` 过滤是增量能力，默认 `/api/posts` 行为不变；网页端 `src/`、`public/`、`index.html`、`vite.config.js` 零改动。
+
 ## 1. 审计结论
 
 - 网页端入口是 `index.html` → `src/main.js` → `src/book/index.js`；站内页面由 `src/router.js` 和 `src/book/chapters.js` 管理，不能直接作为 APP 路由复用。
@@ -26,7 +45,7 @@
 | 社区 / 用户 | 浏览器与原生写路径均已本地验收；生产写未验收 | 本地隔离后端测试账号完成注册、登录、退出、发帖、评论；浏览器 DEV 与 Android 原生 `CapacitorHttp` 各跑通一次。未注册生产账号、未写入生产内容 |
 | Android 原生体验 | 已在模拟器与真机验收 | Android 15（API 35）Pixel 6 AVD：安装、冷启动、五栏导航、深路径重载、系统返回键、横竖屏、安全区、原生 Cookie 会话、发帖/评论均通过。OPPO PEYM00（Android 13 / API 33）：安装包哈希一致、真实账号登录态保持、360×748 竖屏、764×308 横屏、系统返回、深路径、首页/图鉴/菜品/社区/帖子/管理只读页面通过；原生 HTTP 图片桥接后图片正常显示。品牌图标/splash 已替换；`versionName 0.1.0`；Debug 证书 |
 | 双端回归 | 通过 | 网页源码零改动（`git diff -- src/ index.html vite.config.js` 为空）；网页根构建通过；网页画册封面开合、翻页、目录、合上已回归；APP 浏览器 22 路由 + 原生模拟器/真机巡检通过 |
-| Debug APK | 已生成并在模拟器、真机安装 | `android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,554 字节，SHA-256 `609BFCFE47AFF8FA76D6A2F01FF969F9971A40B3D181B728F068DCCC80385269` |
+| Debug APK | 已生成并在模拟器、真机安装 | `android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,641 字节，SHA-256 `5E9FA339D13630CACAD8A8B2E10091D06501E2C023625791C3F672302D3534DB` |
 
 ### 1.2 设备验证中发现并修复的问题
 
