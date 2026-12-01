@@ -5,6 +5,7 @@
  * 只在「地图显示」和「GCJ 底图叠加」时转换，数据库仍保存设备原始 WGS84。
  */
 import fs from 'node:fs';
+import https from 'node:https';
 
 const CHINA_CITY_INDEX = JSON.parse(
   fs.readFileSync(new URL('./data/china-city-index.json', import.meta.url), 'utf8')
@@ -177,6 +178,49 @@ function guardCity(address, lng, lat) {
   return { address, candidates: candidates.length, overridden: false };
 }
 
+/**
+ * 强制 IPv4 的 JSON 请求。
+ * 生产服务器到 BigDataCloud 的 IPv6 路径会挂起，Node fetch 的 happy-eyeballs
+ * 在部分网络下仍会选中不可用地址；显式 family=4 与 curl 的行为一致。
+ */
+function fetchJsonIPv4(url, timeoutMs = 5500) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      url,
+      {
+        family: 4,
+        timeout: timeoutMs,
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'FoodSoul-Android-Map/0.3 (reverse geocoding)'
+        }
+      },
+      (res) => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          res.resume();
+          reject(new Error(`逆地理服务 HTTP ${res.statusCode}`));
+          return;
+        }
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+          if (body.length > 512 * 1024) req.destroy(new Error('逆地理响应过大'));
+        });
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(body));
+          } catch {
+            reject(new Error('逆地理响应不是合法 JSON'));
+          }
+        });
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error('逆地理服务超时')));
+    req.on('error', reject);
+  });
+}
+
 export async function reverseGeocode(latitude, longitude) {
   const lat = Number(latitude);
   const lng = Number(longitude);
@@ -201,15 +245,7 @@ export async function reverseGeocode(latitude, longitude) {
   url.searchParams.set('localityLanguage', 'zh-Hans');
 
   try {
-    const response = await fetch(url, {
-      headers: {
-        Accept: 'application/json',
-        'User-Agent': 'FoodSoul-Android-Map/0.3 (reverse geocoding; contact: food-soul.local)'
-      },
-      signal: AbortSignal.timeout(5500)
-    });
-    if (!response.ok) throw new Error(`逆地理服务 HTTP ${response.status}`);
-    const payload = await response.json();
+    const payload = await fetchJsonIPv4(url, 5500);
     if (payload?.countryCode && payload.countryCode !== 'CN') {
       const err = new Error('当前位置不在中国大陆');
       err.status = 400;
