@@ -1,10 +1,10 @@
 # 食有灵 FOOD SOUL Android APP — 测试记录
 
 > 日期：2026-12-01  
-> 被测代码：`android-app/`（未部署到生产）  
+> 被测代码：`android-app/` + `server/`（后端已部署到生产；写路径验收仍使用本地隔离后端）
 > 测试方式：Vite 开发服务器 + Chrome DevTools 移动端仿真；Android 15（API 35）模拟器 + 真实 WebView；OPPO PEYM00（Android 13 / API 33）真机 + 真实 WebView；Android Studio Gradle 构建
 >
-> 重要限制：只验证了 Debug 包；没有 Android 16、Android 6–12 设备，没有发布签名；写路径使用本地隔离后端，未写入生产账号与生产内容。
+> 重要限制：只验证了 Debug 包；没有 Android 16、Android 6–12 设备，没有发布签名；写路径使用本地隔离后端，未写入生产账号与生产内容。头像后端已发布到生产（`84904ba`，健康检查 200），但未用生产账号跑完整上传。
 >
 > 最终包：`android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,641 字节，SHA-256 `0B4D8DEE527E16D2F45E77E32A18EA597CB53F1A5DD68F96DF47510E575DB10A`。
 
