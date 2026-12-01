@@ -1,7 +1,7 @@
 import { App } from '@capacitor/app';
 import { createMusicPlayer } from './components/music.js';
 import { refreshAuth } from './components/auth.js';
-import { closeSheet, icon, installImageFallback, openSheet, toast } from './lib/ui.js';
+import { closeSheet, icon, installImageFallback, installNativeImageLoader, openSheet, toast } from './lib/ui.js';
 import { back, installRouter, navigate, switchTab } from './router.js';
 
 const NAV = [
@@ -147,6 +147,7 @@ export async function startApp() {
   if (!root) throw new Error('缺少 #app 挂载节点');
   root.innerHTML = shellHTML();
   installImageFallback();
+  installNativeImageLoader();
   bindGlobalClicks();
   bindNav();
   bindNativeBack();

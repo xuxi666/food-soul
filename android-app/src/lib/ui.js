@@ -2,7 +2,8 @@
  * APP 自有 UI 基础件。没有复用网页 DOM/CSS/组件。
  * 所有服务端/用户文本默认转义，避免把社区内容当 HTML 执行。
  */
-import { mediaUrl } from '../config.js';
+import { CapacitorHttp } from '@capacitor/core';
+import { IS_NATIVE, mediaUrl } from '../config.js';
 
 class Html {
   constructor(value) {
@@ -170,13 +171,142 @@ export function installImageFallback() {
   );
 }
 
+/**
+ * 原生 WebView 以 https://localhost 运行，直接加载 http:// 图片会被
+ * Mixed Content 拦截。这里让原生端改用 CapacitorHttp 取图，再以 data URL
+ * 显示；浏览器开发/网页端完全不受影响。
+ */
+const TRANSPARENT_PIXEL =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const nativeImageCache = new Map();
+const nativeImageInflight = new Map();
+const NATIVE_IMAGE_CACHE_LIMIT = 48;
+let nativeImageObserver = null;
+
+function nativeImageNeeded(url) {
+  return IS_NATIVE && /^http:\/\//i.test(String(url || ''));
+}
+
+function rememberNativeImage(url, dataUrl) {
+  if (nativeImageCache.size >= NATIVE_IMAGE_CACHE_LIMIT) {
+    const oldest = nativeImageCache.keys().next().value;
+    if (oldest) nativeImageCache.delete(oldest);
+  }
+  nativeImageCache.set(url, dataUrl);
+}
+
+function loadNativeImage(url) {
+  if (nativeImageCache.has(url)) {
+    const cached = nativeImageCache.get(url);
+    nativeImageCache.delete(url);
+    nativeImageCache.set(url, cached);
+    return Promise.resolve(cached);
+  }
+  if (nativeImageInflight.has(url)) return nativeImageInflight.get(url);
+
+  const task = (async () => {
+    const res = await CapacitorHttp.get({
+      url,
+      responseType: 'blob',
+      headers: { Accept: 'image/*' }
+    });
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`图片请求失败：${res.status}`);
+    }
+    if (typeof res.data !== 'string' || !res.data) {
+      throw new Error('图片内容为空');
+    }
+    const headers = new Map(
+      Object.entries(res.headers || {}).map(([key, value]) => [String(key).toLowerCase(), String(value)])
+    );
+    const type = headers.get('content-type') || 'image/jpeg';
+    return `data:${type};base64,${res.data}`;
+  })();
+
+  nativeImageInflight.set(url, task);
+  task.then(
+    (dataUrl) => {
+      nativeImageInflight.delete(url);
+      rememberNativeImage(url, dataUrl);
+    },
+    () => nativeImageInflight.delete(url)
+  );
+  return task;
+}
+
+function failNativeImage(img) {
+  if (img.dataset.fsFallback === '1') return;
+  img.dataset.fsFallback = '1';
+  img.src = dishPlaceholder(img.dataset.fsName || '中国菜');
+  img.classList.add('is-placeholder');
+}
+
+function hydrateNativeImage(img) {
+  if (!nativeImageNeeded(img.dataset.fsSrc)) return;
+  if (img.dataset.fsNativeState) return;
+  const url = img.dataset.fsSrc;
+  img.dataset.fsNativeState = 'loading';
+  loadNativeImage(url).then(
+    (dataUrl) => {
+      if (!img.isConnected || img.dataset.fsSrc !== url) return;
+      img.dataset.fsNativeState = 'ready';
+      img.src = dataUrl;
+    },
+    () => {
+      img.dataset.fsNativeState = 'failed';
+      failNativeImage(img);
+    }
+  );
+}
+
+function observeNativeImage(img) {
+  if (img.dataset.fsNative !== '1' || img.dataset.fsNativeSeen === '1') return;
+  img.dataset.fsNativeSeen = '1';
+  if (nativeImageObserver) nativeImageObserver.observe(img);
+  else hydrateNativeImage(img);
+}
+
+function observeNativeImagesWithin(root) {
+  if (!root || root.nodeType !== 1) return;
+  if (root.matches?.('img[data-fs-native="1"]')) observeNativeImage(root);
+  root.querySelectorAll?.('img[data-fs-native="1"]').forEach(observeNativeImage);
+}
+
+/** 只安装在原生容器；浏览器直接加载原图，不额外搬运二进制。 */
+export function installNativeImageLoader() {
+  if (!IS_NATIVE || window.__fsNativeImageLoader) return;
+  window.__fsNativeImageLoader = true;
+  if ('IntersectionObserver' in window) {
+    nativeImageObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          nativeImageObserver.unobserve(entry.target);
+          hydrateNativeImage(entry.target);
+        });
+      },
+      { rootMargin: '400px 0px' }
+    );
+  }
+  observeNativeImagesWithin(document.body);
+  new MutationObserver((records) => {
+    records.forEach((record) => {
+      record.addedNodes.forEach(observeNativeImagesWithin);
+    });
+  }).observe(document.body, { childList: true, subtree: true });
+}
+
 export function image(src, alt, opts = {}) {
   const { className = '', name = alt, eager = false, sizes = '' } = opts;
+  const resolved = src ? mediaUrl(src) : '';
+  const bridgeNative = nativeImageNeeded(resolved);
+  const initial = bridgeNative ? TRANSPARENT_PIXEL : resolved || dishPlaceholder(name);
   return raw(
-    `<img class="${esc(className)}" src="${esc(src ? mediaUrl(src) : dishPlaceholder(name))}" alt="${esc(alt || name || '')}"` +
+    `<img class="${esc(className)}" src="${esc(initial)}" alt="${esc(alt || name || '')}"` +
       ` loading="${eager ? 'eager' : 'lazy'}" decoding="async" data-fs-name="${esc(name || alt || '中国菜')}"` +
+      (bridgeNative ? ' data-fs-native="1"' : '') +
       (sizes ? ` sizes="${esc(sizes)}"` : '') +
-      ` data-fs-src="${esc(src || '')}">`
+      ` data-fs-src="${esc(resolved)}">`
   );
 }
 

@@ -4,7 +4,7 @@
 > 审计基线：网页端 `f6ae0fc`（线上功能代码 `3da9444`）  
 > 审计范围：`src/`、`server/`、`public/`、`data/`、根构建配置、实际 API 行为  
 > 结论：网页端是「画册外壳 + 站内视图 + Node API」；APP 不复用画册交互，独立实现移动端页面，复用 `/api/`、账号、内容和 AI/Epicure 服务。  
-> 交付快照（2026-12-01 11:43）：APP 前端、Android 工程与 Debug APK 已生成；浏览器端 23 条路由完成竖屏/横屏巡检；APK 已在 **Android 15（API 35）Pixel 6 模拟器**安装并跑通原生启动、五栏导航、深路径重载、系统返回键、横竖屏和原生 Cookie 登录/发帖/评论（写路径在本地隔离后端验收，生产写未验收）。详细证据见 [`ANDROID-APP-TEST-REPORT.md`](./ANDROID-APP-TEST-REPORT.md)。
+> 交付快照（2026-12-01 12:20）：APP 前端、Android 工程与 Debug APK 已生成；浏览器端 23 条路由完成竖屏/横屏巡检；APK 已在 **Android 15（API 35）Pixel 6 模拟器**和 **OPPO PEYM00（Android 13 / API 33）真机**安装，跑通原生启动、五栏导航、深路径重载、系统返回键、横竖屏、真实账号只读浏览和本地隔离后端写路径（生产写未验收）。详细证据见 [`ANDROID-APP-TEST-REPORT.md`](./ANDROID-APP-TEST-REPORT.md)。
 
 ## 1. 审计结论
 
@@ -13,7 +13,7 @@
 - 网页端很多交互是画册专属（封面、开合、书签、左右纸页、流体转场）；APP 明确不复用，改为五栏底部导航和卡片页面。
 - 网页端并未实现提示词中列出的全部个人中心能力：**收藏、浏览历史、我的菜谱/帖子/评论、消息通知、全局搜索、头像/个人介绍编辑、用户协议/隐私政策页面目前没有对应服务端接口或页面**。APP 已用本地存储实现收藏与历史，并新增搜索、通知空态和关于页；但“双端账号同步”仍无接口，不能标记为已完成。
 - 网页端写接口普遍有 `sameOrigin()` 校验，登录还依赖 HttpOnly Cookie。APP 已用 Capacitor 原生 HTTP 桥接手动携带 `fs_session` Cookie，开发环境另有 Vite 代理剥离 `Origin/Referer`；这解决了联调，但也意味着原生请求不带 `Origin` 会被服务端视为同源，正式发布前应评估更严格的来源校验方案。
-- Android SDK、Gradle、build-tools 已安装（`E:\Android\Sdk`，Gradle 8.11.1，JDK 21）；Android 15（API 35）Pixel 6 模拟器已创建并完成 APK 安装、冷启动和原生运行时验证。仍是 Debug 签名，未做真机、Android 16 和发布签名验证。
+- Android SDK、Gradle、build-tools 已安装（`E:\Android\Sdk`，Gradle 8.11.1，JDK 21）；Android 15（API 35）Pixel 6 模拟器和 OPPO PEYM00（Android 13 / API 33）真机均已完成 APK 安装与原生运行时验证。仍是 Debug 签名，未做 Android 16、Android 6–12 和发布签名验证；生产写路径仍未验收。
 
 ### 1.1 当前实现状态（与上面的审计基线区分）
 
@@ -24,9 +24,9 @@
 | 内容系统 | 基本完成 | 首页/发现/图鉴/菜系/口味/菜品/搜索/视频/关于；图鉴“全部”实测 93 道（八大菜系 + 6 道 AI 菜）；原生包连正式 API 显示 87 道、20 条食客记录；视频真实搜索结果未验证 |
 | AI / 厨房 | 基本完成 | 推荐真实生成、菜品对话真实 SSE、AI 推荐菜 `ai_dish` 对话、Epicure 食材搭配真实返回；图鉴菜谱与营养分析真实完成一次，厨房 AI 创作一次 120 秒超时并显示中文错误。原生端 AI 对话未用可用模型账号复测 |
 | 社区 / 用户 | 浏览器与原生写路径均已本地验收；生产写未验收 | 本地隔离后端测试账号完成注册、登录、退出、发帖、评论；浏览器 DEV 与 Android 原生 `CapacitorHttp` 各跑通一次。未注册生产账号、未写入生产内容 |
-| Android 原生体验 | 已在模拟器验收 | Android 15（API 35）Pixel 6 AVD：安装、冷启动、五栏导航、深路径重载、系统返回键、横竖屏、安全区、原生 Cookie 会话、发帖/评论均通过；品牌图标/splash 已替换；`versionName 0.1.0`；Debug 证书 |
-| 双端回归 | 通过 | 网页源码零改动（`git diff -- src/ index.html vite.config.js` 为空）；网页根构建通过；网页画册封面开合、翻页、目录、合上已回归；APP 浏览器 23 路由 + 原生模拟器巡检通过 |
-| Debug APK | 已生成并在模拟器安装 | `android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,552 字节，SHA-256 `70D4EF050D8EF5A75EC91983CEEEBA385B038FDE994B1FEA542C1178F943ED9D` |
+| Android 原生体验 | 已在模拟器与真机验收 | Android 15（API 35）Pixel 6 AVD：安装、冷启动、五栏导航、深路径重载、系统返回键、横竖屏、安全区、原生 Cookie 会话、发帖/评论均通过。OPPO PEYM00（Android 13 / API 33）：安装包哈希一致、真实账号登录态保持、360×748 竖屏、764×308 横屏、系统返回、深路径、首页/图鉴/菜品/社区/帖子/管理只读页面通过；原生 HTTP 图片桥接后图片正常显示。品牌图标/splash 已替换；`versionName 0.1.0`；Debug 证书 |
+| 双端回归 | 通过 | 网页源码零改动（`git diff -- src/ index.html vite.config.js` 为空）；网页根构建通过；网页画册封面开合、翻页、目录、合上已回归；APP 浏览器 23 路由 + 原生模拟器/真机巡检通过 |
+| Debug APK | 已生成并在模拟器、真机安装 | `android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,552 字节，SHA-256 `1477D9798F75D47BC9011D61511706BA2A340960FBDEFAFFC1C451068BAB83B1` |
 
 ### 1.2 设备验证中发现并修复的问题
 
@@ -37,6 +37,8 @@
 | 系统返回键直接退出 APP | Android 返回键未经过页面路由，停在 `/discover` 也直接回桌面 | 增加 `@capacitor/app`，注册 `backButton`：弹层先关、一级 Tab 回首页、首页才退出、详情页走路由历史 | 模拟器返回键：详情→首页、发现→首页、首页→桌面 |
 | 底栏被系统导航条遮挡 | Edge-to-edge 下 412×915 视口底栏延伸到 915，导航条从 890 开始 | Capacitor `android.adjustMarginsForEdgeToEdge: "auto"`，WebView 收缩为 412×842 | 原生底栏底边 842，系统导航条不再覆盖；横屏无横向溢出 |
 | 游客响应残留旧会话令牌 | `/api/auth/me` 对游客返回 200+`user:null`，本机仍保存失效 `fs_session` | `refreshAuth()` 在 `user` 为空时清理 token 与账号缓存；401 同样清理，纯网络错误保留缓存 | 换回正式 API 后旧本地 token 被清除，页面回到“登录” |
+| 真机 HTTP 图片被 Mixed Content 拦截 | 页面在 `https://localhost`，`http://115.29.162.117/dishes/*.jpg` 全部被 WebView 拦截，菜图显示“图片暂不可用” | `lib/ui.js` 增加原生图片桥接：HTTP 图片经 `CapacitorHttp` 取二进制并转 data URL；浏览器仍直连原图 | 真机首页、菜品详情、图鉴滚动、社区列表、帖子详情图片均实际解码；logcat 无 Mixed Content |
+| Capacitor 调试日志暴露会话 Cookie | 真机 logcat 的 `CapacitorHttp` 请求参数包含 `fs_session` | `android.loggingBehavior: "none"` | 重新安装后 logcat 不再出现 `fs_session`；图片与账号态仍正常 |
 
 ## 2. 网页端路由与 APP 路由映射
 
@@ -166,11 +168,12 @@ android-app/
 1. **生产写路径未验收**：注册、登录、发帖、评论已在**本地隔离后端**（独立临时 SQLite）用测试账号跑通，浏览器 DEV 与 Android 原生 `CapacitorHttp` 各一次；本次没有注册生产账号，也没有向生产社区写入内容。因此可以声称“原生会话桥接可用”，不能声称“生产账号写入已验收”。
 2. **原生 SSE 不是真流式**：`CapacitorHttp` 不能边收边读，APP 的原生聊天会等完整响应后再按 SSE 格式解析；浏览器端仍是逐段流式。UI 不能宣称原生端“实时逐字输出”；原生 AI 对话也尚未用可用模型账号复测。
 3. **HTTPS 与明文流量**：线上目前只有 HTTP/80。Debug 包保留 `usesCleartextTraffic="true"` 和 `server.cleartext true` 以便联调；正式包必须切 HTTPS、关闭明文，并把 `API_BASE` 改为 HTTPS。
-4. **设备覆盖仍不完整**：已在高分辨率 Android 15（API 35）模拟器验证，但没有真机、没有 Android 16/低版本设备、没有弱网/后台保活/音频后台播放验证；Debug 证书不能上架。Android 16 会忽略 `windowOptOutEdgeToEdgeEnforcement` 类方案，当前使用 Capacitor `adjustMarginsForEdgeToEdge:auto`，仍需在 API 36 复测。
+4. **设备覆盖仍不完整**：已在 Android 15（API 35）模拟器和 OPPO PEYM00（Android 13 / API 33）真机验证；没有 Android 16、Android 6–12 设备，没有弱网/后台保活/音频后台播放验证；Debug 证书不能上架。Android 16 会忽略 `windowOptOutEdgeToEdgeEnforcement` 类方案，当前使用 Capacitor `adjustMarginsForEdgeToEdge:auto`，仍需在 API 36 复测。
 5. **图片上传只完成接口层验证**：浏览器上传返回 200 并写入帖子；因本地测试服务器的 `public/uploads` 与临时 cwd 不一致，图片静态 URL 在该测试环境 404，不能据此判定原生图片展示已完成。生产路径需用同 cwd 部署复测。
 6. **网页端缺失/本地替代**：收藏、历史目前是本机 `localStorage`；消息通知是空态；我的内容依赖现有社区接口，没有“我的”聚合接口；用户资料编辑、协议页没有服务端能力。不能标记为完整继承。
 7. **后台管理**：APP 只做管理员可见的受控入口；所有权限仍由服务端 `requireAdmin` 判定，不能把管理员凭据打进 APK。管理员分区真实读写未验收。
-8. **生产未改动**：本次没有部署代码、没有改数据库、没有动 `/opt/food-soul` 与 nginx；线上仍是原网页版本。
+8. **HTTP 图片桥接的代价**：为绕过 `https://localhost` 对 HTTP 图片的 Mixed Content 拦截，原生端用 `CapacitorHttp` 取图转 data URL，内存缓存上限 48 张、不落盘；冷启动后会重新请求已浏览图片，流量和耗时高于普通浏览器缓存。正式切 HTTPS 后应改回直连。
+9. **生产未改动**：本次没有部署代码、没有改数据库、没有动 `/opt/food-soul` 与 nginx；线上仍是原网页版本。
 
 ## 7. 验收口径
 

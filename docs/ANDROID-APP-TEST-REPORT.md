@@ -2,17 +2,17 @@
 
 > 日期：2026-12-01  
 > 被测代码：`android-app/`（未部署到生产）  
-> 测试方式：Vite 开发服务器 + Chrome DevTools 移动端仿真；Android 15（API 35）模拟器 + 真实 WebView；Android Studio Gradle 构建
+> 测试方式：Vite 开发服务器 + Chrome DevTools 移动端仿真；Android 15（API 35）模拟器 + 真实 WebView；OPPO PEYM00（Android 13 / API 33）真机 + 真实 WebView；Android Studio Gradle 构建
 >
-> 重要限制：只验证了 Debug 包和模拟器；没有真机、没有 Android 16/低版本设备、没有发布签名；写路径使用本地隔离后端，未写入生产账号与生产内容。
+> 重要限制：只验证了 Debug 包；没有 Android 16、Android 6–12 设备，没有发布签名；写路径使用本地隔离后端，未写入生产账号与生产内容。
 >
-> 最终包：`android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,552 字节，SHA-256 `70D4EF050D8EF5A75EC91983CEEEBA385B038FDE994B1FEA542C1178F943ED9D`。
+> 最终包：`android-app/android/app/build/outputs/apk/debug/app-debug.apk`，4,466,552 字节，SHA-256 `1477D9798F75D47BC9011D61511706BA2A340960FBDEFAFFC1C451068BAB83B1`。
 
 ## 1. 构建与包信息
 
 | 项目 | 结果 |
 | --- | --- |
-| APP 前端 `npm run build` | 通过，43 个模块；`dist/assets/index-*.js` 66.14 kB、`index-*.css` 90.27 kB |
+| APP 前端 `npm run build` | 通过，43 个模块；`dist/assets/index-*.js` 68.15 kB、`index-*.css` 90.27 kB |
 | Capacitor `npx cap sync android` | 通过；复制 `dist` 到 `android/app/src/main/assets/public` |
 | Android `gradlew assembleDebug` | 通过（Gradle 8.11.1 / JDK 21 / compileSdk 35） |
 | 关键依赖 | Capacitor 7.6.11、`@capacitor/app` 7.1.2、Vite 5.4.21 |
@@ -21,13 +21,13 @@
 | 应用名 / 启动 Activity | `食有灵 FOOD SOUL` / `com.foodsoul.app.MainActivity` |
 | 最低 / 目标 SDK | 23 / 35 |
 | 签名 | Android Debug 证书，`C=US, O=Android, CN=Android Debug`；SHA-256 `47baa62b7b54cb66d7e1357a82f600c2c3d0a9d196ca95cc78a51dfd57f3db23` |
-| 大小 / SHA-256 | 4,466,552 字节 / `70D4EF050D8EF5A75EC91983CEEEBA385B038FDE994B1FEA542C1178F943ED9D` |
+| 大小 / SHA-256 | 4,466,552 字节 / `1477D9798F75D47BC9011D61511706BA2A340960FBDEFAFFC1C451068BAB83B1` |
 | 资源检查 | APK 内含自适应/圆形/各密度启动图标、横竖屏 splash、`assets/public/index.html` 与绝对 `/assets` 产物 |
 | 网页端根构建 `npm run build` | 通过（85 模块）；`git diff -- src/ public/ index.html vite.config.js` 为空 |
 
-## 2. Android 模拟器原生验收
+## 2. Android 模拟器与真机原生验收
 
-环境：Pixel 6 AVD `foodsoul_test`，Android 15 / API 35，1080×2400、420 dpi（CSS 2.625x），System WebView 124.0.6367.219；Android 14 之前最低支持 23 但未实机覆盖。安装方式 `adb install -r`，通过 `adb forward` 连接 WebView DevTools 检查 DOM、视口与真实页面状态。
+模拟器环境：Pixel 6 AVD `foodsoul_test`，Android 15 / API 35，1080×2400、420 dpi（CSS 2.625x），System WebView 124.0.6367.219。安装方式 `adb install -r`，通过 `adb forward` 连接 WebView DevTools 检查 DOM、视口与真实页面状态。
 
 | 场景 | 结果 | 证据 |
 | --- | --- | --- |
@@ -69,6 +69,30 @@
 | 返回键直接退出 | 引入 `@capacitor/app`，注册 `backButton`：弹层→一级 Tab→首页→退出 | 发布页→首页、发现→首页、首页→桌面 |
 | 底栏被系统导航条遮挡 | `android.adjustMarginsForEdgeToEdge: "auto"` | 视口 412×842，底栏底边 842 |
 | 游客响应残留死令牌 | `refreshAuth()` 在 `user:null` 或 401 时清 token 与账号缓存；网络错误保留缓存 | 正式 API 下旧 token 被清除 |
+| 真机 HTTP 图片被 Mixed Content 拦截 | 真机页面是 `https://localhost`，WebView 拒绝加载 `http://115.29.162.117/dishes/*.jpg`；菜图全部落到“图片暂不可用” | `lib/ui.js` 增加原生图片桥接：对 `http://` 图片用 `CapacitorHttp` 取二进制转 data URL，浏览器端保持直连 | 首页、菜品详情、图鉴滚动、社区列表、帖子详情图片实际解码；logcat 无 Mixed Content |
+| Capacitor 调试日志暴露会话 Cookie | logcat 的 `CapacitorHttp` 请求参数可见 `fs_session` | `android.loggingBehavior: "none"` | 重装后 logcat 不再出现该 token；账号态和图片仍正常 |
+
+### 2.3 真机（OPPO PEYM00 / Android 13）
+
+环境：OPPO PEYM00，Android 13 / API 33，1080×2400、480 dpi（CSS 3x），System WebView 157.0.8103.50；USB 调试连接，`adb install -r` 覆盖安装后保留原应用数据。真机已登录一个正式账号（管理员角色），本轮只做只读操作，没有发帖、评论、上传或修改任何生产数据。
+
+| 场景 | 结果 | 证据 |
+| --- | --- | --- |
+| 安装包一致性 | 通过 | `adb pull` 出的 base.apk 与本地最终 APK 大小、SHA-256 完全一致 |
+| 覆盖安装、冷启动 | 通过 | 安装 `Success`；冷启动进入 `/`，Application 进程与 `MainActivity` 正常 |
+| 登录态持久化 | 通过 | 覆盖安装和 `force-stop` 后重启，账号仍为已登录管理员，无需重新登录 |
+| 竖屏视口 | 通过 | 360×748 CSS px，`scrollWidth === clientWidth === 360`，底栏底边 748，位于系统手势条上方 |
+| 横屏 | 通过 | 764×308 CSS px，`scrollWidth === clientWidth === 764`，底栏 640 宽居中、底边 308，无横向溢出；恢复竖屏正常 |
+| 系统返回键 | 通过 | 帖子详情→社区；发现（一级 Tab）→首页，不直接退出 |
+| 深路径重载 | 通过 | 强制 `location.href='/discover'` 后完整渲染发现页，标题与数据正确 |
+| 正式数据 | 通过 | 首页 87 道菜、8 大菜系、20 条食客记录；社区 19 条内容；菜品详情、帖子 3 条讨论均来自正式 API |
+| 个人中心 / 管理台 | 通过（只读） | “我的”显示管理员、本机收藏与历史；管理台概览 7 用户、93 菜品、AI `glm-4-flash`、Epicure 可用 |
+| 图片显示 | 通过（修复后） | 首页 hero 1024px、麻婆豆腐主图 1024px、图鉴滚动后陆续解码（一次观测 18 张）、社区与帖子图片正常；无“图片暂不可用”占位 |
+| 混合内容 | 通过（修复后） | 修复前 logcat 明确报 `Mixed Content ... blocked`；修复后清空日志复测无 Mixed Content、无 `net::ERR` |
+| 敏感日志 | 通过（修复后） | 修复前 logcat 可见会话 token；设置 `loggingBehavior:none` 并重装后不再出现 |
+| 生产写路径 | **未测** | 未在真机执行发帖、评论、图片上传、AI 生成或管理员写入，避免污染正式数据 |
+
+真机图片桥接实现：`image()` 在原生端对 HTTP 图片先放透明占位，`installNativeImageLoader()` 用 `IntersectionObserver` 在接近视口时通过 `CapacitorHttp` 取图，转成 data URL 后写入 `src`；内存 LRU 上限 48 张。浏览器端 `IS_NATIVE` 为 false，不启用这条路径，图片仍按原 URL 直连。
 
 ## 3. 浏览器仿真巡检
 
@@ -135,18 +159,19 @@
 
 ## 6. 未验证 / 未完成
 
-1. 真机、Android 16（API 36）、Android 6–13 低版本设备；当前只在 API 35 模拟器验证。
+1. Android 16（API 36）、Android 6–12 设备；真机只覆盖 OPPO Android 13，模拟器覆盖 API 35。
 2. 发布签名、HTTPS、关闭明文流量；当前是 Debug 证书 + HTTP/80。
-3. 生产账号注册/登录/发帖/评论/上传；测试只写本地隔离库。
+3. 生产账号发帖、评论、图片上传、AI 生成及管理员写入；真机只读，测试写路径只写本地隔离库。
 4. 原生 AI 对话用真实模型账号的完整往返；原生 `CapacitorHttp` 不支持真流式，只能整段返回后解析。
 5. 原生图片上传后的静态图展示；本地测试环境 404，原因是测试服务器 cwd 与 `public/uploads` 不一致，不能判定 APP 代码失败或通过。
 6. 厨房 AI 创作成功路径（本轮 120 秒超时）。
 7. 视频真实结果、音频后台播放、通知权限、系统分享。
-8. 管理员各分区真实读写（没有管理员测试账号；仅验证权限拦截）。
-9. 网页端全量自动化回归（本轮补做封面/翻页/目录/合上冒烟）。
+8. 管理员各分区真实写入；真机只验证了管理台概览和权限，不验证删除/封禁/配置修改。
+9. 图片桥接的内存缓存不落盘，冷启动后需重新请求已浏览图片；弱网/大图下的耗时尚未量化。
+10. 网页端全量自动化回归（本轮补做封面/翻页/目录/合上冒烟）。
 
 ## 7. 结论
 
-APP 已具备独立前端、独立 Android 工程、品牌资源和可安装的 Debug APK；核心内容浏览、图鉴、搜索、菜品详情、推荐、对话、菜谱、营养和 Epicure 风味分析具备真实调用链；Android 15 模拟器已完成启动、导航、深路径、返回键、旋转、安全区和原生 Cookie/发帖/评论验证。
+APP 已具备独立前端、独立 Android 工程、品牌资源和可安装的 Debug APK；核心内容浏览、图鉴、搜索、菜品详情、推荐、对话、菜谱、营养和 Epicure 风味分析具备真实调用链；Android 15 模拟器完成启动、导航、深路径、返回键、旋转、安全区和原生 Cookie/发帖/评论验证；OPPO Android 13 真机完成安装、真实账号只读浏览、竖横屏、返回键和图片显示验证，并在真机上发现并修复了 HTTP 图片 Mixed Content 与会话 Cookie 日志暴露问题。
 
-但“完整可发布”尚不成立：生产写路径未验收，原生 AI 未复测，图片上传展示有环境缺口，厨房 AI 创作超时，HTTPS 与发布签名未接入，真机和 Android 16 未覆盖。上述缺口不能以“界面已完成”代替。
+但“完整可发布”尚不成立：生产写路径未验收，原生 AI 未复测，图片上传展示有环境缺口，厨房 AI 创作超时，HTTPS 与发布签名未接入，Android 16 和 Android 6–12 未覆盖。上述缺口不能以“界面已完成”代替。
