@@ -24,6 +24,11 @@ export function postCard(post, { compact = false } = {}) {
             </div>`
           : ''}
         ${post.recipe ? html`<span class="post-card__recipe">${icon('book')} 附带菜谱</span>` : ''}
+        ${post.cityName || post.checkinId
+          ? html`<div class="post-card__place">
+              ${icon('mapPin')} ${post.cityName || '美食打卡'}${post.locationLabel ? ` · ${post.locationLabel}` : ''}${post.checkinId ? ' · 打卡同步' : ''}
+            </div>`
+          : ''}
         ${post.dishId || post.cuisineId || post.tasteId
           ? html`<div class="post-card__link">
               ${icon('mapPin')}

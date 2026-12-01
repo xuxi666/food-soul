@@ -1,0 +1,359 @@
+/**
+ * 美食地图的共享只读目录。
+ *
+ * 原则：
+ * 1. 菜品只来自现有 src/data/dishes.js，不复制、不生成第二套菜品。
+ * 2. 菜系/味型只来自现有 taxonomy。
+ * 3. 菜品到城市是编辑整理结果，只收录能明确对应传统发源地或公认代表城市的菜；
+ *    通用家常菜没有可靠城市归属时不强行上图。
+ * 4. 城市坐标用于地图锚点，不冒充用户 GPS 或餐厅坐标。
+ */
+import { DISHES } from '../src/data/dishes.js';
+import { CUISINE_BY_ID, CUISINES, TASTE_BY_ID, TASTES } from '../src/data/cuisines.js';
+
+/** 省级行政区划代码与简称；与 APP 内置 GeoJSON 的 properties.adcode 对齐。 */
+export const PROVINCES = [
+  { id: '110000', name: '北京市', shortName: '北京', region: '华北' },
+  { id: '120000', name: '天津市', shortName: '天津', region: '华北' },
+  { id: '130000', name: '河北省', shortName: '河北', region: '华北' },
+  { id: '140000', name: '山西省', shortName: '山西', region: '华北' },
+  { id: '150000', name: '内蒙古自治区', shortName: '内蒙古', region: '华北' },
+  { id: '210000', name: '辽宁省', shortName: '辽宁', region: '东北' },
+  { id: '220000', name: '吉林省', shortName: '吉林', region: '东北' },
+  { id: '230000', name: '黑龙江省', shortName: '黑龙江', region: '东北' },
+  { id: '310000', name: '上海市', shortName: '上海', region: '华东' },
+  { id: '320000', name: '江苏省', shortName: '江苏', region: '华东' },
+  { id: '330000', name: '浙江省', shortName: '浙江', region: '华东' },
+  { id: '340000', name: '安徽省', shortName: '安徽', region: '华东' },
+  { id: '350000', name: '福建省', shortName: '福建', region: '华东' },
+  { id: '360000', name: '江西省', shortName: '江西', region: '华东' },
+  { id: '370000', name: '山东省', shortName: '山东', region: '华东' },
+  { id: '410000', name: '河南省', shortName: '河南', region: '华中' },
+  { id: '420000', name: '湖北省', shortName: '湖北', region: '华中' },
+  { id: '430000', name: '湖南省', shortName: '湖南', region: '华中' },
+  { id: '440000', name: '广东省', shortName: '广东', region: '华南' },
+  { id: '450000', name: '广西壮族自治区', shortName: '广西', region: '华南' },
+  { id: '460000', name: '海南省', shortName: '海南', region: '华南' },
+  { id: '500000', name: '重庆市', shortName: '重庆', region: '西南' },
+  { id: '510000', name: '四川省', shortName: '四川', region: '西南' },
+  { id: '520000', name: '贵州省', shortName: '贵州', region: '西南' },
+  { id: '530000', name: '云南省', shortName: '云南', region: '西南' },
+  { id: '540000', name: '西藏自治区', shortName: '西藏', region: '西南' },
+  { id: '610000', name: '陕西省', shortName: '陕西', region: '西北' },
+  { id: '620000', name: '甘肃省', shortName: '甘肃', region: '西北' },
+  { id: '630000', name: '青海省', shortName: '青海', region: '西北' },
+  { id: '640000', name: '宁夏回族自治区', shortName: '宁夏', region: '西北' },
+  { id: '650000', name: '新疆维吾尔自治区', shortName: '新疆', region: '西北' },
+  { id: '710000', name: '台湾省', shortName: '台湾', region: '华东' },
+  { id: '810000', name: '香港特别行政区', shortName: '香港', region: '华南' },
+  { id: '820000', name: '澳门特别行政区', shortName: '澳门', region: '华南' }
+];
+
+/**
+ * 城市坐标表。省会/直辖市用于“手动选城市”和 GPS 最近城市；
+ * 有菜品归属的地级市用于地图锚点。坐标为城市中心附近，精确到约 1km，
+ * 只适合地图展示，不作为导航或纠纷定位依据。
+ */
+export const CITIES = [
+  { id: 'beijing', name: '北京', provinceId: '110000', coord: [116.4074, 39.9042] },
+  { id: 'tianjin', name: '天津', provinceId: '120000', coord: [117.2008, 39.0842] },
+  { id: 'shijiazhuang', name: '石家庄', provinceId: '130000', coord: [114.5149, 38.0428] },
+  { id: 'taiyuan', name: '太原', provinceId: '140000', coord: [112.5489, 37.8706] },
+  { id: 'huhehaote', name: '呼和浩特', provinceId: '150000', coord: [111.7492, 40.8426] },
+  { id: 'shenyang', name: '沈阳', provinceId: '210000', coord: [123.4315, 41.8057] },
+  { id: 'changchun', name: '长春', provinceId: '220000', coord: [125.3235, 43.8171] },
+  { id: 'haerbin', name: '哈尔滨', provinceId: '230000', coord: [126.5349, 45.8038] },
+  { id: 'shanghai', name: '上海', provinceId: '310000', coord: [121.4737, 31.2304] },
+  { id: 'nanjing', name: '南京', provinceId: '320000', coord: [118.7969, 32.0603] },
+  { id: 'suzhou', name: '苏州', provinceId: '320000', coord: [120.5853, 31.2989] },
+  { id: 'yangzhou', name: '扬州', provinceId: '320000', coord: [119.4127, 32.3942] },
+  { id: 'hangzhou', name: '杭州', provinceId: '330000', coord: [120.1551, 30.2741] },
+  { id: 'ningbo', name: '宁波', provinceId: '330000', coord: [121.5503, 29.8746] },
+  { id: 'shaoxing', name: '绍兴', provinceId: '330000', coord: [120.5820, 30.0303] },
+  { id: 'hefei', name: '合肥', provinceId: '340000', coord: [117.2272, 31.8206] },
+  { id: 'huangshan', name: '黄山', provinceId: '340000', coord: [118.3376, 29.7147] },
+  { id: 'jixi', name: '绩溪', provinceId: '340000', coord: [118.5785, 30.0675] },
+  { id: 'fuzhou', name: '福州', provinceId: '350000', coord: [119.2965, 26.0745] },
+  { id: 'xiamen', name: '厦门', provinceId: '350000', coord: [118.0894, 24.4798] },
+  { id: 'nanchang', name: '南昌', provinceId: '360000', coord: [115.8582, 28.6829] },
+  { id: 'jinan', name: '济南', provinceId: '370000', coord: [117.1201, 36.6512] },
+  { id: 'qingdao', name: '青岛', provinceId: '370000', coord: [120.3826, 36.0671] },
+  { id: 'zibo', name: '淄博', provinceId: '370000', coord: [118.0476, 36.8135] },
+  { id: 'dezhou', name: '德州', provinceId: '370000', coord: [116.3575, 37.4355] },
+  { id: 'zhengzhou', name: '郑州', provinceId: '410000', coord: [113.6254, 34.7466] },
+  { id: 'wuhan', name: '武汉', provinceId: '420000', coord: [114.3054, 30.5931] },
+  { id: 'changsha', name: '长沙', provinceId: '430000', coord: [112.9388, 28.2282] },
+  { id: 'xiangtan', name: '湘潭', provinceId: '430000', coord: [112.9440, 27.8297] },
+  { id: 'yongzhou', name: '永州', provinceId: '430000', coord: [111.6134, 26.4204] },
+  { id: 'xiangxi', name: '湘西', provinceId: '430000', coord: [109.7397, 28.3119] },
+  { id: 'guangzhou', name: '广州', provinceId: '440000', coord: [113.2644, 23.1291] },
+  { id: 'foshan', name: '佛山', provinceId: '440000', coord: [113.1214, 23.0215] },
+  { id: 'shunde', name: '顺德', provinceId: '440000', coord: [113.2933, 22.8052] },
+  { id: 'nanning', name: '南宁', provinceId: '450000', coord: [108.3669, 22.8170] },
+  { id: 'haikou', name: '海口', provinceId: '460000', coord: [110.1983, 20.0440] },
+  { id: 'chongqing', name: '重庆', provinceId: '500000', coord: [106.5516, 29.5630] },
+  { id: 'chengdu', name: '成都', provinceId: '510000', coord: [104.0665, 30.5723] },
+  { id: 'guiyang', name: '贵阳', provinceId: '520000', coord: [106.6302, 26.6477] },
+  { id: 'kunming', name: '昆明', provinceId: '530000', coord: [102.8329, 24.8801] },
+  { id: 'lasa', name: '拉萨', provinceId: '540000', coord: [91.1409, 29.6456] },
+  { id: 'xian', name: '西安', provinceId: '610000', coord: [108.9398, 34.3416] },
+  { id: 'lanzhou', name: '兰州', provinceId: '620000', coord: [103.8343, 36.0611] },
+  { id: 'xining', name: '西宁', provinceId: '630000', coord: [101.7782, 36.6171] },
+  { id: 'yinchuan', name: '银川', provinceId: '640000', coord: [106.2309, 38.4872] },
+  { id: 'wulumuqi', name: '乌鲁木齐', provinceId: '650000', coord: [87.6168, 43.8256] },
+  { id: 'taipei', name: '台北', provinceId: '710000', coord: [121.5654, 25.0330] },
+  { id: 'xianggang', name: '香港', provinceId: '810000', coord: [114.1694, 22.3193] },
+  { id: 'aomen', name: '澳门', provinceId: '820000', coord: [113.5439, 22.1987] }
+];
+
+/**
+ * 菜品 → 城市。规则：
+ * - 只用“传统发源地”或“业界公认代表城市”，不做菜系默认省份的机械分配。
+ * - 查不到可靠城市的菜不收录，地图会明确显示“未收录城市”。
+ * - placeNote 是编辑说明，方便后续复核；不是官方认定。
+ */
+export const DISH_PLACES = {
+  'mapo-tofu': { cityId: 'chengdu', placeNote: '陈麻婆豆腐传统发源地：成都' },
+  'shui-zhu-yu': { cityId: 'chongqing', placeNote: '重庆江湖菜代表' },
+  'bai-qie-ji': { cityId: 'guangzhou', placeNote: '粤菜代表城市：广州' },
+  'tang-cu-li-yu': { cityId: 'jinan', placeNote: '鲁菜传统代表城市：济南' },
+  'cong-shao-hai-shen': { cityId: 'jinan', placeNote: '鲁菜经典葱烧技法代表城市：济南' },
+  'song-shu-gui-yu': { cityId: 'suzhou', placeNote: '苏帮菜代表：苏州' },
+  'shi-zi-tou': { cityId: 'yangzhou', placeNote: '扬州狮子头' },
+  'xi-hu-cu-yu': { cityId: 'hangzhou', placeNote: '杭州西湖传统名菜' },
+  'long-jing-xia-ren': { cityId: 'hangzhou', placeNote: '杭州龙井茶入馔代表' },
+  'fo-tiao-qiang': { cityId: 'fuzhou', placeNote: '闽菜首席代表：福州' },
+  'li-zhi-rou': { cityId: 'fuzhou', placeNote: '闽菜福州传统甜酸味型' },
+  'duo-jiao-yu-tou': { cityId: 'changsha', placeNote: '湖南剁椒鱼头，长沙为代表城市' },
+  'xiao-chao-huang-niu-rou': { cityId: 'changsha', placeNote: '长沙小炒代表' },
+  'chou-gui-yu': { cityId: 'huangshan', placeNote: '徽州臭鳜鱼传统发源地' },
+  'huang-shan-dun-ge': { cityId: 'huangshan', placeNote: '黄山传统炖菜' },
+  'yangzhi-ganlu': { cityId: 'xianggang', placeNote: '港式甜品代表' },
+  huiguorou: { cityId: 'chengdu', placeNote: '川菜家常代表城市：成都' },
+  gongbaojiding: { cityId: 'chengdu', placeNote: '川菜代表城市：成都' },
+  yuxiangrousi: { cityId: 'chengdu', placeNote: '川菜鱼香味型代表城市：成都' },
+  fupifeipian: { cityId: 'chengdu', placeNote: '成都传统名菜' },
+  'guangshi-shaoe': { cityId: 'guangzhou', placeNote: '广式烧腊代表城市：广州' },
+  'laohuo-liangtang': { cityId: 'guangzhou', placeNote: '广府老火汤代表' },
+  'mizhi-chashao': { cityId: 'guangzhou', placeNote: '广式叉烧代表城市：广州' },
+  xiajiao: { cityId: 'guangzhou', placeNote: '广式早茶代表城市：广州' },
+  'ganchao-hefen': { cityId: 'guangzhou', placeNote: '广府干炒牛河代表' },
+  'dazhu-gansi': { cityId: 'yangzhou', placeNote: '淮扬菜代表：扬州' },
+  yanshuiya: { cityId: 'nanjing', placeNote: '南京盐水鸭' },
+  'yangzhou-chaofan': { cityId: 'yangzhou', placeNote: '扬州炒饭' },
+  'wensi-doufu': { cityId: 'yangzhou', placeNote: '淮扬刀工代表：扬州' },
+  'xiefen-shizitou': { cityId: 'yangzhou', placeNote: '淮扬蟹粉狮子头' },
+  'jiuzhuan-dachang': { cityId: 'jinan', placeNote: '鲁菜经典：济南' },
+  'youmen-daxia': { cityId: 'qingdao', placeNote: '鲁菜胶东海鲜代表城市：青岛' },
+  'dezhou-paji': { cityId: 'dezhou', placeNote: '德州扒鸡发源地' },
+  'naitang-pucai': { cityId: 'jinan', placeNote: '鲁菜奶汤代表城市：济南' },
+  'sixi-wanzi': { cityId: 'jinan', placeNote: '鲁菜宴席代表城市：济南' },
+  'guota-doufu': { cityId: 'jinan', placeNote: '鲁菜锅塌技法代表城市：济南' },
+  'boshan-suguo': { cityId: 'zibo', placeNote: '淄博博山传统酥锅' },
+  'bazi-rou': { cityId: 'jinan', placeNote: '济南把子肉' },
+  'nongjia-xiaochaorou': { cityId: 'changsha', placeNote: '湖南小炒代表城市：长沙' },
+  'lajiao-chaorou': { cityId: 'changsha', placeNote: '湘菜辣椒炒肉代表城市：长沙' },
+  'lawei-hezheng': { cityId: 'changsha', placeNote: '湘菜腊味代表城市：长沙' },
+  'dongan-ziji': { cityId: 'yongzhou', placeNote: '永州东安子鸡发源地' },
+  'yongzhou-xueya': { cityId: 'yongzhou', placeNote: '永州血鸭发源地' },
+  'maoshi-hongshaorou': { cityId: 'xiangtan', placeNote: '韶山毛氏红烧肉，湘潭代表' },
+  'kouwei-xia': { cityId: 'changsha', placeNote: '长沙口味虾' },
+  'xiangxi-waipocai': { cityId: 'xiangxi', placeNote: '湘西外婆菜' },
+  zuipaigu: { cityId: 'fuzhou', placeNote: '闽菜福州醉排骨' },
+  hongzaoyu: { cityId: 'fuzhou', placeNote: '闽菜红糟代表城市：福州' },
+  'fujian-yuwan': { cityId: 'fuzhou', placeNote: '福州鱼丸' },
+  'haili-jian': { cityId: 'xiamen', placeNote: '闽南海蛎煎代表城市：厦门' },
+  'jitang-cuhaibang': { cityId: 'fuzhou', placeNote: '闽菜鸡汤汆海蚌' },
+  'danzao-xiangluopian': { cityId: 'fuzhou', placeNote: '闽菜淡糟香螺片' },
+  'taiji-yuni': { cityId: 'fuzhou', placeNote: '福州太极芋泥' },
+  'fuzhou-xianmian': { cityId: 'fuzhou', placeNote: '福州线面' },
+  'xuecai-datanghuangyu': { cityId: 'ningbo', placeNote: '宁波雪菜大汤黄鱼' },
+  'hangzhou-jiangya': { cityId: 'hangzhou', placeNote: '杭州酱鸭' },
+  'ganzha-xiangling': { cityId: 'hangzhou', placeNote: '杭州干炸响铃' },
+  'songshao-yugeng': { cityId: 'hangzhou', placeNote: '杭州宋嫂鱼羹' },
+  'pianer-chuan': { cityId: 'hangzhou', placeNote: '杭州片儿川' },
+  maodoufu: { cityId: 'huangshan', placeNote: '徽州毛豆腐' },
+  'huizhou-hongshaorou': { cityId: 'huangshan', placeNote: '徽州红烧肉' },
+  'wenzheng-shansun': { cityId: 'huangshan', placeNote: '徽州问政山笋' },
+  'daoban-xiang': { cityId: 'huangshan', placeNote: '徽州刀板香' },
+  'hushi-yipinguo': { cityId: 'jixi', placeNote: '胡适故里绩溪一品锅' },
+  'huizhou-yuanzi': { cityId: 'huangshan', placeNote: '徽州圆子' },
+  'huotui-dunjiayu': { cityId: 'huangshan', placeNote: '徽州火腿炖甲鱼' },
+  'li-hongzhang-zahui': { cityId: 'hefei', placeNote: '李鸿章杂烩，合肥代表' },
+  huoguo: { cityId: 'chongqing', placeNote: '重庆火锅' },
+  laziji: { cityId: 'chongqing', placeNote: '重庆歌乐山辣子鸡' },
+  suancaiyu: { cityId: 'chongqing', placeNote: '重庆江湖菜酸菜鱼' },
+  'dongpo-pork': { cityId: 'hangzhou', placeNote: '杭州东坡肉' },
+  'cong-oil-noodle': { cityId: 'shanghai', placeNote: '上海葱油拌面' },
+  xiaolongbao: { cityId: 'shanghai', placeNote: '上海南翔小笼代表' },
+  yanduxian: { cityId: 'shanghai', placeNote: '上海腌笃鲜' },
+  'mapo-qiezi': { cityId: 'chengdu', placeNote: '川菜鱼香茄子代表城市：成都' },
+  choudoufu: { cityId: 'changsha', placeNote: '长沙臭豆腐' },
+  'suancai-fen': { cityId: 'chongqing', placeNote: '重庆酸辣粉' },
+  'lazhi-chaofan': { cityId: 'guangzhou', placeNote: '广式腊味煲仔饭代表' },
+  tangyuan: { cityId: 'ningbo', placeNote: '宁波黑芝麻汤圆' },
+  shuangpinai: { cityId: 'shunde', placeNote: '顺德双皮奶' },
+  'hongdou-shayong': { cityId: 'guangzhou', placeNote: '广式红豆沙' }
+};
+
+const PROVINCE_BY_ID = new Map(PROVINCES.map((p) => [p.id, p]));
+const CITY_BY_ID = new Map(CITIES.map((c) => [c.id, c]));
+const DISH_BY_ID = new Map(DISHES.map((d) => [d.id, d]));
+
+function cityPublic(city) {
+  const province = PROVINCE_BY_ID.get(city.provinceId);
+  return {
+    id: city.id,
+    name: city.name,
+    provinceId: city.provinceId,
+    provinceName: province?.shortName || '',
+    provinceFullName: province?.name || '',
+    coord: city.coord,
+    dishCount: 0,
+    checkinCount: 0
+  };
+}
+
+function dishPublic(dish, place) {
+  const city = place ? CITY_BY_ID.get(place.cityId) : null;
+  const province = city ? PROVINCE_BY_ID.get(city.provinceId) : null;
+  return {
+    id: dish.id,
+    name: dish.name,
+    nameEn: dish.nameEn || '',
+    image: dish.image || '',
+    alt: dish.alt || dish.name,
+    oneLiner: dish.oneLiner || '',
+    cuisine: dish.cuisine || '',
+    cuisineName: CUISINE_BY_ID[dish.cuisine]?.name || '',
+    tastes: Array.isArray(dish.tastes) ? dish.tastes : [],
+    tasteNames: (dish.tastes || []).map((id) => TASTE_BY_ID[id]?.name).filter(Boolean),
+    cityId: city?.id || '',
+    cityName: city?.name || '',
+    provinceId: province?.id || '',
+    provinceName: province?.shortName || '',
+    placeNote: place?.placeNote || ''
+  };
+}
+
+const mappedDishes = [];
+const unmappedDishes = [];
+for (const dish of DISHES) {
+  const place = DISH_PLACES[dish.id];
+  const city = place ? CITY_BY_ID.get(place.cityId) : null;
+  if (!place || !city) {
+    unmappedDishes.push({ id: dish.id, name: dish.name, cuisine: dish.cuisine });
+    continue;
+  }
+  mappedDishes.push(dishPublic(dish, place));
+}
+
+const cityDishCounts = new Map();
+for (const dish of mappedDishes) {
+  cityDishCounts.set(dish.cityId, (cityDishCounts.get(dish.cityId) || 0) + 1);
+}
+
+export const MAP_META = {
+  dishTotal: DISHES.length,
+  mappedDishTotal: mappedDishes.length,
+  unmappedDishTotal: unmappedDishes.length,
+  unmappedDishes,
+  mappingRule:
+    '只收录能明确对应传统发源地或公认代表城市的菜品；通用家常菜没有可靠城市归属时不进入地图，也不按菜系默认省份强行分配。',
+  geoSource: '阿里云 DataV.GeoAtlas 行政区划边界（开发阶段）',
+  geoLicenseNote:
+    '公开 GeoJSON 未附正式审图号；正式上架前必须替换为有审图号的标准地图并完成合规审核。',
+  cityCoordNote: '城市坐标为城市中心附近，仅用于地图锚点，不作为导航或精确地址。',
+  updatedAt: '2026-07-11'
+};
+
+export function listProvinces() {
+  return PROVINCES.map((p) => ({ ...p }));
+}
+
+export function listCities() {
+  return CITIES.map((city) => {
+    const item = cityPublic(city);
+    item.dishCount = cityDishCounts.get(city.id) || 0;
+    return item;
+  });
+}
+
+export function findCity(id) {
+  const city = CITY_BY_ID.get(String(id || ''));
+  return city ? cityPublic(city) : null;
+}
+
+export function findProvince(id) {
+  const p = PROVINCE_BY_ID.get(String(id || ''));
+  return p ? { ...p } : null;
+}
+
+export function listDishesForCity(cityId) {
+  return mappedDishes.filter((d) => d.cityId === cityId);
+}
+
+export function findDishPlace(dishId) {
+  return mappedDishes.find((d) => d.id === dishId) || null;
+}
+
+export function distributionByProvince() {
+  const cuisine = Object.fromEntries(
+    PROVINCES.map((p) => [p.id, { total: 0, counts: Object.fromEntries(CUISINES.map((c) => [c.id, 0])) }])
+  );
+  const taste = Object.fromEntries(
+    PROVINCES.map((p) => [p.id, { total: 0, counts: Object.fromEntries(TASTES.map((t) => [t.id, 0])) }])
+  );
+  for (const dish of mappedDishes) {
+    if (!dish.provinceId) continue;
+    const c = cuisine[dish.provinceId];
+    const t = taste[dish.provinceId];
+    if (c) {
+      c.total += 1;
+      c.counts[dish.cuisine] = (c.counts[dish.cuisine] || 0) + 1;
+    }
+    if (t) {
+      t.total += 1;
+      for (const id of dish.tastes) t.counts[id] = (t.counts[id] || 0) + 1;
+    }
+  }
+  return { cuisine, taste };
+}
+
+/** 供 /api/map/catalog 使用的完整只读目录。 */
+export function mapCatalog() {
+  return {
+    meta: MAP_META,
+    provinces: listProvinces(),
+    cities: listCities(),
+    dishes: mappedDishes,
+    distribution: distributionByProvince(),
+    categories: {
+      cuisines: CUISINES.map((c) => ({ id: c.id, name: c.name, color: c.accent, en: c.en })),
+      tastes: TASTES.map((t) => ({ id: t.id, name: t.name, color: t.color, en: t.en }))
+    }
+  };
+}
+
+export function cityDetail(cityId) {
+  const city = findCity(cityId);
+  if (!city) return null;
+  const dishes = listDishesForCity(city.id);
+  const cuisines = {};
+  const tastes = {};
+  for (const dish of dishes) {
+    cuisines[dish.cuisine] = (cuisines[dish.cuisine] || 0) + 1;
+    for (const taste of dish.tastes) tastes[taste] = (tastes[taste] || 0) + 1;
+  }
+  return { city, dishes, cuisines, tastes };
+}
+
+export function allDishIds() {
+  return DISHES.map((d) => d.id);
+}
+
+export function dishExists(id) {
+  return DISH_BY_ID.has(String(id || ''));
+}
+
+export { DISH_BY_ID, CITY_BY_ID, PROVINCE_BY_ID };

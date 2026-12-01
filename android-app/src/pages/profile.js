@@ -37,6 +37,7 @@ async function avatarDataUrl(file) {
 }
 
 const MENU = [
+  { href: '/profile/footprints', icon: 'globe', title: '我的美食足迹', sub: '地图足迹、打卡日记与隐私' },
   { href: '/profile/favorites', icon: 'heart', title: '我的收藏', sub: '菜品与帖子，换设备不同步' },
   { href: '/profile/history', icon: 'clock', title: '浏览历史', sub: '只保存在这台设备' },
   { href: '/profile/content?view=posts', icon: 'edit', title: '我的帖子', sub: '当前账号发布的社区内容' },

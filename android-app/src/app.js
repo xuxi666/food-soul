@@ -7,6 +7,7 @@ const NAV = [
   { tab: 'home', href: '/', label: '首页', icon: 'home' },
   { tab: 'recommend', href: '/recommend', label: 'AI推荐', icon: 'sparkles' },
   { tab: 'kitchen', href: '/kitchen', label: 'AI厨房', icon: 'chef' },
+  { tab: 'map', href: '/map', label: '美食地图', icon: 'globe' },
   { tab: 'community', href: '/community', label: '社区', icon: 'users' },
   { tab: 'profile', href: '/profile', label: '我的', icon: 'user' }
 ];
@@ -123,7 +124,7 @@ function bindNativeBack() {
       closeSheet();
       return;
     }
-    const tabRoots = new Set(['/discover', '/recommend', '/kitchen', '/community', '/profile']);
+    const tabRoots = new Set(['/discover', '/recommend', '/kitchen', '/map', '/community', '/profile']);
     if (location.pathname === '/') {
       App.exitApp();
       return;
@@ -153,7 +154,8 @@ function showFirstRunNote() {
         <div class="intro-sheet__mark">食</div>
         <p>APP 与网页共用同一套菜品、菜谱、社区和 AI 服务，但导航、画册阅读和交互是重新设计的移动端，不是网页套壳。</p>
         <ul class="intro-list">
-          <li><b>底部五栏</b><span>首页、AI推荐、AI厨房、社区、我的</span></li>
+          <li><b>底部六栏</b><span>首页、AI推荐、AI厨房、美食地图、社区、我的</span></li>
+          <li><b>真实地图</b><span>省份、城市、菜系分布与打卡足迹，来自真实菜品数据</span></li>
           <li><b>数据同源</b><span>菜品与社区内容来自线上 API，不使用假数据</span></li>
           <li><b>本机优先</b><span>收藏与浏览历史只存在本机；后端暂无同步接口</span></li>
         </ul>

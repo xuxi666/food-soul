@@ -33,6 +33,7 @@ import { resolveAIConfig, getSiteMode, getSiteAIStatus } from './site-ai.mjs';
 import { analyzeNutrition, nutritionPublicInfo } from './nutrition-service.mjs';
 import { rateLimit } from './rate-limit.mjs';
 import { handleAdmin, getAssetOverrides, submitReport } from './admin-routes.mjs';
+import { handleMapApi } from './map-api.mjs';
 
 /* ------------------------------------------------------------------ *
  * 小工具
@@ -1586,6 +1587,9 @@ export async function handleApi(req, res) {
 
   try {
     if (path.startsWith('/api/admin')) return await handleAdmin(req, res, url);
+
+    // 美食地图 / 打卡 / 足迹：独立新增路由，不改变既有 API 行为。
+    if (path === '/api/map' || path.startsWith('/api/map/')) return await handleMapApi(req, res, url);
 
     // 前端启动时拉取卡片/菜品图片覆盖（公开只读）
     if (req.method === 'GET' && path === '/api/assets/overrides') {

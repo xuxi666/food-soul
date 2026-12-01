@@ -912,10 +912,10 @@ img.is-placeholder {
   bottom: 0;
   z-index: 70;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  width: min(100vw, 560px);
+  grid-template-columns: repeat(6, 1fr);
+  width: min(100vw, 620px);
   height: calc(var(--nav-height) + var(--safe-bottom));
-  padding: 7px 8px calc(7px + var(--safe-bottom));
+  padding: 6px 6px calc(6px + var(--safe-bottom));
   transform: translateX(-50%);
   background: rgba(255, 254, 250, 0.92);
   border-top: 1px solid rgba(64, 48, 34, 0.1);

@@ -1,0 +1,575 @@
+/**
+ * 美食地图 / 打卡 / 足迹接口。
+ *
+ * 独立挂载在 /api/map 下，只新增路由，不改变既有 /api/posts、/api/dishes。
+ * 写操作要求登录 + 同源；原生 APP 无 Origin 的请求沿用现有 sameOrigin 规则。
+ */
+import crypto from 'node:crypto';
+import { findUserById } from './db.mjs';
+import { getCurrentUser, requireUser, sameOrigin } from './auth.mjs';
+import {
+  CITY_BY_ID,
+  DISH_BY_ID,
+  PROVINCE_BY_ID,
+  cityDetail,
+  dishExists,
+  findCity,
+  mapCatalog
+} from './food-map.mjs';
+import { TASTE_BY_ID } from '../src/data/cuisines.js';
+import {
+  createCheckin,
+  findCheckinByClient,
+  findCheckinById,
+  listCheckins,
+  listUserCheckins,
+  publicCountsByCity,
+  setCheckinPost,
+  softDeleteCheckin,
+  statsForUser,
+  updateCheckin
+} from './checkin-store.mjs';
+import { addPost, findPost, findPostByCheckin, softDeletePost, syncCheckinPost } from './community.mjs';
+
+function send(res, status, payload) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(payload));
+}
+
+function readBody(req, limit = 200_000) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let over = false;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      if (over) return;
+      size += chunk.length;
+      if (size > limit) {
+        over = true;
+        chunks.length = 0;
+        req.resume();
+        const err = new Error('请求体过大');
+        err.status = 413;
+        reject(err);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (over) return;
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        const err = new Error('请求体不是合法 JSON');
+        err.status = 400;
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function authorOf(userId) {
+  const user = findUserById(userId);
+  if (!user) return { id: userId || '', name: '已注销食客', avatar: '' };
+  return { id: user.id, name: user.name || String(user.email || '').split('@')[0] || '食客', avatar: user.avatar || '' };
+}
+
+function dishOf(id) {
+  const dish = DISH_BY_ID.get(String(id || ''));
+  if (!dish) return null;
+  return {
+    id: dish.id,
+    name: dish.name,
+    image: dish.image || '',
+    cuisine: dish.cuisine || '',
+    tastes: Array.isArray(dish.tastes) ? dish.tastes : []
+  };
+}
+
+function tasteNames(ids) {
+  return (Array.isArray(ids) ? ids : []).map((id) => TASTE_BY_ID[id]?.name).filter(Boolean);
+}
+
+function serializeCheckin(c, { viewerId = '', postCache = new Map() } = {}) {
+  const city = findCity(c.cityId);
+  const province = c.provinceId ? PROVINCE_BY_ID.get(c.provinceId) : city ? PROVINCE_BY_ID.get(city.provinceId) : null;
+  const isOwner = Boolean(viewerId && viewerId === c.userId);
+  const post = c.postId ? (postCache.has(c.postId) ? postCache.get(c.postId) : findPost(c.postId)) : null;
+  if (c.postId && !postCache.has(c.postId)) postCache.set(c.postId, post);
+  const exact = c.locationPrecision === 'exact' && c.latitude != null && c.longitude != null;
+  const mapLat = exact ? c.latitude : city?.coord?.[1] ?? null;
+  const mapLng = exact ? c.longitude : city?.coord?.[0] ?? null;
+  return {
+    id: c.id,
+    dishId: c.dishId || '',
+    dish: dishOf(c.dishId),
+    cityId: c.cityId,
+    cityName: city?.name || '',
+    provinceId: province?.id || c.provinceId || '',
+    provinceName: province?.shortName || '',
+    locationLabel: c.locationLabel || '',
+    locationPrecision: c.locationPrecision,
+    latitude: isOwner || exact ? c.latitude : null,
+    longitude: isOwner || exact ? c.longitude : null,
+    mapLat,
+    mapLng,
+    locationAccuracy: isOwner ? c.locationAccuracy : null,
+    locationSource: isOwner ? c.locationSource : '',
+    visibility: c.visibility,
+    content: c.content,
+    tasteTags: c.tasteTags,
+    tasteNames: tasteNames(c.tasteTags),
+    photos: c.photos,
+    postId: c.postId || '',
+    postDeleted: Boolean(post?.deletedAt),
+    author: authorOf(c.userId),
+    canEdit: isOwner,
+    createdAt: c.createdAt,
+    updatedAt: c.updatedAt
+  };
+}
+
+function publicOnlyCatalog() {
+  const catalog = mapCatalog();
+  const counts = publicCountsByCity();
+  catalog.cities = catalog.cities.map((city) => ({ ...city, checkinCount: counts[city.id] || 0 }));
+  catalog.meta = {
+    ...catalog.meta,
+    publicCheckinTotal: Object.values(counts).reduce((sum, n) => sum + n, 0)
+  };
+  return catalog;
+}
+
+function checkCity(cityId) {
+  const city = CITY_BY_ID.get(String(cityId || ''));
+  if (!city) return null;
+  const province = PROVINCE_BY_ID.get(city.provinceId);
+  return { city, province };
+}
+
+function normalizePhotos(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) return null;
+  const list = value.filter((x) => typeof x === 'string' && /^\/uploads\/[A-Za-z0-9._-]+$/.test(x));
+  if (list.length !== value.length) return null;
+  return list.slice(0, 6);
+}
+
+function normalizeTastes(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value)) return null;
+  const list = [...new Set(value.filter((x) => typeof x === 'string' && TASTE_BY_ID[x]))];
+  return list.slice(0, 8);
+}
+
+function validateLocation(body) {
+  const lat = body.latitude === '' || body.latitude == null ? null : Number(body.latitude);
+  const lng = body.longitude === '' || body.longitude == null ? null : Number(body.longitude);
+  if (lat != null && (!Number.isFinite(lat) || lat < -90 || lat > 90)) return { error: '纬度不合法' };
+  if (lng != null && (!Number.isFinite(lng) || lng < -180 || lng > 180)) return { error: '经度不合法' };
+  if ((lat == null) !== (lng == null)) return { error: '经纬度必须同时提供' };
+  const precision = body.locationPrecision === 'exact' ? 'exact' : 'city';
+  if (precision === 'exact' && (lat == null || lng == null)) return { error: '精确位置需要经纬度' };
+  const source = ['gps', 'manual'].includes(body.locationSource) ? body.locationSource : lat != null ? 'gps' : 'manual';
+  const accuracy = body.locationAccuracy == null ? null : Number(body.locationAccuracy);
+  return {
+    latitude: lat,
+    longitude: lng,
+    locationAccuracy: Number.isFinite(accuracy) && accuracy >= 0 ? Math.round(accuracy) : null,
+    locationSource: source,
+    locationPrecision: precision
+  };
+}
+
+function buildPostContent(checkin, city, dish) {
+  const location = `📍 ${city.name}${checkin.locationLabel ? ` · ${checkin.locationLabel}` : ''}`;
+  let content = String(checkin.content || '').trim();
+  content = `${content}\n\n${location}`.slice(0, 800);
+  const title = `在${city.name}打卡${dish ? ` · ${dish.name}` : ''}`.slice(0, 80);
+  return { title, content };
+}
+
+function createPostForCheckin(checkin, user, body = {}) {
+  const found = checkCity(checkin.cityId);
+  if (!found) return { ok: false, error: '城市不存在' };
+  const { city, province } = found;
+  const dish = dishOf(checkin.dishId);
+  const { title, content } = buildPostContent(checkin, city, dish);
+  try {
+    const post = addPost({
+      title,
+      content,
+      kind: '美食打卡',
+      images: checkin.photos.slice(0, 3),
+      image: checkin.photos[0] || '',
+      dishId: checkin.dishId || '',
+      author: { id: user.id, name: user.name || String(user.email || '').split('@')[0] || '食客', avatar: user.avatar || '' },
+      checkinId: checkin.id,
+      cityId: city.id,
+      cityName: city.name,
+      locationLabel: checkin.locationLabel,
+      locationPrecision: checkin.locationPrecision
+    });
+    setCheckinPost(checkin.id, user.id, post.id);
+    return { ok: true, post };
+  } catch (error) {
+    console.error('[map] 打卡同步社区失败', error?.stack || error);
+    return { ok: false, error: '社区同步失败，打卡已保存，可稍后重试' };
+  }
+}
+
+function syncExistingPost(checkin, patch = {}) {
+  if (!checkin.postId) return { ok: false, reason: 'no-post' };
+  const result = syncCheckinPost(checkin.id, patch);
+  if (!result.ok) return result;
+  return { ok: true, post: result.post };
+}
+
+function ensureIdempotentPost(checkin, user) {
+  if (!checkin.postId) return { ok: false, reason: 'no-post' };
+  const post = findPost(checkin.postId);
+  if (!post) return { ok: false, reason: 'missing' };
+  if (post.deletedAt) return { ok: false, reason: 'deleted' };
+  return { ok: true, post };
+}
+
+async function handleCatalog(req, res) {
+  return send(res, 200, publicOnlyCatalog());
+}
+
+async function handleCity(req, res, cityId) {
+  const detail = cityDetail(cityId);
+  if (!detail) return send(res, 404, { error: '城市不存在' });
+  const viewer = getCurrentUser(req);
+  const rows = listCheckins({ cityId, publicOnly: true, limit: 30 });
+  const postCache = new Map();
+  detail.checkins = rows.map((c) => serializeCheckin(c, { viewerId: viewer?.id || '', postCache }));
+  detail.city.checkinCount = rows.length;
+  return send(res, 200, detail);
+}
+
+async function handleListCheckins(req, res, url) {
+  const viewer = getCurrentUser(req);
+  const cityId = String(url.searchParams.get('cityId') || '');
+  const userId = String(url.searchParams.get('userId') || '');
+  const limit = Math.min(300, Math.max(1, Number(url.searchParams.get('limit')) || 200));
+  let rows;
+  if (userId && viewer?.id === userId) rows = listCheckins({ userId, limit });
+  else rows = listCheckins({ publicOnly: true, cityId, limit });
+  if (userId && viewer?.id !== userId) rows = rows.filter((c) => c.userId === userId);
+
+  let bbox = null;
+  const bboxRaw = String(url.searchParams.get('bbox') || '');
+  if (bboxRaw) {
+    const nums = bboxRaw.split(',').map(Number);
+    if (nums.length === 4 && nums.every(Number.isFinite)) bbox = nums;
+  }
+  const postCache = new Map();
+  let items = rows.map((c) => serializeCheckin(c, { viewerId: viewer?.id || '', postCache }));
+  if (bbox) {
+    const [minLng, minLat, maxLng, maxLat] = bbox;
+    items = items.filter(
+      (c) =>
+        c.mapLng != null &&
+        c.mapLat != null &&
+        c.mapLng >= minLng &&
+        c.mapLng <= maxLng &&
+        c.mapLat >= minLat &&
+        c.mapLat <= maxLat
+    );
+  }
+  return send(res, 200, { items, total: items.length });
+}
+
+async function handleGetCheckin(req, res, id) {
+  const c = findCheckinById(id);
+  if (!c) return send(res, 404, { error: '打卡不存在' });
+  const viewer = getCurrentUser(req);
+  if (c.visibility !== 'public' && viewer?.id !== c.userId) return send(res, 404, { error: '打卡不存在' });
+  return send(res, 200, { checkin: serializeCheckin(c, { viewerId: viewer?.id || '' }) });
+}
+
+async function handleCreateCheckin(req, res) {
+  if (!sameOrigin(req)) return send(res, 403, { error: '来源不合法' });
+  const user = requireUser(req, res, send, '登录后才能打卡');
+  if (!user) return;
+  const body = await readBody(req);
+  const clientId = String(body.clientId || '').trim();
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(clientId)) return send(res, 400, { error: '缺少有效的 clientId' });
+  const existing = findCheckinByClient(user.id, clientId);
+  if (existing) {
+    let post = existing.postId ? findPost(existing.postId) : null;
+    if (!post && body.syncToCommunity === true && existing.visibility === 'public') {
+      const created = createPostForCheckin(existing, user);
+      if (created.ok) post = created.post;
+    }
+    return send(res, 200, {
+      ok: true,
+      deduplicated: true,
+      checkin: serializeCheckin(existing, { viewerId: user.id }),
+      post: post && !post.deletedAt ? post : null
+    });
+  }
+
+  const found = checkCity(body.cityId);
+  if (!found) return send(res, 400, { error: '请选择有效城市' });
+  const dishId = String(body.dishId || '');
+  if (dishId && !dishExists(dishId)) return send(res, 400, { error: '关联菜品不存在' });
+  const content = String(body.content || '').trim();
+  if (content.length < 2) return send(res, 400, { error: '打卡内容至少 2 个字' });
+  if (content.length > 800) return send(res, 400, { error: '打卡内容最多 800 字' });
+  const tastes = normalizeTastes(body.tasteTags);
+  if (!tastes) return send(res, 400, { error: '口味标签不合法' });
+  const photos = normalizePhotos(body.photos);
+  if (!photos) return send(res, 400, { error: '照片地址不合法' });
+  const location = validateLocation(body);
+  if (location.error) return send(res, 400, { error: location.error });
+  const visibility = body.visibility === 'private' ? 'private' : 'public';
+  if (body.syncToCommunity === true && visibility !== 'public') {
+    return send(res, 400, { error: '私密打卡不能同步到公开社区' });
+  }
+
+  const checkin = createCheckin({
+    userId: user.id,
+    clientId,
+    dishId,
+    cityId: found.city.id,
+    provinceId: found.province?.id || found.city.provinceId,
+    locationLabel: String(body.locationLabel || '').trim().slice(0, 60),
+    ...location,
+    visibility,
+    content,
+    tasteTags: tastes,
+    photos
+  });
+
+  let post = null;
+  let syncError = '';
+  if (body.syncToCommunity === true) {
+    const created = createPostForCheckin(checkin, user, body);
+    if (created.ok) post = created.post;
+    else syncError = created.error;
+  }
+  const latest = findCheckinById(checkin.id) || checkin;
+  return send(res, 201, {
+    ok: true,
+    checkin: serializeCheckin(latest, { viewerId: user.id }),
+    post: post && !post.deletedAt ? post : null,
+    syncError
+  });
+}
+
+async function handleUpdateCheckin(req, res, id) {
+  if (!sameOrigin(req)) return send(res, 403, { error: '来源不合法' });
+  const user = requireUser(req, res, send, '登录后才能编辑打卡');
+  if (!user) return;
+  const current = findCheckinById(id);
+  if (!current) return send(res, 404, { error: '打卡不存在' });
+  if (current.userId !== user.id) return send(res, 403, { error: '只能编辑自己的打卡' });
+  const body = await readBody(req);
+  const patch = {};
+
+  if (body.cityId !== undefined) {
+    const found = checkCity(body.cityId);
+    if (!found) return send(res, 400, { error: '请选择有效城市' });
+    patch.city_id = found.city.id;
+    patch.province_id = found.province?.id || found.city.provinceId;
+  }
+  if (body.dishId !== undefined) {
+    const dishId = String(body.dishId || '');
+    if (dishId && !dishExists(dishId)) return send(res, 400, { error: '关联菜品不存在' });
+    patch.dish_id = dishId;
+  }
+  if (body.content !== undefined) {
+    const content = String(body.content || '').trim();
+    if (content.length < 2) return send(res, 400, { error: '打卡内容至少 2 个字' });
+    patch.content = content.slice(0, 800);
+  }
+  if (body.tasteTags !== undefined) {
+    const tastes = normalizeTastes(body.tasteTags);
+    if (!tastes) return send(res, 400, { error: '口味标签不合法' });
+    patch.taste_tags = JSON.stringify(tastes);
+  }
+  if (body.photos !== undefined) {
+    const photos = normalizePhotos(body.photos);
+    if (!photos) return send(res, 400, { error: '照片地址不合法' });
+    patch.photos = photos;
+  }
+  if (
+    body.latitude !== undefined ||
+    body.longitude !== undefined ||
+    body.locationPrecision !== undefined ||
+    body.locationSource !== undefined
+  ) {
+    const loc = validateLocation({
+      latitude: body.latitude !== undefined ? body.latitude : current.latitude,
+      longitude: body.longitude !== undefined ? body.longitude : current.longitude,
+      locationAccuracy: body.locationAccuracy !== undefined ? body.locationAccuracy : current.locationAccuracy,
+      locationSource: body.locationSource || current.locationSource,
+      locationPrecision: body.locationPrecision || current.locationPrecision
+    });
+    if (loc.error) return send(res, 400, { error: loc.error });
+    Object.assign(patch, loc);
+  }
+  if (body.locationLabel !== undefined) patch.location_label = String(body.locationLabel || '').trim().slice(0, 60);
+  if (body.visibility !== undefined) {
+    const visibility = body.visibility === 'private' ? 'private' : 'public';
+    if (visibility === 'private' && current.postId) {
+      const post = findPost(current.postId);
+      if (post && !post.deletedAt && body.hidePost !== true) {
+        return send(res, 409, {
+          error: '改为私密会隐藏已同步的社区帖子，请确认后重试',
+          code: 'linked_post_requires_hide'
+        });
+      }
+      if (body.hidePost === true && post && !post.deletedAt) {
+        softDeletePost(post.id, { by: user.id, reason: '打卡改为私密，作者选择隐藏关联帖子' });
+      }
+    }
+    patch.visibility = visibility;
+  }
+
+  const updated = updateCheckin(id, user.id, patch);
+  if (!updated) return send(res, 404, { error: '打卡不存在' });
+  let postSyncError = '';
+  if (updated.postId) {
+    const result = syncExistingPost(updated, {
+      title: `在${findCity(updated.cityId)?.name || ''}打卡${dishOf(updated.dishId) ? ` · ${dishOf(updated.dishId).name}` : ''}`,
+      content: buildPostContent(updated, findCity(updated.cityId) || { name: '' }, dishOf(updated.dishId)).content,
+      images: updated.photos.slice(0, 3),
+      dishId: updated.dishId,
+      cityId: updated.cityId,
+      cityName: findCity(updated.cityId)?.name || '',
+      locationLabel: updated.locationLabel,
+      locationPrecision: updated.locationPrecision,
+      by: user.id
+    });
+    if (!result.ok) postSyncError = result.reason === 'deleted' ? '关联帖子已删除，打卡已保存' : '关联帖子同步失败';
+  }
+  return send(res, 200, {
+    ok: true,
+    checkin: serializeCheckin(updated, { viewerId: user.id }),
+    postSyncError
+  });
+}
+
+async function handleDeleteCheckin(req, res, url, id) {
+  if (!sameOrigin(req)) return send(res, 403, { error: '来源不合法' });
+  const user = requireUser(req, res, send, '登录后才能删除打卡');
+  if (!user) return;
+  const current = findCheckinById(id);
+  if (!current) return send(res, 404, { error: '打卡不存在' });
+  if (current.userId !== user.id) return send(res, 403, { error: '只能删除自己的打卡' });
+  const postAction = String(url.searchParams.get('post') || '');
+  if (!['delete', 'keep'].includes(postAction)) {
+    return send(res, 400, { error: '请明确选择是否删除关联帖子（post=delete|keep）' });
+  }
+  let postDeleted = false;
+  if (postAction === 'delete' && current.postId) {
+    const result = softDeletePost(current.postId, { by: user.id, reason: '打卡作者删除打卡并选择删除关联帖子' });
+    postDeleted = Boolean(result.ok);
+  }
+  const deleted = softDeleteCheckin(id, user.id);
+  if (!deleted) return send(res, 404, { error: '打卡不存在' });
+  return send(res, 200, { ok: true, postDeleted });
+}
+
+async function handleSyncCheckin(req, res, id) {
+  if (!sameOrigin(req)) return send(res, 403, { error: '来源不合法' });
+  const user = requireUser(req, res, send, '登录后才能同步社区');
+  if (!user) return;
+  const current = findCheckinById(id);
+  if (!current) return send(res, 404, { error: '打卡不存在' });
+  if (current.userId !== user.id) return send(res, 403, { error: '只能同步自己的打卡' });
+  if (current.visibility !== 'public') {
+    return send(res, 400, { error: '私密打卡不能同步到公开社区' });
+  }
+  if (current.postId) {
+    const existing = ensureIdempotentPost(current, user);
+    if (existing.ok) return send(res, 200, { ok: true, post: existing.post, already: true });
+    if (existing.reason === 'deleted') {
+      return send(res, 409, { error: '关联帖子已被删除；为避免重复内容，不会自动重建', code: 'post_deleted' });
+    }
+  }
+  const existingByCheckin = findPostByCheckin(current.id);
+  if (existingByCheckin && !existingByCheckin.deletedAt) {
+    setCheckinPost(current.id, user.id, existingByCheckin.id);
+    return send(res, 200, { ok: true, post: existingByCheckin, already: true });
+  }
+  const created = createPostForCheckin(current, user);
+  if (!created.ok) return send(res, 502, { error: created.error, code: 'sync_failed' });
+  return send(res, 201, { ok: true, post: created.post });
+}
+
+async function handleFootprints(req, res, url) {
+  const user = requireUser(req, res, send, '登录后才能查看美食足迹');
+  if (!user) return;
+  const all = listUserCheckins(user.id, 300);
+  const postCache = new Map();
+  const items = all.map((c) => serializeCheckin(c, { viewerId: user.id, postCache }));
+  const years = [...new Set(items.map((c) => new Date(c.createdAt).getFullYear()))].sort((a, b) => b - a);
+  const cities = [...new Map(items.map((c) => [c.cityId, { id: c.cityId, name: c.cityName }])).values()];
+  const cuisines = [...new Set(items.map((c) => c.dish?.cuisine).filter(Boolean))];
+  const tastes = [...new Set(items.flatMap((c) => c.tasteTags))];
+
+  const year = Number(url.searchParams.get('year')) || 0;
+  const month = Number(url.searchParams.get('month')) || 0;
+  const cityId = String(url.searchParams.get('cityId') || '');
+  const cuisine = String(url.searchParams.get('cuisine') || '');
+  const taste = String(url.searchParams.get('taste') || '');
+  let filtered = items;
+  if (year) filtered = filtered.filter((c) => new Date(c.createdAt).getFullYear() === year);
+  if (month) filtered = filtered.filter((c) => new Date(c.createdAt).getMonth() + 1 === month);
+  if (cityId) filtered = filtered.filter((c) => c.cityId === cityId);
+  if (cuisine) filtered = filtered.filter((c) => c.dish?.cuisine === cuisine);
+  if (taste) filtered = filtered.filter((c) => c.tasteTags.includes(taste));
+
+  const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
+  const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get('pageSize')) || 50));
+  const start = (page - 1) * pageSize;
+  return send(res, 200, {
+    items: filtered.slice(start, start + pageSize),
+    total: filtered.length,
+    page,
+    pageSize,
+    hasMore: start + pageSize < filtered.length,
+    stats: statsForUser(user.id),
+    filters: { years, cities, cuisines, tastes }
+  });
+}
+
+export async function handleMapApi(req, res, url) {
+  const path = url.pathname.replace(/^\/api\/map\/?/, '');
+  const parts = path.split('/').filter(Boolean);
+  try {
+    if (req.method === 'GET' && !parts.length) return send(res, 200, publicOnlyCatalog());
+    if (req.method === 'GET' && parts[0] === 'catalog') return await handleCatalog(req, res);
+    if (req.method === 'GET' && parts[0] === 'cities' && parts[1]) return await handleCity(req, res, parts[1]);
+    if (req.method === 'GET' && parts[0] === 'checkins' && !parts[1]) return await handleListCheckins(req, res, url);
+    if (req.method === 'GET' && parts[0] === 'checkins' && parts[1]) return await handleGetCheckin(req, res, parts[1]);
+    if (req.method === 'POST' && parts[0] === 'checkins' && !parts[1]) return await handleCreateCheckin(req, res);
+    if (req.method === 'POST' && parts[0] === 'checkins' && parts[2] === 'sync') {
+      return await handleSyncCheckin(req, res, parts[1]);
+    }
+    if (req.method === 'PATCH' && parts[0] === 'checkins' && parts[1]) {
+      return await handleUpdateCheckin(req, res, parts[1]);
+    }
+    if (req.method === 'DELETE' && parts[0] === 'checkins' && parts[1]) {
+      return await handleDeleteCheckin(req, res, url, parts[1]);
+    }
+    if (req.method === 'GET' && parts[0] === 'footprints') return await handleFootprints(req, res, url);
+    return send(res, 404, { error: '地图接口不存在' });
+  } catch (error) {
+    console.error('[map] %s %s -> %s', req.method, req.url, error?.stack || error);
+    return send(res, error?.status || 500, { error: error?.message || '地图服务异常' });
+  }
+}
+
+export function newClientId() {
+  return crypto.randomUUID();
+}

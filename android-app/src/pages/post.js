@@ -70,6 +70,17 @@ export default {
           ${post.title ? html`<h1 class="post-detail__title">${post.title}</h1>` : ''}
           <p class="post-detail__text">${post.content}</p>
           ${images.length ? html`<div class="post-detail__images">${images.map((src, index) => image(src, `帖子图片 ${index + 1}`, { name: '帖子图片' }))}</div>` : ''}
+          ${post.checkinId || post.cityName
+            ? html`<div class="post-detail__checkin">
+                <span class="post-detail__checkin-icon">${icon('mapPin')}</span>
+                <div>
+                  <strong>${post.cityName || '美食打卡'}</strong>
+                  <small>${post.locationLabel || '城市级位置'}${post.locationPrecision === 'exact' ? ' · 精确位置' : ''}</small>
+                </div>
+                ${post.checkinId ? html`<a class="chip" href="/checkins/${encodeURIComponent(post.checkinId)}" data-nav>查看打卡 ${icon('chevronRight')}</a>` : ''}
+                ${post.cityId ? html`<a class="chip" href="/map?city=${encodeURIComponent(post.cityId)}" data-nav>${icon('globe')} 地图</a>` : ''}
+              </div>`
+            : ''}
           ${post.dishId || post.cuisineId || post.tasteId
             ? html`<div class="post-detail__links">
                 ${post.dishId ? html`<a class="chip" href="/dishes/${encodeURIComponent(post.dishId)}" data-nav>${icon('utensils')} 查看关联菜品</a>` : ''}

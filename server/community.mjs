@@ -91,7 +91,7 @@ function write(state) {
   fs.renameSync(tmp, FILE);
 }
 
-export const KINDS = ['讨论', '菜谱分享', '提问', '角色话题'];
+export const KINDS = ['讨论', '菜谱分享', '提问', '角色话题', '美食打卡'];
 
 export function listPosts({ sort = 'latest', dishId = '', authorId = '', page = 1, pageSize = 6 } = {}) {
   const { posts } = read();
@@ -118,6 +118,14 @@ export function listPosts({ sort = 'latest', dishId = '', authorId = '', page = 
 export function findPost(id) {
   const { posts } = read();
   return posts.find((p) => p.id === id) || null;
+}
+
+/** 打卡同步帖子按 checkinId 反查；用于幂等和“帖子被删但打卡仍在”的展示。 */
+export function findPostByCheckin(checkinId) {
+  const id = String(checkinId || '');
+  if (!id) return null;
+  const { posts } = read();
+  return posts.find((p) => p.checkinId === id) || null;
 }
 
 
@@ -180,8 +188,29 @@ export function updateAuthorAvatar(userId, avatar) {
   return { ok: true, updated };
 }
 
-export function addPost({ title, content, image, images, kind, dishId, cuisineId, tasteId, author, recipe }) {
+export function addPost({
+  title,
+  content,
+  image,
+  images,
+  kind,
+  dishId,
+  cuisineId,
+  tasteId,
+  author,
+  recipe,
+  checkinId = '',
+  cityId = '',
+  cityName = '',
+  locationLabel = '',
+  locationPrecision = '',
+}) {
   const state = read();
+  // 一次打卡最多生成一条帖子；即使前端重复点击或网络重试，也返回同一条。
+  if (checkinId) {
+    const existing = state.posts.find((p) => p.checkinId === checkinId && !p.deletedAt);
+    if (existing) return existing;
+  }
   const post = {
     id: crypto.randomUUID(),
     author,
@@ -193,6 +222,11 @@ export function addPost({ title, content, image, images, kind, dishId, cuisineId
     dishId: dishId || '',
     cuisineId: cuisineId || '',
     tasteId: tasteId || '',
+    checkinId: checkinId || '',
+    cityId: cityId || '',
+    cityName: cityName || '',
+    locationLabel: locationLabel || '',
+    locationPrecision: locationPrecision === 'exact' ? 'exact' : locationPrecision === 'city' ? 'city' : '',
     createdAt: Date.now(),
     likes: 0,
     likedBy: [],
@@ -313,6 +347,36 @@ export function updatePost(id, { content = '', kind = '', by = '' } = {}) {
   if (nextKind) p.kind = nextKind;
   p.editedAt = Date.now();
   p.editedBy = by;
+  p.editCount = Number(p.editCount || 0) + 1;
+  write(state);
+  return { ok: true, post: p };
+}
+
+/**
+ * 打卡编辑后同步它自动生成的帖子。
+ * 只更新打卡拥有的字段；不触碰点赞、评论、作者与创建时间。
+ * 帖子已删除时返回 { ok:false, reason:'deleted' }，不偷偷复活。
+ */
+export function syncCheckinPost(checkinId, patch = {}) {
+  const state = read();
+  const p = state.posts.find((x) => x.checkinId === checkinId);
+  if (!p) return { ok: false, reason: 'not-found' };
+  if (p.deletedAt) return { ok: false, reason: 'deleted', post: p };
+  if (typeof patch.title === 'string') p.title = patch.title.trim().slice(0, 80);
+  if (typeof patch.content === 'string' && patch.content.trim()) p.content = patch.content.trim().slice(0, 800);
+  if (Array.isArray(patch.images)) {
+    p.images = patch.images.filter((u) => typeof u === 'string' && u).slice(0, 3);
+    p.image = p.images[0] || '';
+  }
+  if (typeof patch.dishId === 'string') p.dishId = patch.dishId;
+  if (typeof patch.cityId === 'string') p.cityId = patch.cityId;
+  if (typeof patch.cityName === 'string') p.cityName = patch.cityName;
+  if (typeof patch.locationLabel === 'string') p.locationLabel = patch.locationLabel;
+  if (patch.locationPrecision === 'exact' || patch.locationPrecision === 'city') {
+    p.locationPrecision = patch.locationPrecision;
+  }
+  p.editedAt = Date.now();
+  p.editedBy = patch.by || '';
   p.editCount = Number(p.editCount || 0) + 1;
   write(state);
   return { ok: true, post: p };

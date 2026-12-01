@@ -17,6 +17,10 @@ const ROUTES = [
   { pattern: '/chat/:id?', load: () => import('./pages/chat.js'), tab: 'recommend', title: '与食物对话 · 食有灵' },
   { pattern: '/recipe', load: () => import('./pages/recipe.js'), tab: 'kitchen', title: '结构化菜谱 · 食有灵' },
   { pattern: '/kitchen/:tab?', load: () => import('./pages/kitchen.js'), tab: 'kitchen', title: 'AI厨房 · 食有灵' },
+  { pattern: '/map', load: () => import('./pages/map.js'), tab: 'map', title: '美食地图 · 食有灵' },
+  { pattern: '/checkins/new', load: () => import('./pages/checkin.js'), tab: 'map', title: '新建打卡 · 食有灵' },
+  { pattern: '/checkins/:id/edit', load: () => import('./pages/checkin.js'), tab: 'map', title: '编辑打卡 · 食有灵' },
+  { pattern: '/checkins/:id', load: () => import('./pages/checkin-detail.js'), tab: 'map', title: '美食打卡 · 食有灵' },
   { pattern: '/community', load: () => import('./pages/community.js'), tab: 'community', title: '食客社区 · 食有灵' },
   { pattern: '/community/new', load: () => import('./pages/community-new.js'), tab: 'community', title: '发布 · 食有灵' },
   { pattern: '/community/:id', load: () => import('./pages/post.js'), tab: 'community', title: '食客帖子 · 食有灵' },
@@ -25,6 +29,7 @@ const ROUTES = [
   { pattern: '/profile/favorites', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '本机收藏 · 食有灵' },
   { pattern: '/profile/history', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '浏览历史 · 食有灵' },
   { pattern: '/profile/content', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '我的内容 · 食有灵' },
+  { pattern: '/profile/footprints', load: () => import('./pages/footprints.js'), tab: 'profile', title: '我的美食足迹 · 食有灵' },
   { pattern: '/settings', load: () => import('./pages/settings.js'), tab: 'profile', title: '设置 · 食有灵' },
   { pattern: '/notifications', load: () => import('./pages/notifications.js'), tab: 'profile', title: '通知 · 食有灵' },
   { pattern: '/about', load: () => import('./pages/about.js'), tab: 'profile', title: '关于 · 食有灵' },
@@ -36,6 +41,7 @@ const TABS = {
   home: '/',
   recommend: '/recommend',
   kitchen: '/kitchen',
+  map: '/map',
   community: '/community',
   profile: '/profile'
 };
@@ -47,7 +53,7 @@ let currentRoute = null;
 let sequence = 0;
 const cache = new Map();
 const scrollPositions = new Map();
-const tabLast = { home: '/', recommend: '/recommend', kitchen: '/kitchen', community: '/community', profile: '/profile' };
+const tabLast = { home: '/', recommend: '/recommend', kitchen: '/kitchen', map: '/map', community: '/community', profile: '/profile' };
 
 export const TAB_ROOTS = TABS;
 
@@ -116,6 +122,7 @@ export function tabForPath(path) {
   if (path.startsWith('/discover') || path.startsWith('/cuisines') || path.startsWith('/tastes') || path.startsWith('/dishes') || path.startsWith('/atlas') || path.startsWith('/search')) return 'home';
   if (path.startsWith('/chat') || path.startsWith('/recommend')) return 'recommend';
   if (path.startsWith('/kitchen') || path.startsWith('/recipe')) return 'kitchen';
+  if (path.startsWith('/map') || path.startsWith('/checkins')) return 'map';
   if (path.startsWith('/community')) return 'community';
   if (path.startsWith('/profile') || path.startsWith('/admin') || path.startsWith('/notifications') || path.startsWith('/about') || path.startsWith('/settings')) return 'profile';
   return 'home';

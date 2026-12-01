@@ -3472,6 +3472,20 @@
   font-size: 9px;
 }
 
+.post-card__place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  color: #8a6a3f;
+  font-size: 9.5px;
+}
+
+.post-card__place .icon {
+  width: 12px;
+  height: 12px;
+}
+
 .post-card__foot {
   display: flex;
   align-items: center;
@@ -3679,6 +3693,54 @@
   width: 100%;
   border-radius: 11px;
   background: var(--surface-3);
+}
+
+.post-detail__checkin {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.post-detail__checkin-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--gold-soft);
+  color: #7e5c2c;
+}
+
+.post-detail__checkin-icon .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.post-detail__checkin > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.post-detail__checkin strong {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.post-detail__checkin small {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.post-detail__checkin .chip {
+  flex: 0 0 auto;
 }
 
 .post-detail__links {

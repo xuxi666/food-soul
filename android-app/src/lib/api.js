@@ -225,6 +225,22 @@ export const api = {
 
   upload: (dataUrl) => request('/api/upload', { method: 'POST', body: { image: dataUrl }, timeout: 60_000 }),
 
+  map: {
+    catalog: () => request('/api/map/catalog'),
+    city: (id) => request(`/api/map/cities/${encodeURIComponent(id)}`),
+    checkins: ({ cityId = '', userId = '', bbox = '', limit = 200 } = {}) =>
+      request(`/api/map/checkins${query({ cityId, userId, bbox, limit })}`),
+    checkin: (id) => request(`/api/map/checkins/${encodeURIComponent(id)}`),
+    createCheckin: (payload) => request('/api/map/checkins', { method: 'POST', body: payload, timeout: 60_000 }),
+    updateCheckin: (id, payload) =>
+      request(`/api/map/checkins/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload, timeout: 60_000 }),
+    deleteCheckin: (id, post = 'keep') =>
+      request(`/api/map/checkins/${encodeURIComponent(id)}${query({ post })}`, { method: 'DELETE', body: {} }),
+    syncCheckin: (id) =>
+      request(`/api/map/checkins/${encodeURIComponent(id)}/sync`, { method: 'POST', body: {}, timeout: 40_000 }),
+    footprints: (params = {}) => request(`/api/map/footprints${query(params)}`)
+  },
+
   posts: {
     list: ({ sort = 'latest', page = 1, pageSize = 8, dishId = '', authorId = '' } = {}) =>
       request(`/api/posts${query({ sort, page, pageSize, dishId, authorId })}`),
