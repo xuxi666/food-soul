@@ -7,71 +7,145 @@ import { Geolocation } from '@capacitor/geolocation';
 import { sameAdminName } from './geo.js';
 import { api } from './api.js';
 
-function normalizeError(error) {
-  const rawCode = Number(error?.code);
-  const text = `${error?.code ?? ''} ${error?.message ?? ''}`;
-  if (rawCode === 1 || /denied|permission/i.test(text)) {
-    const err = new Error('定位权限未开启，可手动选择城市');
-    err.code = 'PERMISSION_DENIED';
-    return err;
-  }
-  if (rawCode === 3 || /timeout|超时/i.test(text)) {
-    const err = new Error('定位超时，请到开阔处重试或手动选择城市');
-    err.code = 'TIMEOUT';
-    return err;
-  }
-  if (rawCode === 2 || /unavailable|位置不可用/i.test(text)) {
-    const err = new Error('暂时无法获取位置，可手动选择城市');
-    err.code = 'UNAVAILABLE';
-    return err;
-  }
-  const err = new Error('暂时无法获取位置，可手动选择城市');
-  err.code = 'UNAVAILABLE';
+const DEFAULT_TIMEOUT = 12_000;
+const COARSE_TIMEOUT = 15_000;
+const DEFAULT_MAX_AGE = 30_000;
+const COARSE_MAX_AGE = 5 * 60_000;
+
+const ERROR_MESSAGES = {
+  PERMISSION_DENIED: '定位权限未开启，请在系统设置中允许定位，或手动选择城市',
+  LOCATION_DISABLED: '系统定位服务未开启，请打开手机定位后重试，或手动选择城市',
+  TIMEOUT: '定位未完成，已尝试网络定位；可点定位按钮重试或手动选择城市',
+  UNAVAILABLE: '暂时无法获取位置，可到开阔处重试或手动选择城市'
+};
+
+function locationError(code, cause) {
+  const err = new Error(ERROR_MESSAGES[code] || ERROR_MESSAGES.UNAVAILABLE);
+  err.code = code;
+  if (cause) err.cause = cause;
   return err;
 }
 
-export async function getCurrentPosition({ timeout = 15_000 } = {}) {
-  if (Capacitor.isNativePlatform()) {
+/**
+ * Capacitor 原生定位错误码形如 OS-PLUG-GLOC-0010，不能按浏览器数字 code 判断。
+ * 这里同时兼容插件字符串错误码和 Web navigator.geolocation 的数字错误码。
+ */
+export function normalizeLocationError(error) {
+  const rawCode = String(error?.code ?? '').trim();
+  const pluginCode = Number(/OS-PLUG-GLOC-(\d+)/i.exec(rawCode)?.[1] || 0);
+  const text = `${rawCode} ${error?.message ?? ''}`;
+
+  if (pluginCode === 3) return locationError('PERMISSION_DENIED', error);
+  if (pluginCode === 7 || pluginCode === 9 || pluginCode === 16) {
+    return locationError('LOCATION_DISABLED', error);
+  }
+  if (pluginCode === 10 || pluginCode === 11) return locationError('TIMEOUT', error);
+
+  if (rawCode === '1' || /denied|permission/i.test(text)) {
+    return locationError('PERMISSION_DENIED', error);
+  }
+  if (rawCode === '3' || /timeout|timed out|in time|超时/i.test(text)) {
+    return locationError('TIMEOUT', error);
+  }
+  if (/not enabled|disabled|location services|定位服务.*(关闭|未开)/i.test(text)) {
+    return locationError('LOCATION_DISABLED', error);
+  }
+  if (rawCode === '2' || pluginCode === 2 || /unavailable|位置不可用/i.test(text)) {
+    return locationError('UNAVAILABLE', error);
+  }
+  return locationError('UNAVAILABLE', error);
+}
+
+function readPosition(pos) {
+  const latitude = Number(pos?.coords?.latitude);
+  const longitude = Number(pos?.coords?.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    throw locationError('UNAVAILABLE');
+  }
+  return {
+    latitude,
+    longitude,
+    accuracy: Number(pos?.coords?.accuracy),
+    timestamp: pos?.timestamp
+  };
+}
+
+function canFallback(error) {
+  return error?.code === 'TIMEOUT' || error?.code === 'UNAVAILABLE';
+}
+
+/**
+ * 先尝试高精度，超时/不可用时再尝试网络定位。
+ * Android 室内或冷启动时 GPS 经常在 12 秒内拿不到首点，直接判失败会误报；
+ * 第二次使用低精度并接受 5 分钟内的缓存位置，通常能立即返回可用坐标。
+ */
+async function withCoarseFallback(invoke, attempts) {
+  let firstError = null;
+  for (let index = 0; index < attempts.length; index += 1) {
     try {
-      const permission = await Geolocation.requestPermissions();
-      if (permission.location !== 'granted' && permission.coarseLocation !== 'granted') {
-        const err = new Error('定位权限未开启，可手动选择城市');
-        err.code = 'PERMISSION_DENIED';
-        throw err;
+      return await invoke(attempts[index]);
+    } catch (rawError) {
+      const error = normalizeLocationError(rawError);
+      if (!firstError) {
+        firstError = error;
+        if (!canFallback(error)) throw error;
+        continue;
       }
-      const pos = await Geolocation.getCurrentPosition({
-        enableHighAccuracy: true,
-        timeout,
-        maximumAge: 0
-      });
-      return {
-        latitude: pos.coords.latitude,
-        longitude: pos.coords.longitude,
-        accuracy: pos.coords.accuracy,
-        timestamp: pos.timestamp
-      };
-    } catch (error) {
-      throw normalizeError(error);
+      if (!canFallback(error)) throw error;
+      // 两次都失败时优先保留“超时”，它比泛化的“不可用”更有指导意义。
+      throw firstError.code === 'TIMEOUT' ? firstError : error;
     }
   }
-  if (!navigator.geolocation) {
-    const err = new Error('当前环境不支持定位，请手动选择城市');
-    err.code = 'UNAVAILABLE';
-    throw err;
-  }
-  return new Promise((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) =>
-        resolve({
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-          timestamp: pos.timestamp
-        }),
-      (error) => reject(normalizeError(error)),
-      { enableHighAccuracy: true, timeout, maximumAge: 0 }
+  throw firstError || locationError('UNAVAILABLE');
+}
+
+export async function getCurrentPosition({
+  timeout = DEFAULT_TIMEOUT,
+  maximumAge = DEFAULT_MAX_AGE
+} = {}) {
+  const attempts = [
+    { enableHighAccuracy: true, timeout, maximumAge },
+    {
+      enableHighAccuracy: false,
+      timeout: Math.max(timeout, COARSE_TIMEOUT),
+      maximumAge: Math.max(maximumAge, COARSE_MAX_AGE)
+    }
+  ];
+
+  if (Capacitor.isNativePlatform()) {
+    let permission;
+    try {
+      permission = await Geolocation.requestPermissions();
+    } catch (error) {
+      throw normalizeLocationError(error);
+    }
+    const fineGranted = permission.location === 'granted';
+    const coarseGranted = permission.coarseLocation === 'granted';
+    if (!fineGranted && !coarseGranted) {
+      throw locationError('PERMISSION_DENIED');
+    }
+    // Android 12+ 允许用户只给“大致位置”。这时再请求高精度会被系统直接拒绝，
+    // 不应把这种情况误报成定位失败；直接从网络定位开始。
+    return withCoarseFallback(
+      (options) => Geolocation.getCurrentPosition(options).then(readPosition),
+      fineGranted ? attempts : attempts.slice(1)
     );
-  });
+  }
+
+  if (!navigator.geolocation) {
+    throw locationError('UNAVAILABLE');
+  }
+  return withCoarseFallback(
+    (options) =>
+      new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => resolve(readPosition(pos)),
+          (error) => reject(error),
+          options
+        );
+      }),
+    attempts
+  );
 }
 
 /**

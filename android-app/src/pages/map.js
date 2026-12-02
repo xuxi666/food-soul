@@ -190,12 +190,15 @@ export default {
       if (state.autoErrorShown) return;
       state.autoErrorShown = true;
       const message = String(location?.error || '');
+      const code = String(location?.code || '');
       const text =
-        /权限|denied|permission/i.test(`${message} ${location?.code || ''}`)
-          ? '定位权限未开启，可继续浏览地图，或用手动城市选择'
-          : /超时|timeout/i.test(message)
-            ? '定位超时，可继续浏览地图，或点定位按钮重试'
-            : '暂时无法定位，可继续浏览地图，或手动选择城市';
+        code === 'PERMISSION_DENIED' || /权限|denied|permission/i.test(message)
+          ? '定位权限未开启，可继续浏览地图，或手动选择城市'
+          : code === 'LOCATION_DISABLED' || /not enabled|disabled|定位服务.*(关闭|未开)/i.test(message)
+            ? '系统定位服务未开启，请打开手机定位后重试，或手动选择城市'
+            : code === 'TIMEOUT' || /timeout|timed out|超时|in time/i.test(message)
+              ? '定位未完成，已尝试网络定位；可继续浏览地图，或点定位按钮重试'
+              : '暂时无法定位，可继续浏览地图，或手动选择城市';
       toast(text, 'info', 3600);
     }
 
@@ -1104,13 +1107,15 @@ export default {
         renderLocationCard();
       } catch (error) {
         const raw = String(error?.message || '');
-        const text =
-          error?.code === 1 || /denied|permission/i.test(raw)
+        const code = String(error?.code || '');
+        const text = pos
+          ? `位置已取到，但${raw || '地址解析失败'}；可以手动选择区县`
+          : code === 'PERMISSION_DENIED' || /denied|permission/i.test(raw)
             ? '定位权限被拒绝，请手动选择省、市、区县'
-            : error?.code === 3 || /timeout|超时/i.test(raw)
-              ? '定位超时，请重试或手动选择位置'
-              : /逆地理|解析|地址/.test(raw)
-                ? `位置已取到，但${raw}；可以手动选择区县`
+            : code === 'LOCATION_DISABLED' || /not enabled|disabled|定位服务.*(关闭|未开)/i.test(raw)
+              ? '系统定位服务未开启，请打开手机定位后重试，或手动选择位置'
+              : code === 'TIMEOUT' || /timeout|timed out|超时|in time/i.test(raw)
+                ? '定位未完成，已尝试网络定位；请重试或手动选择位置'
                 : '定位失败，请手动选择省、市、区县';
         if (!pos) {
           // 已有自动定位结果时，手动重试失败不清掉已经显示的位置圆点；
@@ -1121,7 +1126,7 @@ export default {
           state.location = { ...state.location, error: text };
         }
         renderLocationCard();
-        toast(text, 'error', 4200);
+        toast(text, 'err', 4200);
         void openRegionPicker();
       } finally {
         state.nearbyBusy = false;
