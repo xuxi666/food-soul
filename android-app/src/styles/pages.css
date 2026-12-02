@@ -3854,6 +3854,27 @@
   color: var(--brand);
 }
 
+.post-detail__actions button[data-like] {
+  position: relative;
+}
+
+.post-detail__actions button[data-like].is-bump {
+  animation: post-detail-like-pop 0.43s var(--ease);
+}
+
+@keyframes post-detail-like-pop {
+  0% { transform: scale(1); }
+  34% { transform: scale(1.14); }
+  64% { transform: scale(0.96); }
+  100% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .post-detail__actions button[data-like].is-bump {
+    animation: none;
+  }
+}
+
 .post-comments {
   margin-top: 8px;
 }

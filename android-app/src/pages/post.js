@@ -1,8 +1,9 @@
 import { openAuthSheet } from '../components/auth.js';
+import { openPostGallery, postImageGrid } from '../components/community-post.js';
 import { CUISINE_BY_ID, TASTE_BY_ID } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
 import { currentUser, isPostFavorite, recordInteraction } from '../lib/store.js';
-import { avatar, formatTime, html, icon, image, openConfirm, pageHeader, qs, toast } from '../lib/ui.js';
+import { avatar, formatTime, html, icon, openConfirm, pageHeader, qs, toast } from '../lib/ui.js';
 
 function commentHtml(comment, replies = []) {
   return html`
@@ -55,7 +56,6 @@ export default {
       const repliesOf = (id) => comments.filter((c) => c.parentId === id);
       const user = currentUser();
       const liked = user && Array.isArray(post.likedBy) ? post.likedBy.includes(user.id) : false;
-      const images = (Array.isArray(post.images) && post.images.length ? post.images : post.image ? [post.image] : []).slice(0, 3);
       const remember = (type, label) => recordInteraction({ id: post.id, title: post.title || String(post.content || '').slice(0, 40), type, label });
       if (ctx.isCurrent?.() !== false) document.title = `${post.title || post.content?.slice(0, 16) || '帖子'} · 食有灵`;
 
@@ -69,7 +69,7 @@ export default {
           </header>
           ${post.title ? html`<h1 class="post-detail__title">${post.title}</h1>` : ''}
           <p class="post-detail__text">${post.content}</p>
-          ${images.length ? html`<div class="post-detail__images">${images.map((src, index) => image(src, `帖子图片 ${index + 1}`, { name: '帖子图片' }))}</div>` : ''}
+          ${postImageGrid(post, { detail: true })}
           ${post.checkinId || post.cityName
             ? html`<div class="post-detail__checkin">
                 <span class="post-detail__checkin-icon">${icon('mapPin')}</span>
@@ -110,8 +110,8 @@ export default {
               </section>`
             : ''}
           <footer class="post-detail__actions">
-            <button type="button" data-like class="${liked ? 'is-on' : ''}">${icon(liked ? 'heartFill' : 'heart')} ${Number(post.likes) || 0}</button>
-            <button type="button" data-post-fav="${post.id}" data-post-title="${post.title || ''}" data-post-excerpt="${String(post.content || '').slice(0, 120)}" data-post-image="${post.image || post.images?.[0] || ''}" data-post-author="${post.author?.name || '食客'}" data-post-created="${post.createdAt || Date.now()}" class="${isPostFavorite(post.id) ? 'is-on' : ''}" aria-pressed="${isPostFavorite(post.id)}">${icon(isPostFavorite(post.id) ? 'heartFill' : 'heart')} ${isPostFavorite(post.id) ? '已收藏' : '收藏'}</button>
+            <button type="button" data-like class="${liked ? 'is-on' : ''}" aria-pressed="${liked ? 'true' : 'false'}" aria-label="${liked ? '取消点赞' : '点赞'}">${icon(liked ? 'heartFill' : 'heart')} ${Number(post.likes) || 0}</button>
+            <button type="button" data-post-fav="${post.id}" data-post-title="${post.title || ''}" data-post-excerpt="${String(post.content || '').slice(0, 120)}" data-post-image="${post.image || post.images?.[0] || ''}" data-post-author="${post.author?.name || '食客'}" data-post-created="${post.createdAt || Date.now()}" class="${isPostFavorite(post.id) ? 'is-on' : ''}" aria-pressed="${isPostFavorite(post.id) ? 'true' : 'false'}" aria-label="${isPostFavorite(post.id) ? '取消收藏' : '收藏'}">${icon(isPostFavorite(post.id) ? 'heartFill' : 'heart')} ${isPostFavorite(post.id) ? '已收藏' : '收藏'}</button>
             <span>${icon('chat')} ${comments.length} 条讨论</span>
             ${post.dishId ? html`<button type="button" data-ai-reply>${icon('sparkles')} 让菜品 AI 回一句</button>` : ''}
           </footer>
@@ -132,22 +132,60 @@ export default {
         </section>
       `;
 
+      root.querySelectorAll('[data-post-image-index]').forEach((button) => {
+        button.addEventListener('click', () => openPostGallery(post, Number(button.dataset.postImageIndex) || 0));
+      });
+
       qs('[data-like]', root)?.addEventListener('click', async (event) => {
-        if (!currentUser()) {
+        const user = currentUser();
+        if (!user) {
           openAuthSheet({ message: '登录后即可点赞。' });
           return;
         }
+        if (post._likePending) return;
         const button = event.currentTarget;
-        button.disabled = true;
+        const wasLiked = Boolean(user.id && Array.isArray(post.likedBy) && post.likedBy.includes(user.id));
+        const beforeLikes = Math.max(0, Number(post.likes) || 0);
+        const beforeLikedBy = Array.isArray(post.likedBy) ? [...post.likedBy] : [];
+        const nextLiked = !wasLiked;
+        const nextLikes = Math.max(0, beforeLikes + (nextLiked ? 1 : -1));
+        const paint = (liked, likes) => {
+          button.classList.toggle('is-on', liked);
+          button.setAttribute('aria-pressed', liked ? 'true' : 'false');
+          button.setAttribute('aria-label', liked ? '取消点赞' : '点赞');
+          button.innerHTML = `${icon(liked ? 'heartFill' : 'heart')} ${likes}`;
+        };
+        post._likePending = true;
+        post.likes = nextLikes;
+        post.likedBy = nextLiked ? [...beforeLikedBy, user.id] : beforeLikedBy.filter((id) => id !== user.id);
+        button.classList.remove('is-bump');
+        void button.offsetWidth;
+        button.classList.add('is-bump');
+        button.setAttribute('aria-busy', 'true');
+        paint(nextLiked, nextLikes);
+        window.setTimeout(() => button.classList.remove('is-bump'), 460);
         try {
           const res = await api.posts.like(post.id);
-          if (res.liked) remember('like', '点赞了这条帖子');
-          button.classList.toggle('is-on', Boolean(res.liked));
-          button.innerHTML = `${icon(res.liked ? 'heartFill' : 'heart')} ${Number(res.likes) || 0}`;
+          const serverLiked = typeof res?.liked === 'boolean' ? res.liked : nextLiked;
+          const serverLikes = Number.isFinite(Number(res?.likes)) ? Math.max(0, Number(res.likes)) : nextLikes;
+          post.likes = serverLikes;
+          post.likedBy = serverLiked
+            ? [...new Set([...beforeLikedBy, user.id])]
+            : beforeLikedBy.filter((id) => id !== user.id);
+          paint(serverLiked, serverLikes);
+          if (serverLiked) remember('like', '点赞了这条帖子');
+          // 社区页可能被路由缓存；把详情页已成功的服务端状态同步回卡片。
+          window.dispatchEvent(new CustomEvent('foodsoul:post-like', {
+            detail: { id: post.id, liked: serverLiked, likes: serverLikes }
+          }));
         } catch (error) {
+          post.likes = beforeLikes;
+          post.likedBy = beforeLikedBy;
+          paint(wasLiked, beforeLikes);
           toast(error.message || '点赞失败', 'err');
         } finally {
-          button.disabled = false;
+          post._likePending = false;
+          button.setAttribute('aria-busy', 'false');
         }
       });
 
