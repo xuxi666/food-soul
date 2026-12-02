@@ -1,7 +1,8 @@
 import { App } from '@capacitor/app';
 import { refreshAuth } from './components/auth.js';
+import { mountAzaoAssistant } from './components/azao-assistant.js';
 import { closeSheet, icon, installImageFallback, installNativeImageLoader, openSheet, toast } from './lib/ui.js';
-import { back, installRouter, navigate, refreshCurrent, switchTab } from './router.js';
+import { addBackInterceptor, back, handleSystemBack, installRouter, refreshCurrent, switchTab } from './router.js';
 import { ensureAutoLocation } from './lib/map-auto-location.js';
 
 const NAV = [
@@ -11,18 +12,22 @@ const NAV = [
   { tab: 'profile', href: '/profile', label: '我的', icon: 'user' }
 ];
 
+function navButton(item) {
+  return `
+    <button class="nav-item" type="button" data-tab="${item.tab}" aria-label="${item.label}">
+      ${icon(item.icon)}
+      <span>${item.label}</span>
+    </button>`;
+}
+
 function shellHTML() {
   return `
     <div class="app-shell">
       <main class="app-main" id="page-outlet"></main>
       <nav class="bottom-nav" aria-label="主导航">
-        ${NAV.map(
-          (item) => `
-          <button class="nav-item" type="button" data-tab="${item.tab}" aria-label="${item.label}">
-            ${icon(item.icon)}
-            <span>${item.label}</span>
-          </button>`
-        ).join('')}
+        ${NAV.slice(0, 2).map(navButton).join('')}
+        <div class="nav-azao-slot" data-azao-slot></div>
+        ${NAV.slice(2).map(navButton).join('')}
       </nav>
     </div>
   `;
@@ -110,7 +115,29 @@ function bindGlobalClicks() {
 
 function bindNav() {
   document.querySelectorAll('[data-tab]').forEach((button) => {
-    button.addEventListener('click', () => switchTab(button.dataset.tab));
+    button.addEventListener('click', () => {
+      // AI 助手是导航栏上方的主视图；点任一普通 Tab 先收起它，再切页。
+      window.dispatchEvent(new CustomEvent('fs:azao-dismiss'));
+      switchTab(button.dataset.tab);
+    });
+  });
+}
+
+/**
+ * 浮层优先消费返回：AI 助手、Sheet 打开时不弹页面栈。
+ * Web 端浏览器返回与原生返回键共用同一个拦截器。
+ */
+function bindBackInterceptors() {
+  addBackInterceptor(() => {
+    if (document.body.classList.contains('azao-open')) {
+      window.dispatchEvent(new CustomEvent('fs:azao-close'));
+      return true;
+    }
+    if (document.body.classList.contains('sheet-open')) {
+      closeSheet();
+      return true;
+    }
+    return false;
   });
 }
 
@@ -118,27 +145,21 @@ function bindNativeBack() {
   // 必须在原生平台注册；不能只读 window.Capacitor.Plugins.App，
   // 7.x 的原生插件不会自动出现在该对象上。
   if (!window.Capacitor?.isNativePlatform?.()) return;
-  App.addListener('backButton', () => {
-    if (document.body.classList.contains('sheet-open')) {
-      closeSheet();
-      return;
-    }
-    const tabRoots = new Set(['/discover', '/workshop', '/recommend', '/kitchen', '/map', '/profile']);
-    if (location.pathname === '/') {
+
+  let lastRootBackAt = 0;
+  window.addEventListener('fs:back-root', () => {
+    const now = Date.now();
+    if (now - lastRootBackAt <= 2000) {
+      lastRootBackAt = 0;
       App.exitApp();
       return;
     }
-    // 一级 tab 的返回不应该是“无反应”，先回首页；详情页再交给路由历史。
-    // 图鉴/详情带菜名进入工坊时，返回应回到那道菜，而不是直接回首页。
-    if (tabRoots.has(location.pathname)) {
-      if (location.pathname === '/workshop' && history.state?.workshopFromDetail) {
-        back();
-        return;
-      }
-      navigate('/');
-      return;
-    }
-    back();
+    lastRootBackAt = now;
+    toast('再按一次退出应用', 'ok', 1600);
+  });
+
+  App.addListener('backButton', () => {
+    handleSystemBack();
   });
 }
 
@@ -163,7 +184,8 @@ function showFirstRunNote() {
         <div class="intro-sheet__mark">食</div>
         <p>APP 与网页共用同一套菜品、菜谱、广场和 AI 服务，但导航、画册阅读和交互是重新设计的移动端，不是网页套壳。</p>
         <ul class="intro-list">
-          <li><b>底部四栏</b><span>首页、美食工坊、食遇、我的</span></li>
+          <li><b>底部五栏</b><span>首页、美食工坊、AI 助手、食遇、我的</span></li>
+          <li><b>AI 助手</b><span>底部居中的小厨灵，寻味、菜谱、营养和风味都能问</span></li>
           <li><b>美食工坊</b><span>AI推荐、食材厨房、菜谱制作在同一个工作台里完成</span></li>
           <li><b>真实地图</b><span>省份、城市、菜系分布与打卡足迹，来自真实菜品数据</span></li>
           <li><b>数据同源</b><span>菜品与广场内容来自线上 API，不使用假数据</span></li>
@@ -183,10 +205,12 @@ export async function startApp() {
   const root = document.getElementById('app');
   if (!root) throw new Error('缺少 #app 挂载节点');
   root.innerHTML = shellHTML();
+  mountAzaoAssistant();
   installImageFallback();
   installNativeImageLoader();
   bindGlobalClicks();
   bindNav();
+  bindBackInterceptors();
   bindNativeBack();
 
   // 先渲染首屏，再刷新账号；网络故障不阻塞浏览。

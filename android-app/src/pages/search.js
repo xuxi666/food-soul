@@ -3,6 +3,7 @@ import { CUISINES, CUISINE_BY_ID, TASTES, TASTE_BY_ID } from '../data/taxonomy.j
 import { api } from '../lib/api.js';
 import { clearSearchHistory, listSearchHistory, pushSearch } from '../lib/store.js';
 import { debounce, errorState, html, icon, pageHeader, qs, skeletonCards } from '../lib/ui.js';
+import { replaceCurrentPath } from '../router.js';
 
 function normalize(value) {
   return String(value || '')
@@ -121,6 +122,9 @@ export default {
       if (state.query) url.searchParams.set('q', state.query);
       else url.searchParams.delete('q');
       history.replaceState(history.state, '', `${url.pathname}${url.search}`);
+      // 搜索词属于当前子页的内部状态，只更新栈顶路径，不增加返回层级；
+      // 这样切走再切回仍会带着原来的搜索词。
+      replaceCurrentPath(`${url.pathname}${url.search}`);
       paintResults();
     }
 

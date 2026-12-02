@@ -25,7 +25,7 @@ export default {
     let seq = 0;
 
     root.innerHTML = html`
-      ${pageHeader({ title: '美食图鉴', sub: '按地域与味型慢慢翻', back: false, actions: html`<a class="icon-button" href="/search" data-nav aria-label="搜索">${icon('search')}</a>` })}
+      ${pageHeader({ title: '美食图鉴', sub: '按地域与味型慢慢翻', back: true, actions: html`<a class="icon-button" href="/search" data-nav aria-label="搜索">${icon('search')}</a>` })}
       <div class="atlas-toolbar">
         <div class="atlas-search">
           ${icon('search')}

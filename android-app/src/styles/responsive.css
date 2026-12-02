@@ -303,12 +303,6 @@
     transform: translateX(-50%);
   }
 
-  .nav-item--ai::before {
-    top: 2px;
-    width: 30px;
-    height: 30px;
-  }
-
   .page-header {
     padding-top: calc(2px + var(--safe-top));
   }

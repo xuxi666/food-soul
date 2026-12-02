@@ -1,12 +1,33 @@
 /**
  * APP 独立路由。与网页的 src/router.js、src/book/chapters.js 无复用关系。
  *
- * - History API + Capacitor backButton。
- * - 每个页面按 URL 缓存 DOM，切换底部 tab / 返回时保留表单与滚动位置。
+ * - 每个一级模块（首页 / 美食工坊 / 食遇 / 我的 / AI 助手）使用独立路由栈，
+ *   由 lib/module-router.js 管理；底部 Tab 切换只移动模块指针，绝不产生跨模块返回记录。
+ * - URL 只反映当前模块栈顶；浏览器历史里只保留一个哨兵条目用于拦截返回。
+ * - 页面按 URL 缓存 DOM，域内返回时保留表单与滚动位置。
  * - 页面模块默认导出 { title, tab, mount(root, ctx), onLeave?, onShow?, onAuth? }。
  */
 
 import { requestMapHubView } from './lib/map-hub-view.js';
+import {
+  canGoBackInModule,
+  getActiveEntry,
+  getActiveModule,
+  getModuleDefs,
+  getModuleState,
+  getStackDepth,
+  initializeModules,
+  isModuleRootPath,
+  navigateCrossModule as crossModuleState,
+  popView,
+  pushView,
+  replaceTopPath,
+  replaceView,
+  resetModuleStack,
+  subscribeModuleRouter,
+  switchModule as switchModuleState
+} from './lib/module-router.js';
+import { icon } from './lib/ui.js';
 
 const ROUTES = [
   { pattern: '/', load: () => import('./pages/home.js'), tab: 'home', title: '食有灵 FOOD SOUL' },
@@ -54,27 +75,29 @@ const ROUTES = [
   { pattern: '/profile/history', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '浏览历史 · 食有灵' },
   { pattern: '/profile/content', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '我的内容 · 食有灵' },
   { pattern: '/profile/footprints', load: () => import('./pages/footprints.js'), tab: 'profile', title: '我的美食足迹 · 食有灵' },
-  { pattern: '/settings', load: () => import('./pages/settings.js'), tab: 'profile', title: '设置 · 食有灵' },
-  { pattern: '/about', load: () => import('./pages/about.js'), tab: 'profile', title: '关于 · 食有灵' },
   { pattern: '/search', load: () => import('./pages/search.js'), tab: 'home', title: '搜索 · 食有灵' },
+  { pattern: '/settings', load: () => import('./pages/settings.js'), tab: 'profile', title: '设置 · 食有灵' },
+  { pattern: '/about', load: () =>
+    import('./pages/about.js'), tab: 'profile', title: '关于 · 食有灵' },
   { pattern: '/admin/:section?', load: () => import('./pages/admin.js'), tab: 'profile', title: '管理 · 食有灵' }
 ];
 
-const TABS = {
-  home: '/',
-  workshop: '/workshop',
-  map: '/map',
-  profile: '/profile'
-};
+const MODULE_DEFS = getModuleDefs();
+const TABS = Object.fromEntries(
+  Object.entries(MODULE_DEFS)
+    .filter(([, def]) => !def.aux)
+    .map(([id, def]) => [id, def.rootPath])
+);
 
 let outlet = null;
 let currentPath = '';
 let currentModule = null;
 let currentRoute = null;
 let sequence = 0;
+let lastSystemBackAt = 0;
 const cache = new Map();
 const scrollPositions = new Map();
-const tabLast = { home: '/', workshop: '/workshop', map: '/map', profile: '/profile' };
+const backInterceptors = [];
 
 export const TAB_ROOTS = TABS;
 
@@ -91,6 +114,14 @@ function normalize(path) {
 
 function splitPath(pathname) {
   return pathname.split('/').filter(Boolean);
+}
+
+function pathnameOf(path) {
+  try {
+    return new URL(String(path || '/'), location.origin).pathname.replace(/\/+$/, '') || '/';
+  } catch {
+    return '/';
+  }
 }
 
 export function resolveRoute(input) {
@@ -147,6 +178,21 @@ export function tabForPath(path) {
   return 'home';
 }
 
+/** 跟随旧路由的 redirect 规则，返回真正的落点；redirect 自身负责的页面副作用会在此执行。 */
+function followRedirects(input, max = 3) {
+  let full = normalize(input);
+  for (let i = 0; i < max; i += 1) {
+    const hit = resolveRoute(full);
+    if (!hit?.route.redirect) break;
+    const target = hit.route.redirect(hit);
+    if (!target) break;
+    const next = normalize(target);
+    if (next === full) break;
+    full = next;
+  }
+  return full;
+}
+
 function emit(type, detail) {
   window.dispatchEvent(new CustomEvent(`fs:${type}`, { detail }));
 }
@@ -154,6 +200,58 @@ function emit(type, detail) {
 function saveScroll() {
   if (!currentPath) return;
   scrollPositions.set(currentPath, window.scrollY || window.pageYOffset || 0);
+}
+
+/**
+ * 历史哨兵：URL 跟随栈顶，但浏览器/系统侧滑的返回只会消费这一条哨兵，
+ * 不会真的退出当前页面。每次消费后立即补一条，保证下一次返回还能被拦截。
+ */
+function syncHistoryGuard(path) {
+  if (!path) return;
+  const state = {
+    ...(history.state || {}),
+    fs: true,
+    fsGuard: true,
+    fsModule: getActiveModule(),
+    fsPath: path
+  };
+  if (history.state?.fsGuard) history.replaceState(state, '', path);
+  else history.pushState(state, '', path);
+}
+
+function ensureBackButton(page) {
+  if (!page) return;
+  const top = page.querySelector('.page-header__top');
+  if (!top || top.querySelector('[data-back]')) return;
+  const button = document.createElement('button');
+  button.className = 'icon-button';
+  button.type = 'button';
+  button.dataset.back = '';
+  button.setAttribute('aria-label', '返回');
+  button.innerHTML = String(icon('arrowLeft'));
+  top.prepend(button);
+}
+
+/**
+ * 返回控件由栈深自动控制：
+ * - 根节点隐藏并禁用所有顶部返回按钮；
+ * - 子页面显示返回按钮；页面若遗漏返回按钮则自动补一个。
+ */
+function syncRouteChrome() {
+  const canBack = canGoBackInModule();
+  const depth = getStackDepth();
+  document.body.classList.toggle('is-module-root', !canBack);
+  document.body.dataset.module = getActiveModule();
+  document.body.dataset.stackDepth = String(depth);
+
+  const buttons = outlet?.querySelectorAll('[data-back]') || [];
+  buttons.forEach((button) => {
+    button.hidden = !canBack;
+    button.disabled = !canBack;
+    button.setAttribute('aria-hidden', canBack ? 'false' : 'true');
+  });
+
+  if (canBack) ensureBackButton(outlet?.firstElementChild || null);
 }
 
 function paintActiveTab(path) {
@@ -175,7 +273,13 @@ function renderError(root, error) {
 
 export async function render(path = currentPath || '/', { replace = false } = {}) {
   if (!outlet) return;
-  const full = normalize(path);
+  const initialFull = normalize(path);
+  const full = followRedirects(initialFull);
+  if (full !== initialFull) {
+    navigate(full, { replace: true });
+    return;
+  }
+
   const resolved = resolveRoute(full);
   const seq = ++sequence;
   saveScroll();
@@ -194,30 +298,24 @@ export async function render(path = currentPath || '/', { replace = false } = {}
     outlet.innerHTML = `<div class="route-error"><div class="brand-mark">食</div><h1>这一页不存在</h1><p>地址：${String(full).replace(/[<>&"]/g, '')}</p><button class="btn btn--primary" type="button" data-nav href="/">回到首页</button></div>`;
     document.title = '页面不存在 · 食有灵';
     currentPath = full;
+    currentRoute = null;
+    syncHistoryGuard(full);
+    paintActiveTab(full);
+    syncRouteChrome();
     return;
-  }
-
-  // 旧的一级页面在仓库里仍有深链和首页入口：只做 302 式替换，
-  // 把查询参数（菜名/图鉴 id/食材步骤）原样交给美食工坊，不新增浏览器历史。
-  if (resolved.route.redirect) {
-    const target = resolved.route.redirect(resolved);
-    if (target && normalize(target) !== full) {
-      const fromDetail = full.startsWith('/recipe') && Boolean(resolved.query.dishId || resolved.query.name);
-      navigate(target, { replace: true });
-      if (fromDetail) history.replaceState({ ...(history.state || {}), workshopFromDetail: true }, '');
-      return;
-    }
   }
 
   const key = full;
   const cached = cache.get(key);
   currentPath = full;
   currentRoute = resolved;
+  syncHistoryGuard(full);
   if (cached?.node && cached.node.isConnected === false) {
     outlet.replaceChildren(cached.node);
     currentModule = cached.module;
     document.title = cached.node.dataset.docTitle || cached.module.title || resolved.title;
     paintActiveTab(full);
+    syncRouteChrome();
     if (currentModule.onShow) currentModule.onShow(resolved);
     requestAnimationFrame(() => window.scrollTo({ top: scrollPositions.get(key) || 0, behavior: 'auto' }));
     return;
@@ -225,6 +323,7 @@ export async function render(path = currentPath || '/', { replace = false } = {}
 
   outlet.innerHTML = '<div class="page page--loading"><div class="loading-brand"><span class="brand-mark brand-mark--sm">食</span><span>正在展开…</span></div><div class="skeleton skeleton--card"></div></div>';
   paintActiveTab(full);
+  syncRouteChrome();
   try {
     const module = await resolved.route.load();
     if (seq !== sequence) return;
@@ -263,17 +362,19 @@ export async function render(path = currentPath || '/', { replace = false } = {}
       if (oldest) cache.delete(oldest);
     }
     paintActiveTab(full);
+    syncRouteChrome();
     if (currentModule.onShow) currentModule.onShow(resolved);
     requestAnimationFrame(() => window.scrollTo({ top: scrollPositions.get(currentPath) || 0, behavior: 'auto' }));
   } catch (error) {
     if (seq !== sequence) return;
     renderError(outlet, error);
     document.title = '加载失败 · 食有灵';
+    syncRouteChrome();
   }
 }
 
 /**
- * 页面内部用 replaceState 切换工作状态时，同步路由缓存键。
+ * 页面内部用 replaceState 切换工作状态时，同步路由缓存键与当前栈顶路径。
  * 美食工坊的三个标签共用同一个 DOM，不能让下一次底部栏导航
  * 按旧的 URL 去找一个已经不在缓存键上的页面。
  */
@@ -286,64 +387,140 @@ export function replaceCurrentPath(target) {
     cache.set(full, entry);
   }
   currentPath = full;
+  replaceTopPath(full);
+  syncHistoryGuard(full);
 }
 
+/**
+ * 应用内导航：
+ * - 目标在另一个一级模块 -> 跨域深链，重置目标栈为“根 + 目标页”；
+ * - 目标在本模块 -> 域内前进/替换；
+ * - 目标是一级根 -> 重置当前模块栈到根。
+ * 不使用 history.pushState，因此不会把任何一步变成跨模块的浏览器返回节点。
+ */
 export function navigate(target, { replace = false, silent = false } = {}) {
-  const full = normalize(target);
-  // 工坊内部标签用 replaceState 切 URL，router.currentPath 不会跟着变；
-  // 离开时记住真实 URL，底部栏切回来才能恢复同一标签和已填内容。
-  const previousPath = `${location.pathname}${location.search}`;
-  if (previousPath.startsWith('/workshop')) tabLast.workshop = previousPath;
-  if (replace) {
-    history.replaceState({ ...(history.state || {}), fs: true }, '', full);
+  const full = followRedirects(target);
+  const resolved = resolveRoute(full);
+  if (!resolved) {
+    if (!silent) render(full);
+    return;
+  }
+
+  const targetModule = resolved.tab || tabForPath(full);
+  const activeModule = getActiveModule();
+  const atRoot = isModuleRootPath(targetModule, full);
+
+  if (targetModule !== activeModule) {
+    crossModuleState(targetModule, full, { path: full });
+  } else if (atRoot) {
+    const top = getActiveEntry();
+    if (!top || top.path !== full) resetModuleStack(activeModule, full);
+  } else if (replace) {
+    replaceView(full, { path: full });
   } else {
-    history.pushState({ ...(history.state || {}), fs: true }, '', full);
+    pushView(full, { path: full });
   }
-  const tab = tabForPath(full);
-  // 帖子、打卡详情都不是底部「食遇」的落点；否则从其他 tab 点食遇会掉进详情。
-  // 地图/广场共用 /map，内部视图切换不写 URL，因此只记录地图根地址。
-  const isTabRoot = tab !== 'map' || full === '/map';
-  if (tab && isTabRoot && !full.startsWith('/community/new') && !(tab === 'workshop' && full.startsWith('/chat'))) {
-    tabLast[tab] = full;
-  }
+
   if (!silent) render(full);
 }
 
-export function back(fallback = '/') {
-  const tab = tabForPath(currentPath);
-  const root = TABS[tab] || '/';
-  if (currentPath !== root) {
-    history.back();
-    return;
-  }
-  navigate(root, { replace: true });
+/**
+ * 显式跨域深链：调用方明确知道目标模块时使用。
+ * 目标栈会被重置为“目标模块根 + 目标页”，因此返回最多回到目标根。
+ */
+export function navigateCrossModule(targetModule, viewName, params = {}) {
+  const path = String(params?.path || (String(viewName || '').startsWith('/') ? viewName : ''));
+  if (!path) return null;
+  const full = followRedirects(path);
+  const entry = crossModuleState(targetModule, full, { ...(params || {}), path: full });
+  if (!entry) return null;
+  render(full);
+  return entry;
 }
 
-export function switchTab(tab) {
-  if (!TABS[tab]) return;
-  if (tab === 'map') {
-    // 底部「食遇」是地图模式入口；广场通过页内胶囊切换。
-    // 意图用于离开地图页后从其他 tab 回来；事件用于当前页面的即时切换。
+/** 域内返回；不会跨到其他模块。 */
+export function goBackInModule() {
+  if (!canGoBackInModule()) return false;
+  saveScroll();
+  popView();
+  const entry = getActiveEntry();
+  if (!entry) return false;
+  render(entry.path);
+  return true;
+}
+
+/** 兼容原有页面 ctx.back / app.js 的返回入口；根节点返回 false。 */
+export function back() {
+  return goBackInModule();
+}
+
+/**
+ * 底部 Tab：只切指针，然后展示该模块保存的栈顶。
+ * 重复点击当前 Tab 仅回顶，不重置该模块的栈。
+ */
+export function switchModule(moduleId) {
+  if (!MODULE_DEFS[moduleId] || MODULE_DEFS[moduleId].aux) return;
+  const wasActive = getActiveModule() === moduleId;
+  const entry = switchModuleState(moduleId);
+  const path = entry?.path || TABS[moduleId];
+  if (!path) return;
+
+  if (moduleId === 'map' && pathnameOf(path) === '/map' && !new URL(path, location.origin).search) {
+    // 底部「食遇」默认是地图入口；广场通过页内胶囊切换。
     requestMapHubView('map');
     window.dispatchEvent(new CustomEvent('foodsoul:map-tab'));
   }
-  if (tabForPath(currentPath) === tab) {
-    const root = TABS[tab];
-    // 美食工坊内部标签是 replaceState 的工作状态，不另建路由历史；
-    // 再次点底部入口时只回顶，不把用户切回默认的 AI推荐。
-    if (tab === 'workshop' && currentPath.startsWith('/workshop')) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    if (currentPath !== root) {
-      navigate(root);
-    } else {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
+
+  if (wasActive && currentPath === path) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     return;
   }
-  const target = tabLast[tab] || TABS[tab];
-  navigate(target);
+  render(path);
+}
+
+export function switchTab(tab) {
+  switchModule(tab);
+}
+
+/* 兼容旧调用名：部分页面只认识 switchTab / back。 */
+export { switchModule as switchPrimaryModule };
+
+/** 注册优先消费返回事件的浮层（AI 助手、Sheet 等）。 */
+export function addBackInterceptor(interceptor) {
+  if (typeof interceptor !== 'function' || backInterceptors.includes(interceptor)) return;
+  backInterceptors.push(interceptor);
+}
+
+/**
+ * 物理返回键 / 浏览器 popstate / 侧滑手势统一入口。
+ * 先让弹层消费；再域内弹栈；根节点则补哨兵并通知宿主做“再按一次退出”。
+ */
+export function handleSystemBack() {
+  lastSystemBackAt = Date.now();
+  for (const interceptor of backInterceptors) {
+    try {
+      if (interceptor()) {
+        syncHistoryGuard(currentPath);
+        return true;
+      }
+    } catch {
+      /* 拦截器失败时继续走模块返回 */
+    }
+  }
+
+  if (canGoBackInModule()) {
+    goBackInModule();
+    return true;
+  }
+
+  // 根节点：阻止跨模块跳转/默认退出，补回哨兵后交给 app.js 决定是否提示退出。
+  syncHistoryGuard(currentPath);
+  window.dispatchEvent(
+    new CustomEvent('fs:back-root', {
+      detail: { module: getActiveModule(), path: currentPath }
+    })
+  );
+  return false;
 }
 
 export function reloadCurrent() {
@@ -369,28 +546,45 @@ export function refreshCurrent(options = {}) {
   }
 }
 
-export function installRouter(node) {
-  outlet = node;
-  if (!history.state?.fs) {
-    history.replaceState({ ...(history.state || {}), fs: true }, '', normalize(location.pathname + location.search));
-  }
-  window.addEventListener('popstate', () => {
-    const path = normalize(location.pathname + location.search);
-    render(path, { replace: true });
-  });
-  window.addEventListener('scroll', saveScroll, { passive: true });
-  window.addEventListener('fs:auth-changed', () => {
-    if (currentModule?.onAuth) refreshCurrent();
-  });
-  return render(normalize(location.pathname + location.search));
-}
-
 export function getCurrentRoute() {
   return currentRoute;
 }
 
 export function getCurrentModule() {
   return currentModule;
+}
+
+export function getRouterSnapshot() {
+  return getModuleState();
+}
+
+export function installRouter(node) {
+  outlet = node;
+
+  // 首次进入（含深链）先归一化 redirect，避免工作台旧地址被记录为跨模块历史。
+  let initial = normalize(location.pathname + location.search);
+  initial = followRedirects(initial);
+  history.replaceState({ ...(history.state || {}), fs: true, fsGuard: false }, '', initial);
+  initializeModules(tabForPath(initial), initial);
+
+  subscribeModuleRouter(() => syncRouteChrome());
+
+  window.addEventListener('popstate', (event) => {
+    // 已经在哨兵上（例如浏览器前进到哨兵）时不再弹栈。
+    if (event.state?.fsGuard) return;
+    // 原生返回键刚消费过时，WebView 若又补发 popstate，不能重复弹两层栈。
+    if (Date.now() - lastSystemBackAt < 350) {
+      syncHistoryGuard(currentPath);
+      return;
+    }
+    handleSystemBack();
+  });
+  window.addEventListener('scroll', saveScroll, { passive: true });
+  window.addEventListener('fs:auth-changed', () => {
+    if (currentModule?.onAuth) refreshCurrent();
+  });
+
+  return render(initial);
 }
 
 export { normalize };

@@ -496,6 +496,11 @@
   min-height: 44px;
 }
 
+/* 一级模块根节点由 module-router 标记；根页永远没有域内返回。 */
+body.is-module-root [data-back] {
+  display: none !important;
+}
+
 .page-header__actions {
   display: flex;
   align-items: center;
