@@ -1,9 +1,10 @@
 import { CUISINES, KITCHEN_STYLES, TASTES } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
-import { getKitchenSelection, setKitchenSelection, setRecipeShareDraft, toggleKitchenIngredient } from '../lib/store.js';
+import { getKitchenSelection, pushCreationHistory, setKitchenSelection, setRecipeShareDraft, toggleKitchenIngredient } from '../lib/store.js';
 import { debounce, html, icon, notice, openSheet, pageHeader, qs, skeletonCards, toast } from '../lib/ui.js';
 import { mountNutrition, nutritionPayload } from '../components/nutrition.js';
 import { navigate } from '../router.js';
+import { kitchenRecipeContext } from '../lib/workshop-context.js';
 
 const DIFFICULTIES = [
   { id: 'easy', label: '简单' },
@@ -14,6 +15,16 @@ const INNOVATIONS = [
   { id: 'low', label: '稳一点' },
   { id: 'mid', label: '有变化' },
   { id: 'high', label: '大胆创新' }
+];
+const INGREDIENT_CATEGORIES = [
+  { id: '', label: '全部' },
+  { id: 'Veg', label: '蔬菜' },
+  { id: 'Meat', label: '肉类' },
+  { id: 'Seafood', label: '水产' },
+  { id: 'Fish', label: '鱼类' },
+  { id: 'Legumes', label: '豆类' },
+  { id: 'Grain', label: '谷物' },
+  { id: 'Condiment', label: '调味' }
 ];
 
 function pairLabel(value) {
@@ -48,6 +59,7 @@ export default {
       creating: false,
       analysis: null,
       created: null,
+      createdRecordId: '',
       error: '',
       allowAdd: true,
       style: 'home',
@@ -57,45 +69,60 @@ export default {
       dishName: '',
       extra: '',
       cuisine: '',
-      taste: ''
+      taste: '',
+      category: ''
     };
     let seq = 0;
 
     root.innerHTML = html`
-      ${pageHeader({ title: 'AI厨房', sub: '从手边食材，反推一道菜', back: false, actions: html`<a class="icon-button" href="/recipe" data-nav aria-label="菜谱">${icon('book')}</a>` })}
-      <nav class="kitchen-feature-nav" aria-label="AI厨房功能">
+      ${ctx.embedded
+        ? html`
+            <div class="kitchen-embedded-intro">
+              <p>从手边食材出发，用 Epicure 的真实风味数据看搭配，再让 AI 写出一道能做的菜。</p>
+              <div class="kitchen-status" data-kitchen-status>${icon('refresh')} 正在检查风味服务…</div>
+            </div>
+          `
+        : html`
+            ${pageHeader({ title: 'AI厨房', sub: '从手边食材，反推一道菜', back: false, actions: html`<a class="icon-button" href="/recipe" data-nav aria-label="菜谱">${icon('book')}</a>` })}
+            <section class="kitchen-hero">
+              <span class="eyebrow">IMPROVISED KITCHEN</span>
+              <h1>冰箱里有什么，<br /><em>就先从什么开始。</em></h1>
+              <p>选择最多 8 种食材，用 Epicure 的真实风味数据看搭配，再让 AI 写出一道能做的中国菜。</p>
+              <div class="kitchen-status" data-kitchen-status>${icon('refresh')} 正在检查风味服务…</div>
+            </section>
+          `}
+      <nav class="kitchen-feature-nav" aria-label="食材厨房功能">
         <button type="button" data-kitchen-jump="flavor">${icon('network')} 风味图谱</button>
         <button type="button" data-kitchen-jump="ingredients">${icon('leaf')} 食材库</button>
         <button type="button" data-kitchen-jump="create">${icon('chef')} 配方设计</button>
         <button type="button" data-kitchen-jump="recipe">${icon('book')} AI菜谱</button>
         <button type="button" data-kitchen-jump="nutrition">${icon('flame')} 营养分析</button>
       </nav>
-      <section class="kitchen-hero">
-        <span class="eyebrow">IMPROVISED KITCHEN</span>
-        <h1>冰箱里有什么，<br /><em>就先从什么开始。</em></h1>
-        <p>选择最多 8 种食材，用 Epicure 的真实风味数据看搭配，再让 AI 写出一道能做的中国菜。</p>
-        <div class="kitchen-status" data-kitchen-status>${icon('refresh')} 正在检查风味服务…</div>
-      </section>
 
       <section class="section kitchen-section" id="kitchen-ingredients" data-kitchen-ingredients>
-        <div class="section-title"><div><h2>01 · 食材库</h2><p>搜索、看详情，点一下加入；最多 8 种</p></div><span class="kitchen-selected-count" data-selected-count>0 / 8</span></div>
+        <div class="section-title"><div><h2>第一步 · 选择食材</h2><p>搜索、按分类筛选，点一下加入；最多 8 种</p></div><span class="kitchen-selected-count" data-selected-count>0 / 8</span></div>
         <div class="kitchen-selected" data-selected></div>
         <div class="atlas-search kitchen-search">
           ${icon('search')}
           <input class="input" type="search" placeholder="搜食材，例如：番茄、牛肉、豆腐" data-ingredient-search autocomplete="off" />
+        </div>
+        <div class="chip-row kitchen-categories" data-ingredient-categories>
+          ${INGREDIENT_CATEGORIES.map(
+            (category) => html`<button class="chip ${state.category === category.id ? 'is-on' : ''}" type="button" data-ingredient-category="${category.id}">${category.label}</button>`
+          )}
         </div>
         <div class="chip-row kitchen-starters" data-starters></div>
         <div data-ingredient-results></div>
       </section>
 
       <section class="section kitchen-section" id="kitchen-flavor" data-kitchen-analysis>
-        <div class="section-title"><div><h2>02 · 风味图谱</h2><p>来自 Epicure 的真实计算结果，不是模型编的分数</p></div></div>
+        <div class="section-title"><div><h2>第二步 · 分析风味</h2><p>来自 Epicure 的真实计算结果，不是模型编的分数</p></div></div>
         <button class="btn btn--soft btn--wide" type="button" data-analyze>${icon('network')} 分析这些食材的搭配</button>
         <div data-analysis class="kitchen-analysis"></div>
       </section>
 
       <section class="section kitchen-section" id="kitchen-create" data-kitchen-create>
-        <div class="section-title"><div><h2>03 · 配方设计</h2><p>告诉 AI 你今天想要的方向</p></div></div>
+        <div class="section-title"><div><h2>第三步 · AI创作</h2><p>结合食材、Epicure 分析和你的要求，设计一道菜</p></div></div>
         <div class="kitchen-options">
           <label class="field"><span class="field__label">风格</span><select class="select" data-option="style">${KITCHEN_STYLES.map((x) => html`<option value="${x.id}">${x.label}</option>`)}</select></label>
           <label class="field"><span class="field__label">难度</span><select class="select" data-option="difficulty">${DIFFICULTIES.map((x) => html`<option value="${x.id}" ${x.id === 'medium' ? 'selected' : ''}>${x.label}</option>`)}</select></label>
@@ -260,7 +287,7 @@ export default {
       state.query = query;
       paintCatalog();
       try {
-        const res = await api.epicure.ingredients({ q: query, pageSize: 30, page: 1 });
+        const res = await api.epicure.ingredients({ q: query, category: state.category, pageSize: 30, page: 1 });
         if (my !== seq) return;
         state.results = res.items || [];
         state.total = res.resultTotal || res.total || state.results.length;
@@ -339,21 +366,9 @@ export default {
       try {
         const data = await api.epicure.create(optionPayload());
         state.created = data;
+        state.createdRecordId = '';
         resultHost.innerHTML = renderCreated(data).toString();
-        resultHost.querySelector('[data-create-again]')?.addEventListener('click', () => {
-          state.created = null;
-          resultHost.innerHTML = html`<p class="kitchen-hint">选好食材并生成后，菜谱会出现在这里。</p>`.toString();
-          resultHost.scrollIntoView({ behavior: 'smooth' });
-        });
-        resultHost.querySelector('[data-share-recipe]')?.addEventListener('click', () => {
-          const recipe = toShareRecipe(data);
-          if (!recipe) {
-            toast('这份结果缺少可分享的食材或步骤', 'warn');
-            return;
-          }
-          setRecipeShareDraft({ recipe, source: 'kitchen' });
-          navigate('/community/new?share=kitchen');
-        });
+        bindCreatedActions(data);
         mountCreatedNutrition(data);
       } catch (error) {
         const timedOut = error.code === 'timeout' || /timeout|超时/i.test(String(error.message || ''));
@@ -422,11 +437,83 @@ export default {
       );
     }
 
+    function bindCreatedActions(data) {
+      const record = {
+        id: state.createdRecordId || `creation-${Date.now().toString(36)}`,
+        at: Date.now(),
+        analysis: state.analysis || data?.analysis || null,
+        ingredients: selected().map((item) => ({ id: item.id, cn: item.cn, epicure: item.epicure, category: item.category })),
+        options: {
+          servings: state.servings,
+          extra: state.extra,
+          style: state.style,
+          difficulty: state.difficulty,
+          innovation: state.innovation,
+          dishName: state.dishName,
+          cuisine: state.cuisine,
+          taste: state.taste
+        },
+        created: data
+      };
+      state.createdRecordId = record.id;
+      pushCreationHistory(record);
+
+      resultHost.querySelector('[data-create-full-recipe]')?.addEventListener('click', () => {
+        const context = kitchenRecipeContext(data, state);
+        if (ctx.workshop?.openRecipe) ctx.workshop.openRecipe(context);
+        else window.dispatchEvent(new CustomEvent('foodsoul:workshop-recipe', { detail: context }));
+      });
+      resultHost.querySelector('[data-ask-created]')?.addEventListener('click', () => {
+        const recipe = data?.recipe || {};
+        const context = {
+          name: String(recipe.dish_name || state.dishName || '').slice(0, 32),
+          description: String(recipe.intro || '').slice(0, 300),
+          flavor: Array.isArray(recipe.flavor_profile) ? recipe.flavor_profile.slice(0, 8) : [],
+          ingredients: (recipe.ingredients || []).map((x) => x.name).filter(Boolean).slice(0, 12),
+          cookingMethod: state.style || '',
+          cookingTime: '',
+          difficulty: recipe.difficulty || state.difficulty,
+          matchReason: '从食材厨房的 Epicure 搭配结果创作'
+        };
+        navigate(`/chat?aiDish=${encodeURIComponent(JSON.stringify(context))}&prompt=${encodeURIComponent(`我想进一步调整「${context.name}」，请帮我优化食材、步骤和火候。`)}`);
+      });
+      resultHost.querySelector('[data-modify-created]')?.addEventListener('click', () => {
+        const field = qs('[data-option="extra"]', root);
+        qs('[data-kitchen-create]', root)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        window.setTimeout(() => field?.focus(), 350);
+        toast('在第三步修改要求后重新生成', 'info', 2600);
+      });
+      resultHost.querySelector('[data-regenerate-created]')?.addEventListener('click', () => create());
+      resultHost.querySelector('[data-favorite-created]')?.addEventListener('click', (event) => {
+        pushCreationHistory({ ...record, saved: true, at: Date.now() });
+        event.currentTarget.disabled = true;
+        event.currentTarget.textContent = '已收藏';
+        toast('创作结果已收藏到本机历史', 'ok');
+      });
+      resultHost.querySelector('[data-create-again]')?.addEventListener('click', () => {
+        state.created = null;
+        state.createdRecordId = '';
+        resultHost.innerHTML = html`<p class="kitchen-hint">选好食材并生成后，菜谱会出现在这里。</p>`.toString();
+        resultHost.scrollIntoView({ behavior: 'smooth' });
+      });
+      resultHost.querySelector('[data-share-recipe]')?.addEventListener('click', () => {
+        const recipe = toShareRecipe(data);
+        if (!recipe) {
+          toast('这份结果缺少可分享的食材或步骤', 'warn');
+          return;
+        }
+        setRecipeShareDraft({ recipe, source: 'kitchen' });
+        navigate('/community/new?share=kitchen');
+      });
+    }
+
     function renderCreated(data) {
       const recipe = data?.recipe;
       if (!recipe) {
         return html`<div class="state-block state-block--error"><div class="state-block__icon">${icon('alert')}</div><h3>没有返回可用菜品</h3><p>${data?.error || data?.message || '请稍后再试。'}</p></div>`;
       }
+      const pairs = data.analysis?.pairs || state.analysis?.pairs || state.analysis?.results?.pairs || [];
+      const analysisNotes = data.analysis?.notes || state.analysis?.notes || [];
       const steps = recipe.steps || [];
       return html`
         <article class="kitchen-recipe">
@@ -444,11 +531,16 @@ export default {
             <section><h3>食材</h3><ul class="recipe-ingredients">${(recipe.ingredients || []).map((i) => html`<li><span>${i.name}</span><b>${i.amount || ''}${i.unit || ''}</b></li>`)}</ul></section>
             <section><h3>做法</h3><ol class="kitchen-steps">${steps.map((step) => html`<li><span>${step.step}</span><div><strong>${step.action || step.title || ''}</strong>${step.note || step.tips ? html`<p>${step.note || step.tips}</p>` : ''}<em>${[step.heat, step.minutes ? `${step.minutes} 分钟` : ''].filter(Boolean).join(' · ')}</em></div></li>`)}</ol></section>
             ${recipe.flavor_design ? html`<section><h3>风味设计</h3><p>${recipe.flavor_design.pairing_notes || recipe.flavor_design.summary || ''}</p></section>` : ''}
-            ${data.analysis?.pairs?.length ? html`<section><h3>真实搭配依据</h3><div class="chip-row">${data.analysis.pairs.map((p) => html`<span class="tag">${p.a} × ${p.b} · ${Number(p.score).toFixed(2)}</span>`)}</div></section>` : ''}
+            ${pairs.length ? html`<section><h3>真实搭配依据</h3><div class="chip-row">${pairs.map((p) => html`<span class="tag">${p.a} × ${p.b} · ${Number(p.score).toFixed(2)}</span>`)}</div>${analysisNotes.length ? html`<p class="kitchen-hint">${analysisNotes.join(' · ')}</p>` : ''}</section>` : ''}
           </div>
           <footer class="kitchen-recipe__foot">
             <span>${data.model ? `模型：${data.model}` : ''}${data.ms ? ` · ${Math.round(data.ms / 1000)} 秒` : ''}</span>
             <div class="kitchen-recipe__actions">
+              <button class="btn btn--primary btn--sm" type="button" data-create-full-recipe>${icon('book')} 制作完整菜谱</button>
+              <button class="btn btn--soft btn--sm" type="button" data-ask-created>${icon('chat')} 继续问 AI</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-modify-created>${icon('edit')} 修改要求</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-regenerate-created>${icon('refresh')} 重新生成</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-favorite-created>${icon('heart')} 收藏创作</button>
               <button class="btn btn--ghost btn--sm" type="button" data-share-recipe>${icon('edit')} 分享到社区</button>
               <button class="btn btn--ghost btn--sm" type="button" data-create-again>${icon('refresh')} 再想一道</button>
             </div>
@@ -489,6 +581,13 @@ export default {
       'input',
       debounce((event) => searchIngredients(event.target.value.trim()), 260)
     );
+    root.querySelectorAll('[data-ingredient-category]').forEach((button) => {
+      button.addEventListener('click', () => {
+        state.category = button.dataset.ingredientCategory || '';
+        root.querySelectorAll('[data-ingredient-category]').forEach((node) => node.classList.toggle('is-on', node === button));
+        searchIngredients(state.query);
+      });
+    });
     qs('[data-analyze]', root).addEventListener('click', analyze);
     qs('[data-create]', root).addEventListener('click', create);
     qs('[data-allow-add]', root).addEventListener('change', (event) => {
@@ -506,9 +605,42 @@ export default {
       });
     });
 
+    window.addEventListener('foodsoul:kitchen-restore', (event) => {
+      if (!root.isConnected || !event.detail) return;
+      const record = event.detail;
+      setKitchenSelection(record.ingredients || []);
+      state.analysis = record.analysis || null;
+      state.created = record.created || null;
+      state.createdRecordId = record.id || '';
+      if (record.options) {
+        Object.entries(record.options).forEach(([key, value]) => {
+          if (key === 'servings') state.servings = Number(value) || 2;
+          else if (key in state) state[key] = value;
+        });
+      }
+      paintSelected();
+      if (state.analysis) analysisHost.innerHTML = renderAnalysis(state.analysis).toString();
+      if (state.created) {
+        resultHost.innerHTML = renderCreated(state.created).toString();
+        bindCreatedActions(state.created);
+        mountCreatedNutrition(state.created);
+      }
+      requestAnimationFrame(() => qs('[data-kitchen-result-section]', root)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    });
+
     paintSelected();
     paintCatalog();
     await Promise.all([loadStatus(), loadStarters()]);
-    if (ctx.params.tab === 'analysis') analysisHost.scrollIntoView({ behavior: 'smooth' });
+    const targetSection =
+      ctx.params.tab === 'analysis' || ctx.params.tab === 'flavor'
+        ? analysisHost
+        : ctx.params.tab === 'create'
+          ? qs('[data-kitchen-create]', root)
+          : ctx.params.tab === 'recipe' || ctx.params.tab === 'result'
+            ? qs('[data-kitchen-result-section]', root)
+            : ctx.params.tab === 'ingredients'
+              ? qs('[data-kitchen-ingredients]', root)
+              : null;
+    targetSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 };

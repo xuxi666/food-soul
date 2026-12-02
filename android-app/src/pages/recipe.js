@@ -1,6 +1,18 @@
 import { mountNutrition, nutritionPayload } from '../components/nutrition.js';
 import { api } from '../lib/api.js';
 import {
+  pushRecipeHistory,
+  setRecipeShareDraft,
+  updateRecipeHistory
+} from '../lib/store.js';
+import {
+  contextFromQuery,
+  normalizeRecipeContext,
+  recipeContextIngredients,
+  recipeContextNotes,
+  toCommunityRecipe
+} from '../lib/workshop-context.js';
+import {
   copyText,
   difficultyLabel,
   html,
@@ -11,6 +23,7 @@ import {
   qs,
   toast
 } from '../lib/ui.js';
+import { navigate } from '../router.js';
 
 const DIFFICULTIES = [
   { id: 'easy', label: '简单' },
@@ -18,11 +31,81 @@ const DIFFICULTIES = [
   { id: 'hard', label: '进阶' }
 ];
 
+const SOURCE_META = {
+  recommendation: { label: '来自 AI推荐', eyebrow: 'FROM AI RECOMMENDATION' },
+  kitchen: { label: '来自食材厨房', eyebrow: 'FROM INGREDIENT KITCHEN' },
+  atlas: { label: '来自美食图鉴', eyebrow: 'FROM THE ATLAS' },
+  history: { label: '来自我的菜谱', eyebrow: 'FROM MY RECIPES' },
+  manual: { label: '手动输入', eyebrow: 'MANUAL RECIPE' }
+};
+
 function amountText(amount, unit, factor = 1) {
   const n = Number(amount);
   if (!Number.isFinite(n)) return `${amount || ''}${unit || ''}`;
   const value = Math.round(n * factor * 10) / 10;
   return `${value}${unit || ''}`;
+}
+
+/** 把食材厨房的创作结果转成统一的菜谱结果结构；只做字段映射，不改原数据。 */
+function kitchenResult(context) {
+  const recipe = context?.createdRecipe;
+  if (!recipe || !Array.isArray(recipe.ingredients) || !Array.isArray(recipe.steps)) return null;
+  const steps = recipe.steps
+    .map((step, index) => {
+      const rawHeat = String(step?.heat || '').toLowerCase();
+      return {
+        step: Number(step?.step) || index + 1,
+        title: String(step?.action || step?.title || `第 ${index + 1} 步`).slice(0, 80),
+        description: String(step?.note || step?.tips || step?.description || '').slice(0, 400),
+        duration_minutes: Number(step?.minutes) || 0,
+        heat_level: /大火|high/.test(rawHeat)
+          ? 'high'
+          : /小火|low/.test(rawHeat)
+            ? 'low'
+            : /中火|medium/.test(rawHeat)
+              ? 'medium'
+              : '',
+        tips: String(step?.tips || '').slice(0, 200)
+      };
+    })
+    .filter((step) => step.title);
+  if (!steps.length) return null;
+  const totalMinutes = steps.reduce((sum, step) => sum + step.duration_minutes, 0);
+  return {
+    recipe: {
+      dish_name: String(recipe.dish_name || context.name || 'AI 原创菜').slice(0, 30),
+      intro: String(recipe.intro || context.description || '').slice(0, 300),
+      servings: Number(recipe.servings) || Number(context.servings) || 2,
+      difficulty: ['easy', 'medium', 'hard'].includes(recipe.difficulty) ? recipe.difficulty : 'medium',
+      prep_time_minutes: Number(recipe.prep_time_minutes) || 0,
+      cook_time_minutes: Number(recipe.cook_time_minutes) || totalMinutes || 0,
+      taste_profile: Array.isArray(recipe.flavor_profile) ? recipe.flavor_profile.slice(0, 8) : [],
+      ingredients: recipe.ingredients
+        .map((item) => ({
+          name: String(item?.name || '').slice(0, 30),
+          amount: item?.amount || '',
+          unit: String(item?.unit || '').slice(0, 8),
+          optional: Boolean(item?.optional)
+        }))
+        .filter((item) => item.name)
+        .slice(0, 30),
+      seasonings: Array.isArray(recipe.seasonings)
+        ? recipe.seasonings.slice(0, 20).map((item) => ({
+            name: String(item?.name || '').slice(0, 30),
+            amount: item?.amount || '',
+            unit: String(item?.unit || '').slice(0, 8)
+          }))
+        : [],
+      steps,
+      substitutions: Array.isArray(recipe.substitutions) ? recipe.substitutions.slice(0, 8) : [],
+      common_mistakes: Array.isArray(recipe.common_mistakes) ? recipe.common_mistakes.slice(0, 8) : [],
+      safety_notes: Array.isArray(recipe.safety_notes) ? recipe.safety_notes.slice(0, 8) : [],
+      sources: []
+    },
+    dataSource: 'kitchen',
+    source: 'kitchen',
+    model: String(recipe.model || '')
+  };
 }
 
 function recipeText(recipe) {
@@ -44,42 +127,97 @@ function recipeText(recipe) {
   return lines.join('\n');
 }
 
+function contextHtml(context) {
+  if (!context || !context.name) return '';
+  const meta = SOURCE_META[context.source] || SOURCE_META.manual;
+  const bits = [];
+  if (context.description) bits.push(context.description);
+  if (context.recommendation?.matchReason) bits.push(`推荐理由：${context.recommendation.matchReason}`);
+  if (context.recommendation?.conditions?.length) {
+    bits.push(
+      context.recommendation.conditions
+        .map((item) =>
+          typeof item === 'string'
+            ? item
+            : [item?.label, item?.value].filter(Boolean).join('：')
+        )
+        .filter(Boolean)
+        .join(' · ')
+    );
+  }
+  if (context.analysis?.pairs?.length) {
+    bits.push(`Epicure 搭配：${context.analysis.pairs.slice(0, 5).map((pair) => `${pair.a}×${pair.b} ${Number(pair.score).toFixed(2)}`).join('、')}`);
+  }
+  if (context.requirements) bits.push(`补充要求：${context.requirements}`);
+  const uniqueBits = [...new Set(bits)];
+  return html`
+    <div class="recipe-context">
+      <div class="recipe-context__head">
+        <span class="recipe-context__badge">${meta.label}</span>
+        ${context.image ? html`<span class="recipe-context__thumb">${image(context.image, context.name)}</span>` : ''}
+        <strong>${context.name}</strong>
+        <button class="recipe-context__clear" type="button" data-recipe-clear-context>清除来源</button>
+      </div>
+      ${uniqueBits.length ? html`<p>${uniqueBits.join(' · ')}</p>` : html`<p>把这道菜带到菜谱制作里，继续补人数、口味和手边食材。</p>`}
+    </div>
+  `;
+}
+
 export default {
-  title: '菜谱 · 食有灵',
-  tab: 'kitchen',
+  title: '菜谱制作 · 美食工坊',
+  tab: 'workshop',
   async mount(root, ctx) {
+    const initialContext = normalizeRecipeContext({
+      ...contextFromQuery(ctx.query),
+      source: ctx.query.source === 'atlas' ? 'atlas' : ctx.query.source
+    });
     const state = {
       data: null,
       loading: false,
       error: '',
       factor: 1,
       baseServings: 2,
+      currentServings: initialContext.servings || 2,
       done: new Set(),
-      dishId: ctx.query.dishId || '',
-      name: ctx.query.name || ''
+      dishId: initialContext.dishId || '',
+      name: initialContext.name || '',
+      context: initialContext,
+      historyId: '',
+      saved: false,
+      lastPayload: null
     };
 
     root.innerHTML = html`
-      ${pageHeader({ title: '菜谱', sub: '从食材到步骤，讲清楚', back: true })}
-      <section class="recipe-hero">
-        <span class="eyebrow">RECIPE, EXPLAINED</span>
-        <h1>把一道菜，<br /><em>拆成能照做的步骤。</em></h1>
-        <p>站内已有的菜优先使用图鉴资料；图鉴没有收录的菜会联网检索，并在页面上标明来源与核实状态。</p>
-      </section>
+      ${ctx.embedded
+        ? html`
+            <div class="recipe-workshop-intro">
+              <span class="eyebrow">RECIPE STUDIO</span>
+              <p>推荐、食材厨房和图鉴带来的菜都汇到这里；同一个菜谱结果，继续调份量、看步骤、保存或分享。</p>
+            </div>
+          `
+        : html`
+            ${pageHeader({ title: '菜谱制作', sub: '从食材到步骤，讲清楚', back: true })}
+            <section class="recipe-hero">
+              <span class="eyebrow">RECIPE, EXPLAINED</span>
+              <h1>把一道菜，<br /><em>拆成能照做的步骤。</em></h1>
+              <p>站内已有的菜优先使用图鉴资料；图鉴没有收录的菜会联网检索，并在页面上标明来源与核实状态。</p>
+            </section>
+          `}
+      <div data-recipe-context class="recipe-context-host"></div>
       <form class="recipe-form card" data-recipe-form>
         <div class="recipe-form__row">
           <label class="field field--grow"><span class="field__label">菜名</span><input class="input" name="dishName" value="${state.name}" placeholder="例如：麻婆豆腐" maxlength="30" required /></label>
           <button class="btn btn--primary" type="submit">${icon('book')} 生成菜谱</button>
         </div>
         <div class="form-grid form-grid--four">
-          <label class="field"><span class="field__label">人数</span><input class="input" type="number" name="servings" min="1" max="12" value="${ctx.query.servings || 2}" /></label>
+          <label class="field"><span class="field__label">人数</span><input class="input" type="number" name="servings" min="1" max="12" value="${state.currentServings}" /></label>
           <label class="field"><span class="field__label">难度</span><select class="select" name="difficulty">${DIFFICULTIES.map((x) => html`<option value="${x.id}">${x.label}</option>`)}</select></label>
           <label class="field"><span class="field__label">最长用时（分钟）</span><input class="input" type="number" name="maxMinutes" min="0" max="300" value="0" /></label>
-          <label class="field"><span class="field__label">口味偏好</span><input class="input" name="taste" placeholder="少辣、清淡…" maxlength="30" /></label>
+          <label class="field"><span class="field__label">口味偏好</span><input class="input" name="taste" value="${initialContext.taste || ''}" placeholder="少辣、清淡…" maxlength="30" /></label>
         </div>
         <div class="form-grid">
-          <label class="field"><span class="field__label">手边食材 <span class="field__hint">可选</span></span><input class="input" name="ingredients" placeholder="豆腐、豆瓣酱、花椒…" maxlength="200" /></label>
-          <label class="field"><span class="field__label">备注 <span class="field__hint">可选</span></span><input class="input" name="notes" placeholder="家里没有烤箱，孩子不吃辣…" maxlength="600" /></label>
+          <label class="field"><span class="field__label">手边食材 <span class="field__hint">可选</span></span><input class="input" name="ingredients" value="${recipeContextIngredients(initialContext)}" placeholder="豆腐、豆瓣酱、花椒…" maxlength="200" /></label>
+          <label class="field"><span class="field__label">备注 <span class="field__hint">可选</span></span><input class="input" name="notes" value="${initialContext.notes || ''}" placeholder="家里没有烤箱，孩子不吃辣…" maxlength="600" /></label>
         </div>
       </form>
       <div data-recipe-result class="recipe-result"></div>
@@ -87,18 +225,69 @@ export default {
 
     const form = qs('[data-recipe-form]', root);
     const result = qs('[data-recipe-result]', root);
+    const contextHost = qs('[data-recipe-context]', root);
+
+    function paintContext() {
+      contextHost.innerHTML = contextHtml(state.context).toString();
+      contextHost.hidden = !state.context?.name;
+      contextHost.querySelector('[data-recipe-clear-context]')?.addEventListener('click', () => {
+        state.context = normalizeRecipeContext({ name: state.name, source: 'manual' });
+        state.dishId = '';
+        paintContext();
+        toast('已清除来源，继续手动制作', 'info');
+      });
+    }
+
+    function applyContext(rawContext, { fill = true, scroll = false } = {}) {
+      const context = normalizeRecipeContext(rawContext || {});
+      state.context = context;
+      state.name = context.name || state.name;
+      state.dishId = context.dishId || '';
+      if (fill) {
+        form.elements.dishName.value = context.name || '';
+        form.elements.servings.value = String(context.servings || 2);
+        form.elements.ingredients.value = recipeContextIngredients(context);
+        form.elements.taste.value = context.taste || '';
+        if (context.notes) form.elements.notes.value = context.notes;
+        state.currentServings = context.servings || 2;
+      }
+      paintContext();
+      if (scroll) qs('[data-recipe-form]', root)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
 
     function formPayload() {
       const data = new FormData(form);
+      const typedName = String(data.get('dishName') || '').trim();
+      const context = state.context;
+      const originalName = context.name;
+      if (typedName && typedName !== originalName) {
+        state.context = normalizeRecipeContext({ ...context, name: typedName, source: context.source || 'manual' });
+        state.name = typedName;
+        // 菜名被改掉后不能再把旧图鉴 id 发给服务端，否则会拿到另一道菜的资料。
+        if (state.dishId) state.dishId = '';
+      }
+      const contextNotes = recipeContextNotes(state.context);
+      const userNotes = String(data.get('notes') || '').trim();
+      const servings = Number(data.get('servings')) || 2;
+      const ingredientsText = String(data.get('ingredients') || '').trim() || recipeContextIngredients(state.context);
+      const taste = String(data.get('taste') || '').trim() || state.context.taste || '';
+      state.context = normalizeRecipeContext({
+        ...state.context,
+        name: typedName || state.context.name,
+        servings,
+        ingredients: ingredientsText.split(/[、,，\n]/).map((x) => x.trim()).filter(Boolean),
+        taste,
+        notes: userNotes
+      });
       return {
         dishId: state.dishId,
-        dishName: String(data.get('dishName') || '').trim(),
-        servings: Number(data.get('servings')) || 2,
+        dishName: typedName,
+        servings,
         difficulty: String(data.get('difficulty') || 'easy'),
-        ingredients: String(data.get('ingredients') || ''),
+        ingredients: ingredientsText,
         maxMinutes: Number(data.get('maxMinutes')) || 0,
-        taste: String(data.get('taste') || ''),
-        notes: String(data.get('notes') || '')
+        taste,
+        notes: [userNotes, contextNotes].filter(Boolean).join('\n').slice(0, 600)
       };
     }
 
@@ -129,21 +318,58 @@ export default {
       `;
     }
 
-    function renderRecipe(data) {
+    function sourceLabel(data) {
+      const contextLabel = SOURCE_META[state.context?.source]?.label || '';
+      const dataLabel =
+        data.dataSource === 'library'
+          ? '站内图鉴'
+          : data.dataSource === 'ai-search'
+            ? '联网检索 + AI 整理'
+            : data.dataSource === 'kitchen'
+              ? '食材厨房创作'
+              : '模型知识（未联网核实）';
+      return [contextLabel, dataLabel].filter(Boolean).join(' · ');
+    }
+
+    function currentRecord() {
+      return {
+        id: state.historyId || `recipe-${Date.now().toString(36)}`,
+        at: Date.now(),
+        context: state.context,
+        data: state.data,
+        saved: state.saved
+      };
+    }
+
+    function syncSaveButton() {
+      const button = qs('[data-recipe-save]', result);
+      if (!button) return;
+      button.classList.toggle('is-saved', state.saved);
+      button.innerHTML = `${icon(state.saved ? 'heart' : 'book')} ${state.saved ? '已保存' : '保存菜谱'}`;
+    }
+
+    function renderRecipe(data, { persist = true, saved = false } = {}) {
       const recipe = data.recipe;
       state.data = data;
       state.factor = 1;
       state.baseServings = recipe.servings || 2;
       state.currentServings = recipe.servings || 2;
       state.done = new Set();
-      const sourceLabel =
-        data.dataSource === 'library' ? '站内图鉴' : data.dataSource === 'ai-search' ? '联网检索 + AI 整理' : '模型知识（未联网核实）';
-      const sourceTone = data.dataSource === 'ai-knowledge' ? 'warn' : data.dataSource === 'library' ? 'ok' : 'info';
+      state.saved = Boolean(saved);
+      if (persist) {
+        const record = { ...currentRecord(), saved: false, at: Date.now() };
+        state.historyId = pushRecipeHistory(record)?.id || record.id;
+        state.saved = false;
+      }
+      const sourceMeta = SOURCE_META[state.context?.source] || SOURCE_META.manual;
       result.innerHTML = html`
         <article class="recipe-card" data-recipe-card>
+          ${state.context?.name
+            ? html`<div class="recipe-result__origin"><span>${sourceMeta.label}</span><em>统一菜谱结果</em></div>`
+            : ''}
           <header class="recipe-card__head">
             <div>
-              <span class="eyebrow">${sourceLabel}</span>
+              <span class="eyebrow">${sourceLabel(data)}</span>
               <h2>${recipe.dish_name}</h2>
               <p>${(recipe.taste_profile || []).join(' · ') || '口味以实际调味为准'}</p>
             </div>
@@ -161,12 +387,14 @@ export default {
           </div>
 
           ${notice(
-            data.dataSource === 'library'
-              ? '这道菜在站内图鉴中有档案，菜谱以档案资料为基础生成。'
-              : data.dataSource === 'ai-search'
-                ? '图鉴未收录这道菜，已联网检索公开资料并由 AI 整理；请以实际食材和火候为准。'
-                : '联网检索没有完成，这份菜谱来自模型已有知识，未经外部资料核实；请谨慎参考。',
-            sourceTone
+            data.dataSource === 'kitchen'
+              ? '这是食材厨房刚生成的原创结果，已带到菜谱制作；份量、保存和分享都按同一份菜谱处理。'
+              : data.dataSource === 'library'
+                ? '这道菜在站内图鉴中有档案，菜谱以档案资料为基础生成。'
+                : data.dataSource === 'ai-search'
+                  ? '图鉴未收录这道菜，已联网检索公开资料并由 AI 整理；请以实际食材和火候为准。'
+                  : '联网检索没有完成，这份菜谱来自模型已有知识，未经外部资料核实；请谨慎参考。',
+            data.dataSource === 'ai-knowledge' ? 'warn' : data.dataSource === 'library' ? 'ok' : 'info'
           )}
 
           <section class="recipe-section">
@@ -211,20 +439,32 @@ export default {
 
           <section class="recipe-section"><h3>营养估算</h3><div data-recipe-nutrition></div></section>
           <div data-recipe-sources></div>
-          <p class="recipe-credit">${data.source === 'ai' ? '由 AI 生成并校验结构；' : ''}价格、时间与营养均为估算。菜谱不是医疗或健康建议。</p>
+          <footer class="recipe-card__foot">
+            <div class="recipe-card__foot-actions">
+              <button class="btn btn--primary btn--sm ${state.saved ? 'is-saved' : ''}" type="button" data-recipe-save>${icon(state.saved ? 'heart' : 'book')} ${state.saved ? '已保存' : '保存菜谱'}</button>
+              <button class="btn btn--soft btn--sm" type="button" data-recipe-share>${icon('share')} 分享菜谱</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-recipe-share-result>${icon('camera')} 分享成果</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-recipe-chat>${icon('chat')} 继续问 AI</button>
+            </div>
+            <p class="recipe-credit">${data.source === 'ai' ? '由 AI 生成并校验结构；' : ''}价格、时间与营养均为估算。菜谱不是医疗或健康建议。</p>
+          </footer>
         </article>
       `;
 
       bindResult(recipe, data);
-      mountNutrition(qs('[data-recipe-nutrition]', result), nutritionPayload({
-        name: recipe.dish_name,
-        ingredients: [
-          ...(recipe.ingredients || []).map((x) => ({ name: x.name, amount: x.amount, unit: x.unit })),
-          ...(recipe.seasonings || []).map((x) => ({ name: x.name, amount: x.amount, unit: x.unit }))
-        ],
-        servings: recipe.servings,
-        sourceModule: 'recipe'
-      }), { buttonLabel: '分析这份菜谱的营养' });
+      mountNutrition(
+        qs('[data-recipe-nutrition]', result),
+        nutritionPayload({
+          name: recipe.dish_name,
+          ingredients: [
+            ...(recipe.ingredients || []).map((x) => ({ name: x.name, amount: x.amount, unit: x.unit })),
+            ...(recipe.seasonings || []).map((x) => ({ name: x.name, amount: x.amount, unit: x.unit }))
+          ],
+          servings: recipe.servings,
+          sourceModule: 'recipe'
+        }),
+        { buttonLabel: '分析这份菜谱的营养' }
+      );
 
       if (Array.isArray(data.sources) && data.sources.length) {
         qs('[data-recipe-sources]', result).innerHTML = html`
@@ -235,6 +475,7 @@ export default {
           </section>
         `.toString();
       }
+      syncSaveButton();
     }
 
     function bindResult(recipe, data) {
@@ -265,8 +506,44 @@ export default {
           updateProgress(recipe);
         });
       });
-      qs('[data-recipe-retry]', result)?.addEventListener('click', () => result.scrollIntoView({ behavior: 'smooth' }));
+      qs('[data-recipe-retry]', result)?.addEventListener('click', () => generate());
+      qs('[data-recipe-save]', result)?.addEventListener('click', () => {
+        if (!state.data) return;
+        state.saved = !state.saved;
+        const record = { ...currentRecord(), saved: state.saved, at: Date.now() };
+        if (state.historyId) updateRecipeHistory(state.historyId, { saved: state.saved, at: Date.now() });
+        else state.historyId = pushRecipeHistory(record)?.id || '';
+        syncSaveButton();
+        toast(state.saved ? '已保存到本机「我的菜谱」' : '已取消保存，菜谱历史仍在本机', state.saved ? 'ok' : 'info');
+      });
+      qs('[data-recipe-share]', result)?.addEventListener('click', () => shareRecipe());
+      qs('[data-recipe-share-result]', result)?.addEventListener('click', () => shareRecipe());
+      qs('[data-recipe-chat]', result)?.addEventListener('click', () => chatAboutRecipe(recipe));
       void data;
+    }
+
+    function shareRecipe() {
+      const draft = toCommunityRecipe(state.data);
+      if (!draft) {
+        toast('这份菜谱缺少可分享的食材或步骤', 'warn', 2600);
+        return;
+      }
+      setRecipeShareDraft({ recipe: draft, source: 'recipe' });
+      navigate('/community/new?share=recipe');
+    }
+
+    function chatAboutRecipe(recipe) {
+      const aiDish = {
+        name: String(recipe.dish_name || state.name || '').slice(0, 32),
+        description: String(recipe.intro || '').slice(0, 300),
+        flavor: Array.isArray(recipe.taste_profile) ? recipe.taste_profile.slice(0, 8) : [],
+        ingredients: (recipe.ingredients || []).map((x) => x.name).filter(Boolean).slice(0, 12),
+        cookingMethod: '',
+        cookingTime: `${(Number(recipe.prep_time_minutes) || 0) + (Number(recipe.cook_time_minutes) || 0)} 分钟`,
+        difficulty: recipe.difficulty || '',
+        matchReason: '从美食工坊的菜谱结果继续讨论'
+      };
+      navigate(`/chat?aiDish=${encodeURIComponent(JSON.stringify(aiDish))}&prompt=${encodeURIComponent(`请帮我调整「${aiDish.name}」这份菜谱的步骤和火候。`)}`);
     }
 
     function updateProgress(recipe) {
@@ -285,7 +562,10 @@ export default {
         qs('input[name="dishName"]', form)?.focus();
         return;
       }
+      state.lastPayload = payload;
       state.loading = true;
+      state.saved = false;
+      state.historyId = '';
       result.innerHTML = loadingHtml().toString();
       result.scrollIntoView({ behavior: 'smooth', block: 'start' });
       try {
@@ -302,19 +582,59 @@ export default {
       }
     }
 
+    // 统一入口：从推荐/厨房/图鉴/历史带过来的上下文，不重填用户已输入的表单。
+    function onRecipeOpen(event) {
+      if (!root.isConnected || !event.detail) return;
+      const incoming = normalizeRecipeContext(event.detail);
+      const sameDish = incoming.name && incoming.name === state.context.name;
+      if (!sameDish) {
+        state.data = null;
+        state.historyId = '';
+        state.saved = false;
+        result.innerHTML = '';
+      }
+      applyContext(incoming, { fill: !sameDish, scroll: true });
+      const created = incoming.createdRecipe ? kitchenResult(incoming) : null;
+      if (created) renderRecipe(created, { persist: !sameDish });
+    }
+
+    function onRecipeHistory(event) {
+      if (!root.isConnected || !event.detail?.data?.recipe) return;
+      const record = event.detail;
+      state.context = normalizeRecipeContext(record.context || { name: record.data.recipe.dish_name, source: 'history' });
+      state.historyId = record.id || '';
+      state.saved = Boolean(record.saved);
+      applyContext(state.context, { fill: true, scroll: false });
+      renderRecipe(record.data, { persist: false, saved: state.saved });
+      result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    window.addEventListener('foodsoul:recipe-open', onRecipeOpen);
+    window.addEventListener('foodsoul:recipe-history', onRecipeHistory);
+
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       state.name = qs('input[name="dishName"]', form).value.trim();
-      state.dishId = '';
       generate();
     });
 
+    paintContext();
     if (state.dishId || state.name) {
       // 从菜品详情或推荐进入时，自动带出菜名，但不自动消耗一次生成。
       if (state.dishId) {
         try {
           const dish = await api.dish(state.dishId);
-          if (dish?.dish?.name) qs('input[name="dishName"]', form).value = dish.dish.name;
+          if (dish?.dish?.name) {
+            form.elements.dishName.value = dish.dish.name;
+            state.name = dish.dish.name;
+            state.context = normalizeRecipeContext({
+              ...state.context,
+              name: dish.dish.name,
+              description: state.context.description || dish.dish.intro || dish.dish.description || '',
+              image: state.context.image || dish.dish.image || dish.dish.imageUrl || ''
+            });
+            paintContext();
+          }
         } catch {
           /* 保留用户可编辑的菜名 */
         }

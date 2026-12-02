@@ -233,6 +233,95 @@ export function pushRecommendationHistory(record) {
   emit('recommendationHistory', list);
 }
 
+export function removeRecommendationHistory(id) {
+  const list = listRecommendationHistory().filter((x) => x.id !== id);
+  write('recommendationHistory', list);
+  emit('recommendationHistory', list);
+}
+
+/* ---------------- 美食工坊：本机创作/菜谱历史 ---------------- */
+export function listCreationHistory() {
+  const value = read('creationHistory', []);
+  return Array.isArray(value) ? value : [];
+}
+
+export function pushCreationHistory(record) {
+  if (!record?.created?.recipe && !record?.dish?.name) return null;
+  const id = String(record.id || `creation-${Date.now().toString(36)}`);
+  const next = { ...record, id, at: Number(record.at) || Date.now() };
+  const list = listCreationHistory().filter((x) => x.id !== id);
+  list.unshift(next);
+  write('creationHistory', list.slice(0, 8));
+  emit('creationHistory', list.slice(0, 8));
+  return next;
+}
+
+export function deleteCreationHistory(id) {
+  const list = listCreationHistory().filter((x) => x.id !== id);
+  write('creationHistory', list);
+  emit('creationHistory', list);
+}
+
+export function listRecipeHistory() {
+  const value = read('recipeHistory', []);
+  return Array.isArray(value) ? value : [];
+}
+
+export function pushRecipeHistory(record) {
+  if (!record?.data?.recipe && !record?.context?.name) return null;
+  const id = String(record.id || `recipe-${Date.now().toString(36)}`);
+  const next = { ...record, id, at: Number(record.at) || Date.now() };
+  const list = listRecipeHistory().filter((x) => x.id !== id);
+  list.unshift(next);
+  write('recipeHistory', list.slice(0, 10));
+  emit('recipeHistory', list.slice(0, 10));
+  return next;
+}
+
+export function updateRecipeHistory(id, patch = {}) {
+  const list = listRecipeHistory();
+  const at = list.findIndex((x) => x.id === id);
+  if (at < 0) return null;
+  list[at] = { ...list[at], ...patch, at: Date.now() };
+  write('recipeHistory', list.slice(0, 10));
+  emit('recipeHistory', list.slice(0, 10));
+  return list[at];
+}
+
+export function deleteRecipeHistory(id) {
+  const list = listRecipeHistory().filter((x) => x.id !== id);
+  write('recipeHistory', list);
+  emit('recipeHistory', list);
+}
+
+/* 创作清单：从 AI 推荐或厨房收藏的灵感，只在本机 */
+export function listWorkshopWishlist() {
+  const value = read('workshopWishlist', []);
+  return Array.isArray(value) ? value : [];
+}
+
+export function addWorkshopWishlist(item) {
+  if (!item?.name) return null;
+  const list = listWorkshopWishlist().filter((x) => x.name !== item.name);
+  const next = {
+    name: String(item.name).slice(0, 40),
+    description: String(item.description || '').slice(0, 300),
+    image: String(item.image || '').slice(0, 500),
+    source: String(item.source || 'recommendation').slice(0, 20),
+    at: Date.now()
+  };
+  list.unshift(next);
+  write('workshopWishlist', list.slice(0, 12));
+  emit('workshopWishlist', list.slice(0, 12));
+  return next;
+}
+
+export function removeWorkshopWishlist(name) {
+  const list = listWorkshopWishlist().filter((x) => x.name !== name);
+  write('workshopWishlist', list);
+  emit('workshopWishlist', list);
+}
+
 /* ---------------- 厨房菜谱分享草稿 ---------------- */
 export function setRecipeShareDraft(draft) {
   if (!draft?.recipe) return null;

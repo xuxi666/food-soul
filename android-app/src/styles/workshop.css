@@ -1,0 +1,515 @@
+/* ---------------- 美食工坊：一级工作台 ---------------- */
+.workshop-page {
+  margin: 0 -18px;
+  padding-bottom: calc(20px + var(--safe-bottom));
+}
+
+.workshop-head {
+  position: relative;
+  padding: 20px 16px 0;
+  background:
+    radial-gradient(120% 80% at 100% 0%, rgba(185, 65, 50, 0.09), transparent 58%),
+    linear-gradient(180deg, rgba(255, 253, 247, 0.96), rgba(250, 246, 238, 0.86));
+}
+
+.workshop-head__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.workshop-head__copy .eyebrow {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.workshop-head__copy h1 {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-serif, "Noto Serif SC", "Songti SC", serif);
+  font-size: clamp(30px, 9vw, 42px);
+  line-height: 1.08;
+  letter-spacing: 0.02em;
+}
+
+.workshop-head__copy p {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.workshop-head__actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.workshop-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 34;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 16px -16px 0;
+  padding: 8px 14px 10px;
+  background: rgba(251, 247, 239, 0.94);
+  border-bottom: 1px solid rgba(64, 48, 34, 0.09);
+  box-shadow: 0 10px 20px rgba(64, 48, 34, 0.04);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.workshop-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 9px 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+  transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.workshop-tab__icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 8px;
+  background: rgba(64, 48, 34, 0.06);
+}
+
+.workshop-tab__icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.workshop-tab__copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.workshop-tab__copy strong {
+  overflow: hidden;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workshop-tab__copy small {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 9px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workshop-tab.is-active {
+  border-color: rgba(185, 65, 50, 0.18);
+  background: rgba(185, 65, 50, 0.09);
+  color: var(--brand);
+  box-shadow: inset 0 -2px 0 rgba(185, 65, 50, 0.72);
+}
+
+.workshop-tab.is-active .workshop-tab__icon {
+  background: rgba(185, 65, 50, 0.14);
+}
+
+.workshop-tab.is-active .workshop-tab__copy small {
+  color: rgba(185, 65, 50, 0.72);
+}
+
+.workshop-panels {
+  min-height: 46vh;
+}
+
+.workshop-panel {
+  padding: 0 16px;
+}
+
+.workshop-panel[hidden] {
+  display: none !important;
+}
+
+.workshop-panel__loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 180px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.workshop-panel__loading svg {
+  width: 15px;
+  height: 15px;
+  animation: workshop-spin 1.2s linear infinite;
+}
+
+@keyframes workshop-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 嵌入后的原有页面：去掉重复大标题，保留内容区和节奏。 */
+.workshop-panel .rec-quick--embedded {
+  margin: 14px 0 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: rgba(255, 253, 248, 0.78);
+}
+
+.rec-quick__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.rec-quick__head > span:last-child {
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.workshop-panel .rec-quick--embedded .rec-quick {
+  margin: 0;
+}
+
+.workshop-panel .kitchen-hero,
+.workshop-panel .recipe-hero {
+  display: none;
+}
+
+.kitchen-embedded-intro,
+.recipe-workshop-intro {
+  margin: 14px 0 10px;
+  padding: 12px 14px;
+  border: 1px solid rgba(181, 139, 79, 0.22);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(135deg, rgba(255, 250, 239, 0.96), rgba(250, 244, 232, 0.72));
+}
+
+.kitchen-embedded-intro p,
+.recipe-workshop-intro p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.kitchen-embedded-intro .kitchen-status {
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 11px;
+}
+
+.kitchen-categories {
+  margin-top: 8px;
+  margin-bottom: 2px;
+}
+
+.kitchen-recipe__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.kitchen-recipe__actions .btn {
+  flex: 0 1 auto;
+}
+
+/* 统一菜谱来源与结果 */
+.recipe-context-host[hidden] {
+  display: none !important;
+}
+
+.recipe-context {
+  margin: 12px 0;
+  padding: 11px 12px;
+  border: 1px solid rgba(181, 139, 79, 0.24);
+  border-left: 3px solid var(--gold);
+  border-radius: 12px;
+  background: rgba(255, 251, 243, 0.9);
+}
+
+.recipe-context__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.recipe-context__head strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.recipe-context__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(181, 139, 79, 0.14);
+  color: #8a6538;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.recipe-context__thumb {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--paper-deep, #eee4d3);
+}
+
+.recipe-context__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.recipe-context__clear {
+  margin-left: auto;
+  padding: 3px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 9px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.recipe-context p {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.recipe-result__origin {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: -2px;
+  padding: 0 2px 6px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.recipe-result__origin span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #8a6538;
+  font-weight: 700;
+}
+
+.recipe-result__origin em {
+  color: var(--faint);
+  font-style: normal;
+}
+
+.recipe-card__foot {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.recipe-card__foot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.recipe-card__foot-actions .btn.is-saved {
+  background: rgba(185, 65, 50, 0.1);
+  color: var(--brand);
+}
+
+/* 历史记录面板 */
+.workshop-history {
+  padding-bottom: 8px;
+}
+
+.workshop-history__tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 12px;
+}
+
+.workshop-history__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.workshop-history__group {
+  margin-top: 10px;
+}
+
+.workshop-history__group h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.workshop-history__group h4 span {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(185, 65, 50, 0.09);
+  color: var(--brand);
+  font-size: 9px;
+}
+
+.workshop-history__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.workshop-history__main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.workshop-history__time {
+  color: var(--faint);
+  font-size: 9px;
+}
+
+.workshop-history__main strong {
+  overflow: hidden;
+  width: 100%;
+  color: var(--ink);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workshop-history__main em {
+  overflow: hidden;
+  width: 100%;
+  color: var(--muted);
+  font-size: 10px;
+  font-style: normal;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workshop-history__actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.workshop-history__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 30px 12px;
+  color: var(--faint);
+  text-align: center;
+}
+
+.workshop-history__empty svg {
+  width: 24px;
+  height: 24px;
+  opacity: 0.6;
+}
+
+.workshop-history__empty p {
+  max-width: 250px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* 五栏导航的标签在窄屏下略收紧，但不改变点击高度 */
+.bottom-nav .nav-item {
+  min-width: 0;
+}
+
+.bottom-nav .nav-item span {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 700px) {
+  .workshop-head,
+  .workshop-panel {
+    padding-right: 22px;
+    padding-left: 22px;
+  }
+
+  .workshop-tabs {
+    margin-right: -22px;
+    margin-left: -22px;
+    padding-right: 20px;
+    padding-left: 20px;
+  }
+}
+
+@media (max-width: 379px) {
+  /* 与 responsive.css 的小屏 page 内边距对齐，避免工坊整页横向溢出 4px。 */
+  .workshop-page {
+    margin-right: -14px;
+    margin-left: -14px;
+  }
+
+  .workshop-tab {
+    gap: 4px;
+    padding: 8px 5px;
+  }
+
+  .workshop-tab__copy small {
+    display: none;
+  }
+
+  .workshop-history__tabs {
+    font-size: 10px;
+  }
+}

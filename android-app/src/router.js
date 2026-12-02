@@ -13,10 +13,27 @@ const ROUTES = [
   { pattern: '/cuisines/:id', load: () => import('./pages/category.js'), tab: 'home', title: '菜系 · 食有灵' },
   { pattern: '/tastes/:id', load: () => import('./pages/category.js'), tab: 'home', title: '口味 · 食有灵' },
   { pattern: '/dishes/:id', load: () => import('./pages/dish.js'), tab: 'home', title: '菜品 · 食有灵' },
-  { pattern: '/recommend', load: () => import('./pages/recommend.js'), tab: 'recommend', title: 'AI推荐 · 食有灵' },
-  { pattern: '/chat/:id?', load: () => import('./pages/chat.js'), tab: 'recommend', title: '与食物对话 · 食有灵' },
-  { pattern: '/recipe', load: () => import('./pages/recipe.js'), tab: 'kitchen', title: '结构化菜谱 · 食有灵' },
-  { pattern: '/kitchen/:tab?', load: () => import('./pages/kitchen.js'), tab: 'kitchen', title: 'AI厨房 · 食有灵' },
+  { pattern: '/recommend', load: () => import('./pages/workshop.js'), tab: 'workshop', title: '美食工坊 · 食有灵',
+    redirect: (hit) => {
+      const query = new URLSearchParams(hit.query);
+      query.set('tab', 'recommend');
+      return `/workshop?${query.toString()}`;
+    } },
+  { pattern: '/chat/:id?', load: () => import('./pages/chat.js'), tab: 'workshop', title: '与食物对话 · 食有灵' },
+  { pattern: '/recipe', load: () => import('./pages/workshop.js'), tab: 'workshop', title: '美食工坊 · 食有灵',
+    redirect: (hit) => {
+      const query = new URLSearchParams(hit.query);
+      query.set('tab', 'recipe');
+      return `/workshop?${query.toString()}`;
+    } },
+  { pattern: '/kitchen/:tab?', load: () => import('./pages/workshop.js'), tab: 'workshop', title: '美食工坊 · 食有灵',
+    redirect: (hit) => {
+      const query = new URLSearchParams(hit.query);
+      query.set('tab', 'kitchen');
+      if (hit.params.tab) query.set('section', hit.params.tab);
+      return `/workshop?${query.toString()}`;
+    } },
+  { pattern: '/workshop', load: () => import('./pages/workshop.js'), tab: 'workshop', title: '美食工坊 · 食有灵' },
   { pattern: '/map', load: () => import('./pages/map.js'), tab: 'map', title: '美食地图 · 食有灵' },
   { pattern: '/checkins/new', load: () => import('./pages/checkin.js'), tab: 'map', title: '新建打卡 · 食有灵' },
   { pattern: '/checkins/:id/edit', load: () => import('./pages/checkin.js'), tab: 'map', title: '编辑打卡 · 食有灵' },
@@ -38,8 +55,7 @@ const ROUTES = [
 
 const TABS = {
   home: '/',
-  recommend: '/recommend',
-  kitchen: '/kitchen',
+  workshop: '/workshop',
   map: '/map',
   community: '/community',
   profile: '/profile'
@@ -52,7 +68,7 @@ let currentRoute = null;
 let sequence = 0;
 const cache = new Map();
 const scrollPositions = new Map();
-const tabLast = { home: '/', recommend: '/recommend', kitchen: '/kitchen', map: '/map', community: '/community', profile: '/profile' };
+const tabLast = { home: '/', workshop: '/workshop', map: '/map', community: '/community', profile: '/profile' };
 
 export const TAB_ROOTS = TABS;
 
@@ -88,7 +104,7 @@ export function resolveRoute(input) {
       const token = patternParts[i];
       const value = parts[i];
       if (token.endsWith('?')) {
-        if (value) params[token.slice(0, -1)] = decodeURIComponent(value);
+        if (value) params[token.slice(1, -1)] = decodeURIComponent(value);
         continue;
       }
       if (value === undefined) {
@@ -119,8 +135,7 @@ export function tabForPath(path) {
   const hit = resolveRoute(path);
   if (hit?.tab) return hit.tab;
   if (path.startsWith('/discover') || path.startsWith('/cuisines') || path.startsWith('/tastes') || path.startsWith('/dishes') || path.startsWith('/atlas') || path.startsWith('/search')) return 'home';
-  if (path.startsWith('/chat') || path.startsWith('/recommend')) return 'recommend';
-  if (path.startsWith('/kitchen') || path.startsWith('/recipe')) return 'kitchen';
+  if (path.startsWith('/chat') || path.startsWith('/recommend') || path.startsWith('/kitchen') || path.startsWith('/recipe') || path.startsWith('/workshop')) return 'workshop';
   if (path.startsWith('/map') || path.startsWith('/checkins')) return 'map';
   if (path.startsWith('/community')) return 'community';
   if (path.startsWith('/profile') || path.startsWith('/admin') || path.startsWith('/about') || path.startsWith('/settings')) return 'profile';
@@ -177,6 +192,18 @@ export async function render(path = currentPath || '/', { replace = false } = {}
     return;
   }
 
+  // 旧的一级页面在仓库里仍有深链和首页入口：只做 302 式替换，
+  // 把查询参数（菜名/图鉴 id/食材步骤）原样交给美食工坊，不新增浏览器历史。
+  if (resolved.route.redirect) {
+    const target = resolved.route.redirect(resolved);
+    if (target && normalize(target) !== full) {
+      const fromDetail = full.startsWith('/recipe') && Boolean(resolved.query.dishId || resolved.query.name);
+      navigate(target, { replace: true });
+      if (fromDetail) history.replaceState({ ...(history.state || {}), workshopFromDetail: true }, '');
+      return;
+    }
+  }
+
   const key = full;
   const cached = cache.get(key);
   currentPath = full;
@@ -224,15 +251,15 @@ export async function render(path = currentPath || '/', { replace = false } = {}
     if (page.title) document.title = page.title;
     else if (document.title === titleBeforeMount) document.title = resolved.title;
     node.dataset.docTitle = document.title;
-    cache.set(key, { node, module: currentModule });
+    cache.set(currentPath, { node, module: currentModule });
     // 控制缓存，避免长会话无上限保留详情页
     if (cache.size > 24) {
-      const oldest = [...cache.keys()].find((x) => x !== key);
+      const oldest = [...cache.keys()].find((x) => x !== currentPath);
       if (oldest) cache.delete(oldest);
     }
     paintActiveTab(full);
     if (currentModule.onShow) currentModule.onShow(resolved);
-    requestAnimationFrame(() => window.scrollTo({ top: scrollPositions.get(key) || 0, behavior: 'auto' }));
+    requestAnimationFrame(() => window.scrollTo({ top: scrollPositions.get(currentPath) || 0, behavior: 'auto' }));
   } catch (error) {
     if (seq !== sequence) return;
     renderError(outlet, error);
@@ -240,15 +267,39 @@ export async function render(path = currentPath || '/', { replace = false } = {}
   }
 }
 
+/**
+ * 页面内部用 replaceState 切换工作状态时，同步路由缓存键。
+ * 美食工坊的三个标签共用同一个 DOM，不能让下一次底部栏导航
+ * 按旧的 URL 去找一个已经不在缓存键上的页面。
+ */
+export function replaceCurrentPath(target) {
+  const full = normalize(target);
+  if (!full || full === currentPath) return;
+  const entry = cache.get(currentPath);
+  if (entry) {
+    cache.delete(currentPath);
+    cache.set(full, entry);
+  }
+  currentPath = full;
+}
+
 export function navigate(target, { replace = false, silent = false } = {}) {
   const full = normalize(target);
+  // 工坊内部标签用 replaceState 切 URL，router.currentPath 不会跟着变；
+  // 离开时记住真实 URL，底部栏切回来才能恢复同一标签和已填内容。
+  const previousPath = `${location.pathname}${location.search}`;
+  if (previousPath.startsWith('/workshop')) tabLast.workshop = previousPath;
   if (replace) {
     history.replaceState({ ...(history.state || {}), fs: true }, '', full);
   } else {
     history.pushState({ ...(history.state || {}), fs: true }, '', full);
   }
   const tab = tabForPath(full);
-  if (tab && !full.startsWith('/community/new')) tabLast[tab] = full;
+  // /chat 属于工坊的 AI 对话详情，不是工坊工作台本身；不能把它记成
+  // 底部“美食工坊”的落点，否则从对话回首页后再点工坊会直接掉进聊天。
+  if (tab && !full.startsWith('/community/new') && !(tab === 'workshop' && full.startsWith('/chat'))) {
+    tabLast[tab] = full;
+  }
   if (!silent) render(full);
 }
 
@@ -266,6 +317,12 @@ export function switchTab(tab) {
   if (!TABS[tab]) return;
   if (tabForPath(currentPath) === tab) {
     const root = TABS[tab];
+    // 美食工坊内部标签是 replaceState 的工作状态，不另建路由历史；
+    // 再次点底部入口时只回顶，不把用户切回默认的 AI推荐。
+    if (tab === 'workshop' && currentPath.startsWith('/workshop')) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (currentPath !== root) {
       navigate(root);
     } else {

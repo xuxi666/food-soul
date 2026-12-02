@@ -9,8 +9,9 @@ export default {
   title: '发布 · 食有灵',
   tab: 'community',
   mount(root, ctx) {
-    const shared = ctx.query.share === 'kitchen' ? getRecipeShareDraft() : null;
+    const shared = ['kitchen', 'recipe'].includes(ctx.query.share) ? getRecipeShareDraft() : null;
     const sharedRecipe = shared?.recipe || null;
+    const fromRecipeStudio = shared?.source === 'recipe';
     const recipeText = (recipe) => {
       if (!recipe) return '';
       const ingredients = (recipe.ingredients || [])
@@ -43,9 +44,9 @@ export default {
               </div>
               ${state.shareRecipe
                 ? html`<section class="share-recipe">
-                    <span class="eyebrow">FROM AI KITCHEN</span>
+                    <span class="eyebrow">${fromRecipeStudio ? 'FROM RECIPE STUDIO' : 'FROM AI KITCHEN'}</span>
                     <h3>${state.shareRecipe.title || 'AI 原创菜'}</h3>
-                    <p>${state.shareRecipe.intro || '这道菜从 AI 厨房带来，食材与步骤会随帖子一起发布。'}</p>
+                    <p>${state.shareRecipe.intro || (fromRecipeStudio ? '这道菜从菜谱制作带来，食材与步骤会随帖子一起发布。' : '这道菜从 AI 厨房带来，食材与步骤会随帖子一起发布。')}</p>
                     <div class="share-recipe__facts">
                       <span>${icon('leaf')} ${(state.shareRecipe.ingredients || []).length} 种食材</span>
                       <span>${icon('book')} ${(state.shareRecipe.steps || []).length} 个步骤</span>

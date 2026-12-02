@@ -2,6 +2,7 @@ import { BUDGETS, CUISINE_BY_ID, DIETS, DIFFICULTY_LABEL, MOODS, PEOPLE, QUICK_S
 import { api } from '../lib/api.js';
 import { currentUser, listRecommendationHistory, pushRecommendationHistory } from '../lib/store.js';
 import { debounce, html, icon, image, openSheet, pageHeader, qs, toast } from '../lib/ui.js';
+import { recommendationRecipeContext } from '../lib/workshop-context.js';
 
 const DIFFICULTIES = [
   { id: '', label: '不限' },
@@ -206,8 +207,9 @@ function recCard(item, index, { top = false } = {}) {
       <footer class="rec-result-card__foot">
         <button type="button" class="rec-dislike" data-dislike>不喜欢</button>
         <button type="button" class="rec-detail" data-rec-detail>${icon('info')} 详情</button>
+        <button type="button" class="btn btn--ghost btn--xs" data-rec-wishlist data-wishlist-name="${item.name}">${icon('plus')} 加入清单</button>
         <a class="btn btn--soft btn--xs" href="${recChatHref(item)}" data-nav>${icon('chat')} 问 AI</a>
-        <a class="btn btn--primary btn--xs" href="/recipe?name=${encodeURIComponent(item.name)}&source=recommendation" data-nav>${icon('book')} 生成菜谱</a>
+        <button class="btn btn--primary btn--xs" type="button" data-rec-recipe data-recipe-name="${item.name}">${icon('book')} 制作菜谱</button>
       </footer>
     </article>
   `;
@@ -264,15 +266,26 @@ export default {
     }
 
     root.innerHTML = html`
-      ${pageHeader({ title: 'AI推荐', sub: '把这一顿想清楚', back: false, actions: html`<button class="icon-button" type="button" data-rec-history aria-label="推荐历史">${icon('clock')}</button><a class="icon-button" href="/chat" data-nav aria-label="对话">${icon('chat')}</a>` })}
-      <section class="rec-hero">
-        <span class="eyebrow">CULINARY INTELLIGENCE</span>
-        <h1>说出你的条件，<br /><em>让味道自己靠近。</em></h1>
-        <p>不是从菜单里硬挑一道，而是让 AI 根据预算、时间、人数、心情和忌口独立构思一桌菜。</p>
-        <div class="rec-quick">
-          ${QUICK_STARTS.map((item) => html`<button class="quick-inline ${ctx.query.quick === item.id ? 'is-on' : ''}" type="button" data-quick="${item.id}"><strong>${item.title}</strong><span>${item.desc}</span></button>`)}
-        </div>
-      </section>
+      ${ctx.embedded
+        ? html`
+            <section class="rec-quick rec-quick--embedded" aria-label="推荐快捷起点">
+              <div class="rec-quick__head"><span class="eyebrow">QUICK START</span><span>不知道从哪开始？先选一个起点</span></div>
+              <div class="rec-quick">
+                ${QUICK_STARTS.map((item) => html`<button class="quick-inline ${ctx.query.quick === item.id ? 'is-on' : ''}" type="button" data-quick="${item.id}"><strong>${item.title}</strong><span>${item.desc}</span></button>`)}
+              </div>
+            </section>
+          `
+        : html`
+            ${pageHeader({ title: 'AI推荐', sub: '把这一顿想清楚', back: false, actions: html`<button class="icon-button" type="button" data-rec-history aria-label="推荐历史">${icon('clock')}</button><a class="icon-button" href="/chat" data-nav aria-label="对话">${icon('chat')}</a>` })}
+            <section class="rec-hero">
+              <span class="eyebrow">CULINARY INTELLIGENCE</span>
+              <h1>说出你的条件，<br /><em>让味道自己靠近。</em></h1>
+              <p>不是从菜单里硬挑一道，而是让 AI 根据预算、时间、人数、心情和忌口独立构思一桌菜。</p>
+              <div class="rec-quick">
+                ${QUICK_STARTS.map((item) => html`<button class="quick-inline ${ctx.query.quick === item.id ? 'is-on' : ''}" type="button" data-quick="${item.id}"><strong>${item.title}</strong><span>${item.desc}</span></button>`)}
+              </div>
+            </section>
+          `}
       <div data-rec-form>${formHtml(state)}</div>
       <div data-rec-output class="rec-output"></div>
     `;
@@ -334,6 +347,56 @@ export default {
         batchIndex,
         refine: state.refine
       };
+    }
+
+    function recipeConditions() {
+      const parts = [];
+      if (state.mood.size) parts.push({ label: '心情', value: [...state.mood].map((id) => MOODS.find((x) => x.id === id)?.label || id).join('、') });
+      if (state.flavors.size) parts.push({ label: '口味', value: [...state.flavors].map((id) => TASTE_BY_ID[id]?.name || id).join('、') });
+      if (state.budget) parts.push({ label: '预算', value: BUDGETS.find((x) => x.id === state.budget)?.label || state.budget });
+      if (state.people) parts.push({ label: '人数', value: PEOPLE.find((x) => x.id === state.people)?.label || state.people });
+      if (state.scene) parts.push({ label: '场景', value: SCENES.find((x) => x.id === state.scene)?.label || state.scene });
+      if (state.time) parts.push({ label: '时间', value: TIMES.find((x) => x.id === state.time)?.label || state.time });
+      if (state.difficulty) parts.push({ label: '难度', value: DIFFICULTIES.find((x) => x.id === state.difficulty)?.label || state.difficulty });
+      return parts;
+    }
+
+    function recipeContextFor(item) {
+      return recommendationRecipeContext(item, {
+        freeText: state.freeText.trim(),
+        summary: lastData?.summary || '',
+        usedConditions: recipeConditions()
+      });
+    }
+
+    function openRecipeFor(item) {
+      const context = recipeContextFor(item);
+      if (ctx.workshop?.openRecipe) ctx.workshop.openRecipe(context);
+      else window.dispatchEvent(new CustomEvent('foodsoul:workshop-recipe', { detail: context }));
+    }
+
+    function addToWishlist(item) {
+      if (!item?.name) return;
+      window.dispatchEvent(
+        new CustomEvent('foodsoul:workshop-wishlist', {
+          detail: {
+            name: item.name,
+            description: item.description || item.matchReason || '',
+            image: item.image || item.imageUrl || '',
+            source: 'recommendation'
+          }
+        })
+      );
+    }
+
+    function restoreResult(data) {
+      if (!data) return;
+      lastData = data;
+      disliked = new Set();
+      output.innerHTML = resultHtml(data).toString();
+      bindResult();
+      hydrateImages(data);
+      output.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     function loadingHtml() {
@@ -472,10 +535,16 @@ export default {
             <p class="rec-footnote">${icon('info')} 价格、时间、难度为估算；菜名和做法由当前模型生成，可能不在站内图鉴中。</p>
             <div class="rec-dish-detail__actions">
               <a class="btn btn--soft btn--sm" href="${recChatHref(item)}" data-nav>${icon('chat')} 问 AI</a>
-              <a class="btn btn--primary btn--sm" href="/recipe?name=${encodeURIComponent(item.name)}&source=recommendation" data-nav>${icon('book')} 生成菜谱</a>
+              <button class="btn btn--primary btn--sm" type="button" data-detail-recipe>${icon('book')} 制作菜谱</button>
             </div>
           </div>
-        `
+        `,
+        onMount(body, close) {
+          body.querySelector('[data-detail-recipe]')?.addEventListener('click', () => {
+            close();
+            openRecipeFor(item);
+          });
+        }
       });
     }
 
@@ -546,6 +615,23 @@ export default {
           openDishDetail(item);
         });
       });
+      output.querySelectorAll('[data-rec-recipe]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const name = button.dataset.recipeName || button.closest('[data-rec]')?.dataset.recName;
+          const item = [lastData?.topPick, ...(lastData?.recommendations || [])].find((entry) => entry?.name === name);
+          if (item) openRecipeFor(item);
+        });
+      });
+      output.querySelectorAll('[data-rec-wishlist]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const name = button.dataset.wishlistName || button.closest('[data-rec]')?.dataset.recName;
+          const item = [lastData?.topPick, ...(lastData?.recommendations || [])].find((entry) => entry?.name === name);
+          if (!item) return;
+          addToWishlist(item);
+          button.disabled = true;
+          button.textContent = '已加入清单';
+        });
+      });
       output.querySelectorAll('[data-dislike]').forEach((button) => {
         button.addEventListener('click', async () => {
           const card = button.closest('[data-rec]');
@@ -584,6 +670,11 @@ export default {
     });
 
     qs('[data-rec-history]', root)?.addEventListener('click', openHistory);
+
+    window.addEventListener('foodsoul:recommend-restore', (event) => {
+      if (!root.isConnected || !event.detail) return;
+      restoreResult(event.detail);
+    });
 
     bindForm();
 

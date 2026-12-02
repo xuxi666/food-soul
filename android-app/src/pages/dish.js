@@ -112,7 +112,7 @@ export default {
 
           <div class="dish-actions">
             <a class="btn btn--primary btn--sm" href="/chat/${encodeURIComponent(dish.id)}" data-nav>${icon('chat')} 和这道菜聊聊</a>
-            <a class="btn btn--ghost btn--sm" href="/recipe?dishId=${encodeURIComponent(dish.id)}&name=${encodeURIComponent(dish.name)}" data-nav>${icon('book')} 看菜谱</a>
+            <a class="btn btn--ghost btn--sm" href="/recipe?dishId=${encodeURIComponent(dish.id)}&name=${encodeURIComponent(dish.name)}&source=atlas" data-nav>${icon('book')} 看菜谱</a>
           </div>
 
           ${dish.oneLiner && dish.intro ? html`<p class="dish-oneliner">「${dish.oneLiner}」</p>` : ''}
