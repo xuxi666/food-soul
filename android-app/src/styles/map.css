@@ -26,6 +26,8 @@
   --map-marker-radius: 16px;
   --map-marker-image-radius: 11px;
   --map-marker-shadow: 0 4px 14px rgba(64, 48, 34, 0.28);
+  /* 只作用于地图内部照片；省标准 1，national 逐渐缩小，城市以上封顶 1。 */
+  --map-photo-scale: 1;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -2664,6 +2666,8 @@ body.map-search-open {
   border-radius: var(--map-marker-radius);
   box-shadow: var(--map-marker-shadow);
   cursor: pointer;
+  transform: scale(var(--map-photo-scale, 1));
+  transform-origin: center center;
   transition: border-color 0.16s, box-shadow 0.16s, filter 0.16s;
 }
 
@@ -2771,6 +2775,8 @@ body.map-search-open {
   border-radius: var(--map-marker-radius);
   box-shadow: var(--map-marker-shadow);
   cursor: pointer;
+  transform: scale(var(--map-photo-scale, 1));
+  transform-origin: center center;
   transition: border-color 0.16s, box-shadow 0.16s, filter 0.16s;
 }
 
@@ -2835,6 +2841,37 @@ body.map-search-open {
 .map-checkin-marker.is-selected {
   border-color: var(--map-brand);
   box-shadow: 0 0 0 2px rgba(185, 65, 50, 0.42), var(--map-marker-shadow);
+}
+
+/* 屏幕像素距离聚合：封面仍然是真实照片，只额外显示组内照片数量。 */
+.map-photo-cluster__count {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  z-index: 3;
+  display: grid;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  place-items: center;
+  color: #fffefa;
+  background: var(--map-brand);
+  border: 2px solid #fffefa;
+  border-radius: 999px;
+  box-shadow: 0 3px 8px rgba(64, 48, 34, 0.24);
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1;
+  pointer-events: none;
+  /* 照片整体缩小时把角标反向放大，保证全国视角仍能读清数量。 */
+  transform: scale(calc(1 / var(--map-photo-scale, 1)));
+  transform-origin: 100% 100%;
+}
+
+/* 全国视角缩到下限时，照片上的小字会挤在一起；只隐藏说明，不改变照片比例。 */
+.map-stage.map-photo-small .map-dish-marker__caption,
+.map-stage.map-photo-small .map-checkin-marker__caption {
+  display: none;
 }
 
 .map-checkin-marker.is-selected .map-checkin-marker__caption {

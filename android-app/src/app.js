@@ -2,6 +2,7 @@ import { App } from '@capacitor/app';
 import { refreshAuth } from './components/auth.js';
 import { closeSheet, icon, installImageFallback, installNativeImageLoader, openSheet, toast } from './lib/ui.js';
 import { back, installRouter, navigate, refreshCurrent, switchTab } from './router.js';
+import { ensureAutoLocation } from './lib/map-auto-location.js';
 
 const NAV = [
   { tab: 'home', href: '/', label: '首页', icon: 'home' },
@@ -194,6 +195,28 @@ export async function startApp() {
     .then(() => refreshCurrent())
     .catch(() => {});
   setTimeout(showFirstRunNote, 850);
+
+  // 只在本次 APP 进程首次进入时请求一次前台定位；地图页读取同一份结果，
+  // 切换底部导航不会再次请求，也不会在用户拖动后抢回视角。
+  // 已经存在有效地图视图时连权限都不再打扰，只有首次或没有视图才请求。
+  const hasSavedMapView = () => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('foodsoul.map.view.v2') || 'null');
+      return Boolean(
+        saved &&
+          Number.isFinite(Number(saved.lon)) &&
+          Number.isFinite(Number(saved.lat)) &&
+          Number.isFinite(Number(saved.zoom))
+      );
+    } catch {
+      return false;
+    }
+  };
+  if (!hasSavedMapView()) {
+    setTimeout(() => {
+      ensureAutoLocation().catch(() => {});
+    }, 650);
+  }
 
   // 启动后静默检查一次；首次使用的引导弹层还开着时跳过，避免两个弹层打架。
   setTimeout(() => {

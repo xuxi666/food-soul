@@ -28,6 +28,11 @@ import {
   getCurrentPosition,
   reverseGeocode
 } from '../lib/location.js';
+import {
+  AUTO_LOCATION_EVENT,
+  ensureAutoLocation,
+  getAutoLocationState
+} from '../lib/map-auto-location.js';
 
 const LEVEL_TEXT = {
   national: '全国视角',
@@ -36,6 +41,8 @@ const LEVEL_TEXT = {
   street: '街区视角'
 };
 const MAP_VIEW_KEY = 'foodsoul.map.view.v2';
+// 首次自动定位：真实坐标居中，保持省级视野；城市/街道详情仍由用户点选进入。
+const AUTO_PROVINCE_ZOOM = 6.2;
 
 function readSavedView() {
   try {
@@ -170,6 +177,11 @@ export default {
       nearbyBusy: false,
       cardFrame: 0,
       location: null,
+      autoApplied: false,
+      autoErrorShown: false,
+      savedView: false,
+      userInteracted: false,
+      queryFocus: false,
       adminCities: null,
       user: currentUser(),
       query: ctx.query || {}
@@ -177,6 +189,100 @@ export default {
 
     let map;
     let disposed = false;
+
+    // 用户一旦碰过地图（拖动/缩放/点定位），后续到达的自动定位结果不能抢回视角。
+    // 用捕获阶段监听：Leaflet 的拖拽处理会在 map 容器上 stopPropagation，冒泡阶段收不到。
+    const markMapInteraction = () => {
+      state.userInteracted = true;
+    };
+    stage.addEventListener('pointerdown', markMapInteraction, { passive: true, capture: true });
+    stage.addEventListener('touchstart', markMapInteraction, { passive: true, capture: true });
+    stage.addEventListener('wheel', markMapInteraction, { passive: true, capture: true });
+
+    function autoLocationLabel(location) {
+      return (
+        [location?.province, location?.city, location?.district].filter(Boolean).join(' · ') ||
+        location?.city ||
+        '当前位置'
+      );
+    }
+
+    function showAutoLocationError(location) {
+      if (state.autoErrorShown) return;
+      state.autoErrorShown = true;
+      const message = String(location?.error || '');
+      const text =
+        /权限|denied|permission/i.test(`${message} ${location?.code || ''}`)
+          ? '定位权限未开启，可继续浏览地图，或用手动城市选择'
+          : /超时|timeout/i.test(message)
+            ? '定位超时，可继续浏览地图，或点定位按钮重试'
+            : '暂时无法定位，可继续浏览地图，或手动选择城市';
+      toast(text, 'info', 3600);
+    }
+
+    /**
+     * 首次自动定位把真实坐标居中到省级缩放：不选城市、不打开城市面板。
+     * 不依赖固定省份名称/边界；逆地理失败时也会停到真实坐标的省级视角。
+     */
+    function applyAutoLocation(location) {
+      if (!map || state.autoApplied || !location) return false;
+      if (location.error) {
+        if (!state.savedView && !state.queryFocus) showAutoLocationError(location);
+        return false;
+      }
+      if (state.savedView || state.queryFocus || state.userInteracted) return false;
+      const lat = Number(location.latitude);
+      const lng = Number(location.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+
+      state.autoApplied = true;
+      state.location = {
+        ...location,
+        latitude: lat,
+        longitude: lng,
+        manual: false
+      };
+      map.setUserLocation(
+        lat,
+        lng,
+        location.accuracy,
+        autoLocationLabel(location)
+      );
+      // 以真实设备坐标为中心，而不是省界几何中心；省份信息只用于文案。
+      map.focusUser(lat, lng, AUTO_PROVINCE_ZOOM);
+      closeCityPanel();
+      map.setSelectedCity('');
+      renderLocationCard();
+      const provinceKnown = Boolean(location.province);
+      const cityOrProvince = [location.province, location.city, location.district]
+        .filter(Boolean)
+        .join(' · ');
+      toast(
+        provinceKnown
+          ? `已定位到${cityOrProvince || '当前省份'} · 省级视角`
+          : location.addressError
+            ? '位置已取到，但省份暂未解析；可继续浏览或手动选择城市'
+            : `已定位到当前位置 · 省级视角`,
+        provinceKnown ? 'success' : 'info',
+        3200
+      );
+      return true;
+    }
+
+    function consumeAutoLocation() {
+      if (!map || state.autoApplied || state.savedView || state.queryFocus) return false;
+      const result = getAutoLocationState();
+      if (!result) {
+        void ensureAutoLocation().catch(() => {});
+        return false;
+      }
+      return applyAutoLocation(result);
+    }
+
+    const onAutoLocation = (event) => {
+      applyAutoLocation(event?.detail);
+    };
+    window.addEventListener(AUTO_LOCATION_EVENT, onAutoLocation);
 
     // 搜索输入用事件委托绑定一次，避免重绘 DOM 后监听器丢失。
     searchPanel.addEventListener('input', (event) => {
@@ -478,6 +584,12 @@ export default {
     }
 
     async function loadAll() {
+      // 必须在 map.mount()/map.load() 之前读取：挂载底图时会触发一次 onView，
+      // 现有页面的 updateLevel 会把默认全国视角写回 sessionStorage，若这时才读
+      // 会把用户上次的视图覆盖掉，也会让首次自动定位误判为“已有视图”。
+      const saved = readSavedView();
+      state.savedView = Boolean(saved);
+      state.queryFocus = Boolean(state.query?.city || state.query?.checkin);
       try {
         map = new ChinaMap(stage, {
           onProvince: (code, feature) => {
@@ -488,7 +600,7 @@ export default {
           onCity: (cityId) => selectCity(cityId),
           onDish: (dishId, dish, samePosition) => openDishPreview(dishId, dish, samePosition),
           onCheckin: (entry, samePosition) => openCheckinPreview(entry, samePosition),
-          onCluster: (dishes) => openDishCluster(dishes),
+          onCluster: (items) => openPhotoCluster(items),
           onView: updateLevel,
           colorForCategory
         });
@@ -499,7 +611,8 @@ export default {
         map.resize();
         map.setCatalog(catalog);
         qs('[data-map-loading]', stage)?.remove();
-        const saved = readSavedView();
+        state.savedView = Boolean(saved);
+        state.queryFocus = Boolean(state.query?.city || state.query?.checkin);
         if (saved) {
           state.mode = saved.mode === 'taste' ? 'taste' : 'cuisine';
           state.activeId = saved.activeId || '';
@@ -515,6 +628,9 @@ export default {
           }
         } else {
           map.reset();
+          // 自动定位只在没有本会话有效地图视图时执行一次；用户已经碰过地图
+          // 或 URL 指定了城市/打卡时，applyAutoLocation 会主动放弃。
+          consumeAutoLocation();
         }
         renderChips();
         renderLegend();
@@ -733,32 +849,64 @@ export default {
       void sheet;
     }
 
-    function openDishCluster(dishes) {
-      if (!Array.isArray(dishes) || !dishes.length) return;
-      const cityName = dishes[0]?.cityName || '这座城';
+    function openPhotoCluster(items) {
+      const list = Array.isArray(items) ? items.filter(Boolean) : [];
+      if (!list.length) return;
+      if (list.length === 1) {
+        const only = list[0];
+        if (only.type === 'dish') openDishPreview(only.dish.id, only.dish);
+        else openCheckinPreview(only.entry, []);
+        return;
+      }
       const sheet = openSheet({
-        title: `${cityName} · 还有 ${dishes.length} 道菜`,
-        sub: '同城还有这些代表菜，点开选择',
+        title: `这里聚了 ${list.length} 张照片`,
+        sub: '按屏幕距离聚合 · 点一张查看详情',
         content: html`
-          <p class="map-about__muted">这些位置是城市/地区中心锚点，不是餐厅位置。</p>
+          <p class="map-about__muted">聚合只改变地图展示，不移动或改写任何原始坐标。</p>
           <div class="map-dish-list">
-            ${dishes.map(
-              (dish) => html`
-                <button type="button" class="map-dish-list__item" data-cluster-dish="${dish.id}">
-                  ${image(dish.image, dish.name, { name: dish.name, className: 'map-dish-list__img' })}
-                  <span><strong>${dish.name}</strong><small>${dish.cuisineName || ''}${(dish.tasteNames || []).length ? ` · ${(dish.tasteNames || []).slice(0, 2).join(' · ')}` : ''}</small></span>
+            ${list.map((item, index) => {
+              if (item.type === 'dish') {
+                const dish = item.dish;
+                return html`
+                  <button type="button" class="map-dish-list__item" data-cluster-photo="${index}">
+                    ${image(dish.image, dish.name, { name: dish.name, className: 'map-dish-list__img' })}
+                    <span><strong>${dish.name}</strong><small>城市代表菜 · ${dish.cityName || '地域代表'}</small></span>
+                    ${icon('chevronRight')}
+                  </button>
+                `;
+              }
+              const checkin = item.entry?.checkin;
+              const title = checkin?.dish?.name || checkin?.cityName || '美食打卡';
+              return html`
+                <button type="button" class="map-dish-list__item" data-cluster-photo="${index}">
+                  ${image(item.entry?.photo, title, { name: title, className: 'map-dish-list__img' })}
+                  <span><strong>${title}</strong><small>用户打卡 · ${checkin?.author?.name || '食客'}${checkin?.cityName ? ` · ${checkin.cityName}` : ''}</small></span>
                   ${icon('chevronRight')}
                 </button>
-              `
-            )}
+              `;
+            })}
           </div>
         `,
         onMount: (sheetRoot, close) => {
-          qsa('[data-cluster-dish]', sheetRoot).forEach((button) => {
+          qsa('[data-cluster-photo]', sheetRoot).forEach((button) => {
             button.addEventListener('click', () => {
-              const dish = dishes.find((entry) => entry.id === button.dataset.clusterDish);
+              const item = list[Number(button.dataset.clusterPhoto)];
+              if (!item) return;
               close();
-              if (dish) openDishPreview(dish.id, dish);
+              if (item.type === 'dish') {
+                map?.selectDish(item.dish.id);
+                openDishPreview(
+                  item.dish.id,
+                  item.dish,
+                  list.filter((entry) => entry.type === 'dish').map((entry) => entry.dish)
+                );
+              } else {
+                map?.selectCheckin(item.entry.key);
+                openCheckinPreview(
+                  item.entry,
+                  list.filter((entry) => entry.type === 'checkin').map((entry) => entry.entry)
+                );
+              }
             });
           });
         }
@@ -1196,8 +1344,10 @@ export default {
                 ? `位置已取到，但${raw}；可以手动选择区县`
                 : '定位失败，请手动选择省、市、区县';
         if (!pos) {
-          map?.clearUserLocation();
-          state.location = { error: text, degraded: true };
+          // 已有自动定位结果时，手动重试失败不清掉已经显示的位置圆点；
+          // 只在从未拿到坐标时清空图层。
+          if (!state.location?.latitude) map?.clearUserLocation();
+          state.location = { ...(state.location || {}), error: text, degraded: true };
         } else if (!state.location?.error) {
           state.location = { ...state.location, error: text };
         }
@@ -1278,6 +1428,7 @@ export default {
       onShow() {
         map?.resize();
         state.user = currentUser();
+        if (!state.savedView && !state.autoApplied) consumeAutoLocation();
         void refreshCheckins();
       },
       onLeave() {

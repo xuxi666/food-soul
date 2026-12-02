@@ -1,9 +1,9 @@
 /**
  * APP 独立中国美食地图引擎。
  *
- * 底图使用高德 GCJ-02 栅格瓦片，行政区划使用 DataV 边界，菜品标记直接按菜品
- * 经纬度锚定；同坐标自然重叠，不聚合、不避让、不改写坐标。GPS 只在显示层从
- * WGS84 转 GCJ-02。没有用静态截图冒充地图，也没有把城市中心坐标伪装成餐馆地址。
+ * 底图使用高德 GCJ-02 栅格瓦片，行政区划使用 DataV 边界，菜品/打卡照片直接按
+ * 真实经纬度锚定，只在显示层按屏幕像素距离聚合与缩放。数据库经纬度从不改写；
+ * GPS 只在显示层从 WGS84 转 GCJ-02。
  */
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -17,11 +17,16 @@ const TILE_URL =
 const TILE_SUBDOMAINS = ['1', '2', '3', '4'];
 const TILE_ATTRIBUTION = '底图 © 高德地图 · 行政区划 © 阿里云 DataV.GeoAtlas';
 
-// 菜品图卡直接锚定菜品经纬度；同坐标菜品自然重叠，不做避让或聚合。
 const IMAGE_STUB = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-// 地图图片标记使用同一套 64px 设计尺寸；CSS 中的 --map-marker-size 与此保持一致。
+// 省级视角（zoom >= 5.4）使用 64px 标准照片；全国视角下限约 36px；城市/街道不继续放大。
 const MAP_MARKER_SIZE = 64;
 const MAP_MARKER_ANCHOR = MAP_MARKER_SIZE / 2;
+const PHOTO_STANDARD_ZOOM = 5.4;
+const PHOTO_MIN_ZOOM = 3.2;
+const PHOTO_MIN_SCALE = 0.56;
+const PHOTO_CLUSTER_RATIO = 0.72;
+const PHOTO_CLUSTER_MIN_RADIUS = 24;
+const PHOTO_CLUSTER_MAX_RADIUS = 52;
 
 function markerFallback(symbol, className = '') {
   return `<span class="map-marker-fallback ${className}" aria-hidden="true">${symbol}</span>`;
@@ -151,6 +156,15 @@ export class ChinaMap {
     this.attribution = null;
     this.resizeObserver = null;
     this.loadedCities = false;
+    // 照片展示只复用现有 marker：缩放只改 CSS 尺寸，聚合只切换 display，
+    // 不在 zoom/move 过程中反复销毁和创建覆盖物。
+    this.photoScale = 1;
+    this.photoLayoutTimer = 0;
+    this.photoFrame = 0;
+    this.photoLayoutState = '';
+    this.photoFrontMarkers = new Set();
+    this.photoLayoutInitialized = false;
+    this.clusterFrontKeys = new Set();
   }
 
   async mount() {
@@ -203,11 +217,17 @@ export class ChinaMap {
 
     this.userLayer = L.layerGroup().addTo(this.map);
     this.map.on('move zoom resize', () => this.scheduleView());
-    this.map.on('zoomend moveend', () => this.updateZoomLayers());
+    // 缩放过程中只更新 CSS 尺寸，聚合关系等 zoomend 后再算，避免每帧重排 marker。
+    this.map.on('zoom', () => this.applyPhotoScale());
+    this.map.on('zoomend moveend', () => {
+      this.updateZoomLayers();
+      this.schedulePhotoLayout();
+    });
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.container);
     this.resize();
+    this.applyPhotoScale();
   }
 
   async load(url = '/map/china-provinces.json') {
@@ -506,6 +526,17 @@ export class ChinaMap {
     });
   }
 
+  /**
+   * 聚合封面的点击入口。一个聚合组只暴露一个真实 marker，点开后由页面
+   * 用选择面板列出组内全部菜品/打卡照片；不改写任何坐标。
+   */
+  openPhotoCluster(marker) {
+    const items = Array.isArray(marker?.__clusterItems) ? marker.__clusterItems : [];
+    if (items.length < 2) return false;
+    this.onCluster(items);
+    return true;
+  }
+
   dishMarkerHtml(dish) {
     const img = this.dishImageTag(dish);
     return `<span class="map-dish-marker ${this.selectedDishId === dish.id ? 'is-selected' : ''}" data-dish-id="${escapeHtml(dish.id)}" data-city-id="${escapeHtml(dish.cityId || '')}" role="button" aria-label="${escapeHtml(`${dish.name} · ${dish.cityName || ''}，打开菜品信息`)}" title="${escapeHtml(`${dish.name} · ${dish.cityName || ''}`)}">
@@ -535,10 +566,12 @@ export class ChinaMap {
       this.bindMarkerImageFallback(marker);
       marker.options.dish = dish;
       marker.options.positionKey = position.key;
+      marker.__photoItem = { type: 'dish', key: `dish:${dish.id}`, dish };
       const stack = this.dishStackByKey.get(position.key) || [];
       stack.push(dish);
       this.dishStackByKey.set(position.key, stack);
       marker.on('click', () => {
+        if (this.openPhotoCluster(marker)) return;
         const samePosition = this.dishStackByKey.get(position.key) || [dish];
         this.selectDish(dish.id);
         this.onDish(dish.id, dish, samePosition);
@@ -546,19 +579,19 @@ export class ChinaMap {
       this.dishMarkerById.set(dish.id, marker);
       this.dishGroup.addLayer(marker);
     }
-    // 菜品图层常驻；缩放时由 Leaflet 用原始经纬度重新投影，不重排、不聚合、不隐藏。
+    // 图层常驻；缩放/拖动时只复用 marker，聚合由 refreshPhotoLayout 统一计算。
     if (this.sourceFilter !== 'checkin' && !this.map.hasLayer(this.dishGroup)) {
       this.dishGroup.addTo(this.map);
     }
     this.applySourceFilter();
+    this.schedulePhotoLayout(0, true);
   }
 
   /**
    * 用户打卡照片图层。
    *
-   * 每条照片都是独立 marker，锚点就是打卡保存的坐标；多图打卡共用同一坐标，
-   * 因此自然重叠。不聚合、不避让、不按缩放级别隐藏。城市级打卡由服务端给出
-   * 城市中心坐标，并在 data 与详情里明确标记为近似位置。
+   * 每条照片都是独立 marker，锚点就是打卡保存的坐标；多图打卡共用同一坐标。
+   * 标记常驻内存，显示层按屏幕像素距离聚合，原始经纬度不变。
    */
   setCheckins(items = []) {
     if (!this.map) return;
@@ -589,10 +622,12 @@ export class ChinaMap {
         marker.options.checkin = checkin;
         marker.options.checkinEntry = entry;
         marker.options.positionKey = position.key;
+        marker.__photoItem = { type: 'checkin', key: `checkin:${key}`, entry };
         const stack = this.checkinStackByKey.get(position.key) || [];
         stack.push(entry);
         this.checkinStackByKey.set(position.key, stack);
         marker.on('click', () => {
+          if (this.openPhotoCluster(marker)) return;
           const samePosition = this.checkinStackByKey.get(position.key) || [entry];
           this.selectCheckin(key);
           this.onCheckin(entry, samePosition);
@@ -603,6 +638,250 @@ export class ChinaMap {
     }
     if (this.sourceFilter !== 'dish') this.checkinGroup.addTo(this.map);
     this.applySourceFilter();
+    this.schedulePhotoLayout(0, true);
+  }
+
+  /** 省级标准 1.0；往全国缩小线性递减，城市/街道永远封顶 1.0。 */
+  photoScaleForZoom(zoom = this.map?.getZoom()) {
+    const value = Number(zoom);
+    if (!Number.isFinite(value)) return 1;
+    if (value >= PHOTO_STANDARD_ZOOM) return 1;
+    if (value <= PHOTO_MIN_ZOOM) return PHOTO_MIN_SCALE;
+    const ratio = (value - PHOTO_MIN_ZOOM) / (PHOTO_STANDARD_ZOOM - PHOTO_MIN_ZOOM);
+    return PHOTO_MIN_SCALE + ratio * (1 - PHOTO_MIN_SCALE);
+  }
+
+  applyPhotoScale(zoom = this.map?.getZoom()) {
+    const scale = this.photoScaleForZoom(zoom);
+    this.photoScale = scale;
+    if (this.container) {
+      this.container.style.setProperty('--map-photo-scale', scale.toFixed(3));
+      this.container.classList.toggle('map-photo-small', scale < 0.8);
+    }
+  }
+
+  markerPhotoNode(marker) {
+    return marker?.getElement()?.querySelector?.('.map-dish-marker, .map-checkin-marker') || null;
+  }
+
+  setMarkerPhotoVisible(marker, visible) {
+    const el = marker?.getElement?.();
+    if (!el) return;
+    // 聚合组成员和视口外 marker 直接 display:none，避免缩放动画时对上百个
+    // 不可见图卡反复做样式/合成；需要时仍复用同一个 Leaflet marker 对象。
+    el.style.display = visible ? '' : 'none';
+    el.style.visibility = visible ? '' : 'hidden';
+    el.style.pointerEvents = visible ? '' : 'none';
+    el.setAttribute('aria-hidden', visible ? 'false' : 'true');
+  }
+
+  clearMarkerClusterVisual(marker) {
+    const node = this.markerPhotoNode(marker);
+    node?.classList.remove('is-photo-cluster');
+    node?.querySelector?.('.map-photo-cluster__count')?.remove();
+    if (marker) {
+      marker.__clusterItems = [];
+      marker.setZIndexOffset(0);
+    }
+  }
+
+  setMarkerClusterVisual(marker, items, isFront) {
+    if (marker) marker.__clusterItems = Array.isArray(items) ? items : [];
+    const node = this.markerPhotoNode(marker);
+    if (!node) return;
+    const count = Array.isArray(items) ? items.length : 0;
+    node.classList.toggle('is-photo-cluster', isFront && count > 1);
+    let badge = node.querySelector?.(':scope > .map-photo-cluster__count');
+    if (isFront && count > 1) {
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'map-photo-cluster__count';
+        node.append(badge);
+      }
+      badge.textContent = String(count);
+      badge.setAttribute('aria-label', `共 ${count} 张照片`);
+    } else {
+      badge?.remove();
+    }
+    marker.setZIndexOffset(isFront && count > 1 ? 1000 + Math.min(count, 300) : 0);
+  }
+
+  /**
+   * 屏幕像素距离聚合。只按真实投影点做视觉分组，组内保留完整记录；
+   * 同坐标照片天然落在同一组，点击封面后由页面列出所有记录。
+   */
+  groupPhotoPoints(points, radius) {
+    const cell = Math.max(1, radius);
+    const buckets = new Map();
+    const clusters = [];
+    const bucketKey = (x, y) => `${Math.floor(x / cell)}:${Math.floor(y / cell)}`;
+
+    for (const point of points) {
+      const gx = Math.floor(point.x / cell);
+      const gy = Math.floor(point.y / cell);
+      let best = null;
+      let bestDistance = Infinity;
+      for (let dx = -1; dx <= 1; dx += 1) {
+        for (let dy = -1; dy <= 1; dy += 1) {
+          const bucket = buckets.get(`${gx + dx}:${gy + dy}`);
+          if (!bucket) continue;
+          for (const cluster of bucket) {
+            const distance = Math.hypot(point.x - cluster.cx, point.y - cluster.cy);
+            if (distance <= radius && distance < bestDistance) {
+              best = cluster;
+              bestDistance = distance;
+            }
+          }
+        }
+      }
+      if (best) {
+        best.points.push(point);
+        best.cx += (point.x - best.cx) / best.points.length;
+        best.cy += (point.y - best.cy) / best.points.length;
+      } else {
+        const cluster = { cx: point.x, cy: point.y, points: [point] };
+        clusters.push(cluster);
+        const key = bucketKey(point.x, point.y);
+        const bucket = buckets.get(key) || [];
+        bucket.push(cluster);
+        buckets.set(key, bucket);
+      }
+    }
+    return clusters;
+  }
+
+  schedulePhotoLayout(delay = 90, force = false) {
+    if (!this.map) return;
+    if (force) this.photoLayoutState = '';
+    if (this.photoLayoutTimer) return;
+    this.photoLayoutTimer = setTimeout(() => {
+      this.photoLayoutTimer = 0;
+      if (!this.map || this.photoFrame) return;
+      this.photoFrame = requestAnimationFrame(() => {
+        this.photoFrame = 0;
+        this.refreshPhotoLayout(force);
+      });
+    }, delay);
+  }
+
+  /**
+   * 只更新可见 marker 的显示状态与聚合封面，不重建任何 Leaflet 图层。
+   * 触发点只有 zoomend/moveend、筛选变化和数据变化，并带相同视图短路。
+   */
+  refreshPhotoLayout(force = false) {
+    if (!this.map) return;
+    this.applyPhotoScale();
+    const zoom = this.map.getZoom();
+    const center = this.map.getCenter();
+    const size = this.map.getSize();
+    const stateKey = [
+      zoom.toFixed(2),
+      center.lat.toFixed(5),
+      center.lng.toFixed(5),
+      size.x,
+      size.y,
+      this.sourceFilter,
+      this.selectedDishId,
+      this.selectedCheckinKey,
+      this.dishMarkerById.size,
+      this.checkinMarkerByKey.size
+    ].join('|');
+    if (!force && stateKey === this.photoLayoutState) return;
+    this.photoLayoutState = stateKey;
+
+    const scale = this.photoScale;
+    const visualSize = MAP_MARKER_SIZE * scale;
+    const radius = clamp(
+      visualSize * PHOTO_CLUSTER_RATIO,
+      PHOTO_CLUSTER_MIN_RADIUS,
+      PHOTO_CLUSTER_MAX_RADIUS
+    );
+    const margin = radius * 1.6;
+    const points = [];
+
+    // 只重置上一帧真正显示过的封面；其余聚合成员本来就没有可见装饰与图片，
+    // 不必在每次缩放结束后对 100+ 个 DOM 节点做无效清理。
+    for (const marker of this.photoFrontMarkers) {
+      this.clearMarkerClusterVisual(marker);
+      this.setMarkerPhotoVisible(marker, false);
+    }
+    this.photoFrontMarkers = new Set();
+
+    if (!this.photoLayoutInitialized) {
+      for (const marker of this.dishMarkerById.values()) this.setMarkerPhotoVisible(marker, false);
+      for (const marker of this.checkinMarkerByKey.values()) this.setMarkerPhotoVisible(marker, false);
+      this.photoLayoutInitialized = true;
+    }
+
+    const collect = (markerMap, enabled) => {
+      for (const marker of markerMap.values()) {
+        const item = marker.__photoItem;
+        const el = marker.getElement?.();
+        if (!el || !item) continue;
+        if (!enabled) {
+          this.setMarkerPhotoVisible(marker, false);
+          continue;
+        }
+        const latlng = marker.getLatLng();
+        const screen = this.map.latLngToContainerPoint(latlng);
+        const visible =
+          screen.x >= -margin &&
+          screen.x <= size.x + margin &&
+          screen.y >= -margin &&
+          screen.y <= size.y + margin;
+        if (!visible) {
+          this.setMarkerPhotoVisible(marker, false);
+          continue;
+        }
+        const selected =
+          item.type === 'dish'
+            ? this.selectedDishId === item.dish.id
+            : this.selectedCheckinKey === item.entry.key;
+        const wasFront = this.clusterFrontKeys.has(item.key);
+        points.push({
+          x: screen.x,
+          y: screen.y,
+          marker,
+          item,
+          selected,
+          priority: selected ? 0 : wasFront ? 1 : 2
+        });
+      }
+    };
+
+    collect(
+      this.dishMarkerById,
+      this.sourceFilter !== 'checkin' && Boolean(this.dishGroup) && this.map.hasLayer(this.dishGroup)
+    );
+    collect(
+      this.checkinMarkerByKey,
+      this.sourceFilter !== 'dish' && Boolean(this.checkinGroup) && this.map.hasLayer(this.checkinGroup)
+    );
+
+    points.sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return a.item.key.localeCompare(b.item.key);
+    });
+    const clusters = this.groupPhotoPoints(points, radius);
+    const nextFronts = new Set();
+    for (const cluster of clusters) {
+      const ordered = cluster.points.slice().sort((a, b) => {
+        if (a.selected !== b.selected) return a.selected ? -1 : 1;
+        return a.item.key.localeCompare(b.item.key);
+      });
+      const front = ordered[0];
+      const items = ordered.map((point) => point.item);
+      nextFronts.add(front.item.key);
+      this.setMarkerClusterVisual(front.marker, items, true);
+      this.setMarkerPhotoVisible(front.marker, true);
+      this.photoFrontMarkers.add(front.marker);
+      // 非封面成员只保留数据，不生成角标/选中环，也不参与可见区域的样式计算。
+      for (const point of ordered.slice(1)) {
+        point.marker.__clusterItems = items;
+        this.setMarkerPhotoVisible(point.marker, false);
+      }
+    }
+    this.clusterFrontKeys = nextFronts;
   }
 
   checkinPosition(checkin) {
@@ -655,6 +934,7 @@ export class ChinaMap {
       if (showCheckin && !this.map.hasLayer(this.checkinGroup)) this.checkinGroup.addTo(this.map);
       if (!showCheckin && this.map.hasLayer(this.checkinGroup)) this.map.removeLayer(this.checkinGroup);
     }
+    this.schedulePhotoLayout(0, true);
   }
 
   selectCheckin(key) {
@@ -665,6 +945,7 @@ export class ChinaMap {
       marker.setZIndexOffset(id === this.selectedCheckinKey ? 920 : 0);
     }
     if (this.selectedCheckinKey && this.selectedDishId) this.selectDish('');
+    this.schedulePhotoLayout(0, true);
   }
 
   selectDish(dishId) {
@@ -682,6 +963,7 @@ export class ChinaMap {
         marker.setZIndexOffset(0);
       }
     }
+    this.schedulePhotoLayout(0, true);
   }
 
   setMode(mode, activeId = '') {
@@ -737,6 +1019,8 @@ export class ChinaMap {
         if (layer.feature) layer.setStyle(this.provinceStyle(layer.feature));
       });
     }
+    this.applyPhotoScale(zoom);
+    this.schedulePhotoLayout();
   }
 
   scheduleView() {
@@ -911,6 +1195,8 @@ export class ChinaMap {
 
   destroy() {
     if (this.viewFrame) cancelAnimationFrame(this.viewFrame);
+    if (this.photoLayoutTimer) clearTimeout(this.photoLayoutTimer);
+    if (this.photoFrame) cancelAnimationFrame(this.photoFrame);
     this.resizeObserver?.disconnect();
     this.map?.remove();
     this.engineEl?.remove();
