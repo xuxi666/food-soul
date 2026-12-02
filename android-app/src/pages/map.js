@@ -75,10 +75,6 @@ function categoryColor(mode, id) {
   return mode === 'taste' ? MAP_TASTE_COLORS[id] : MAP_CUISINE_COLORS[id];
 }
 
-function categoryName(mode, id) {
-  return categoryList(mode).find((x) => x.id === id)?.name || '';
-}
-
 function shortDishTastes(dish) {
   return (dish.tasteNames || []).slice(0, 2).join(' · ');
 }
@@ -236,19 +232,6 @@ export default {
       closeCityPanel();
       map.setSelectedCity('');
       renderLocationCard();
-      const provinceKnown = Boolean(location.province);
-      const cityOrProvince = [location.province, location.city, location.district]
-        .filter(Boolean)
-        .join(' · ');
-      toast(
-        provinceKnown
-          ? `已定位到${cityOrProvince || '当前省份'} · 省级视角`
-          : location.addressError
-            ? '位置已取到，但省份暂未解析；可继续浏览或手动选择城市'
-            : `已定位到当前位置 · 省级视角`,
-        provinceKnown ? 'success' : 'info',
-        3200
-      );
       return true;
     }
 
@@ -294,12 +277,6 @@ export default {
           renderChips();
           renderLegend();
           persistView();
-          if (state.activeId) {
-            const c = categoryColor(state.mode, state.activeId);
-            const name = categoryName(state.mode, state.activeId);
-            toast(`正在看${name}的分布`, 'info', 1800);
-            void c;
-          }
         });
       });
     }
@@ -389,12 +366,6 @@ export default {
         button.classList.toggle('is-active', button.dataset.mapSource === state.sourceFilter);
       });
       map?.setSourceFilter(state.sourceFilter);
-      const text = state.sourceFilter === 'dish'
-        ? '只看城市代表菜'
-        : state.sourceFilter === 'checkin'
-          ? '只看用户打卡照片'
-          : '同时显示城市代表菜与用户打卡';
-      toast(text, 'info', 1600);
     }
 
     function closeCityPanel() {
@@ -567,10 +538,8 @@ export default {
       state.queryFocus = Boolean(state.query?.city || state.query?.checkin);
       try {
         map = new ChinaMap(stage, {
-          onProvince: (code, feature) => {
-            const name = feature?.properties?.shortName || feature?.properties?.name || '';
+          onProvince: (code) => {
             map?.focusProvince(code);
-            toast(`${name} · 正在展开`, 'info', 1200);
           },
           onCity: (cityId) => selectCity(cityId),
           onDish: (dishId, dish, samePosition) => openDishPreview(dishId, dish, samePosition),
@@ -1071,11 +1040,6 @@ export default {
                   await new Promise((resolve) => setTimeout(resolve, 80));
                 }
               }
-              toast(
-                `已手动定位到${[city.name, districtName].filter(Boolean).join(' · ')}`,
-                'success',
-                2400
-              );
             });
           } catch (error) {
             loading.textContent = error?.message || '城市数据加载失败，请稍后重试';
@@ -1138,7 +1102,6 @@ export default {
           map?.setSelectedCity('');
         }
         renderLocationCard();
-        toast(`已定位到 ${locationTitle(state.location)}`, 'success', 3200);
       } catch (error) {
         const raw = String(error?.message || '');
         const text =

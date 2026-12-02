@@ -424,6 +424,14 @@ export function tag(text, tone = '') {
  * Toast / Sheet / Confirm
  * ------------------------------------------------------------------ */
 let toastRoot = null;
+let toastNode = null;
+let toastTimer = 0;
+let toastCleanupTimer = 0;
+
+/**
+ * 单例提示：新提示直接替换旧提示，不排队、不堆叠。
+ * 页面内的筛选/视角切换不应调用它；只用于需要用户感知的成功或异常反馈。
+ */
 export function toast(message, type = 'info', ms = 2600) {
   if (!toastRoot) {
     toastRoot = document.createElement('div');
@@ -431,14 +439,32 @@ export function toast(message, type = 'info', ms = 2600) {
     toastRoot.setAttribute('aria-live', 'polite');
     document.body.append(toastRoot);
   }
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = 0;
+  }
+  if (toastCleanupTimer) {
+    clearTimeout(toastCleanupTimer);
+    toastCleanupTimer = 0;
+  }
+  if (toastNode) {
+    toastNode.remove();
+    toastNode = null;
+  }
   const node = document.createElement('div');
   node.className = `toast toast--${type}`;
   node.innerHTML = `<span class="toast__dot"></span><span>${esc(message)}</span>`;
+  toastNode = node;
   toastRoot.append(node);
   requestAnimationFrame(() => node.classList.add('is-in'));
-  setTimeout(() => {
+  toastTimer = setTimeout(() => {
+    toastTimer = 0;
     node.classList.remove('is-in');
-    setTimeout(() => node.remove(), 260);
+    toastCleanupTimer = setTimeout(() => {
+      toastCleanupTimer = 0;
+      if (toastNode === node) toastNode = null;
+      node.remove();
+    }, 260);
   }, ms);
 }
 
