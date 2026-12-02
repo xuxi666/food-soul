@@ -75,6 +75,10 @@ const state = {
   recognition: null,
   lastFocus: null,
   scrollLock: '',
+  viewportBaseHeight: 0,
+  keyboardOpen: false,
+  keyboardScrollTimer: 0,
+  scrollSnapTimer: 0,
   renderQueued: false,
   layer: null,
   panel: null,
@@ -1355,6 +1359,7 @@ function open() {
   document.body.classList.add('azao-open');
   state.dock?.setAttribute('aria-expanded', 'true');
   state.layer.hidden = false;
+  state.viewportBaseHeight = Math.max(window.innerHeight, window.visualViewport?.height || 0);
   applyViewport();
   requestAnimationFrame(() => {
     state.layer.classList.add('is-open');
@@ -1382,42 +1387,101 @@ function close() {
     }
     state.recognition = null;
   }
-  resetViewportStyles();
+  resetViewportStyles({ resetBase: true });
   setTimeout(() => {
     if (!state.open && state.layer) state.layer.hidden = true;
   }, 220);
   state.lastFocus?.focus?.({ preventScroll: true });
 }
 
-function resetViewportStyles() {
+function scrollThreadToBottom(behavior = 'smooth') {
+  const scroller = state.layer?.querySelector('[data-azao-scroll]');
+  if (!scroller) return;
+  scroller.scrollTo({ top: scroller.scrollHeight, behavior });
+}
+
+function scheduleThreadScroll(delay = 120) {
+  window.clearTimeout(state.keyboardScrollTimer);
+  window.clearTimeout(state.scrollSnapTimer);
+  state.keyboardScrollTimer = window.setTimeout(() => {
+    if (!state.open) return;
+    scrollThreadToBottom('smooth');
+    // 长列表的平滑滚动可能超过 1s；补一次吸附，确保最新气泡一定露出来。
+    state.scrollSnapTimer = window.setTimeout(() => {
+      if (!state.open) return;
+      const scroller = state.layer?.querySelector('[data-azao-scroll]');
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    }, 420);
+  }, delay);
+}
+
+function setKeyboardState(open) {
+  if (!state.layer || state.keyboardOpen === open) return;
+  state.keyboardOpen = open;
+  state.layer.classList.toggle('is-keyboard-open', open);
+  document.body.classList.toggle('azao-keyboard-open', open);
+  if (open) {
+    scheduleThreadScroll();
+  } else {
+    window.clearTimeout(state.keyboardScrollTimer);
+    window.clearTimeout(state.scrollSnapTimer);
+  }
+}
+
+function resetViewportStyles({ resetBase = false } = {}) {
   if (state.layer) {
     state.layer.style.top = '';
     state.layer.style.height = '';
     state.layer.style.bottom = '';
+    state.layer.classList.remove('is-keyboard-open');
   }
   if (state.panel) {
     state.panel.style.height = '';
     state.panel.style.removeProperty('--azao-vvh');
   }
+  document.body.classList.remove('azao-keyboard-open');
+  state.keyboardOpen = false;
+  window.clearTimeout(state.keyboardScrollTimer);
+  window.clearTimeout(state.scrollSnapTimer);
+  if (resetBase) state.viewportBaseHeight = 0;
 }
 
 function applyViewport() {
   if (!state.panel || !state.layer) return;
-  const vv = window.visualViewport;
-  if (!vv) return;
-  // 默认只占导航栏上方。只有软键盘把 visualViewport 明显压短时，才把整个
-  // 主视图临时贴到可视区底部，让输入框跟着键盘顶起；键盘收起立即恢复，
-  // 避免把常驻导航栏盖住。
-  const mobile = window.innerWidth < 900;
-  const keyboardOpen = mobile && vv.height + 90 < window.innerHeight;
-  if (!state.open || !keyboardOpen) {
+  if (!state.open) {
     resetViewportStyles();
     return;
   }
-  const top = Math.max(0, Math.round(vv.offsetTop || 0));
-  state.panel.style.setProperty('--azao-vvh', `${Math.round(vv.height)}px`);
-  state.layer.style.top = `${top}px`;
-  state.layer.style.height = `${Math.round(vv.height)}px`;
+
+  const vv = window.visualViewport;
+  if (!vv) return;
+
+  const height = Math.max(0, Math.round(vv.height || 0));
+  if (!height) return;
+
+  if (!state.viewportBaseHeight) {
+    state.viewportBaseHeight = Math.max(window.innerHeight, height);
+  }
+
+  // Android 15 起窗口可能不再随键盘 resize，部分机型 window.innerHeight 也会
+  // 一起变小；所以同时用“打开面板时的完整视口”做基线，不能只看 innerHeight。
+  const offsetTop = Math.max(0, Math.round(vv.offsetTop || 0));
+  const baseGap = Math.max(0, state.viewportBaseHeight - height - offsetTop);
+  const layoutGap = Math.max(0, window.innerHeight - height - offsetTop);
+  const keyboardHeight = Math.max(baseGap, layoutGap);
+  const keyboardOpen = keyboardHeight > 120;
+
+  if (!keyboardOpen) {
+    resetViewportStyles();
+    // 键盘收起、地址栏收放或旋转屏后，重新记录当前完整视口作为下一次基线。
+    state.viewportBaseHeight = Math.max(window.innerHeight, height);
+    return;
+  }
+
+  setKeyboardState(true);
+  state.panel.style.setProperty('--azao-vvh', `${height}px`);
+  state.layer.style.top = `${offsetTop}px`;
+  state.layer.style.height = `${height}px`;
   state.layer.style.bottom = 'auto';
   state.panel.style.height = '100%';
 }
@@ -1548,8 +1612,12 @@ function mount() {
   state.input?.addEventListener('focus', () => {
     setTimeout(() => {
       applyViewport();
-      state.layer?.querySelector('[data-azao-scroll]')?.scrollTo({ top: 999999, behavior: 'smooth' });
+      scheduleThreadScroll();
     }, 180);
+  });
+  state.input?.addEventListener('blur', () => {
+    // 部分机型收起键盘时不触发 visualViewport.resize，用 blur 兜底恢复布局。
+    setTimeout(applyViewport, 120);
   });
 
   window.addEventListener('keydown', (event) => {

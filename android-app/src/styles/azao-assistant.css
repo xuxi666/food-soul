@@ -17,6 +17,18 @@
 /* ---------- 五槽导航与中央凸起按钮 ---------- */
 .bottom-nav {
   grid-template-columns: repeat(5, minmax(0, 1fr));
+  transition:
+    transform 0.22s var(--ease),
+    opacity 0.16s var(--ease),
+    visibility 0.16s;
+}
+
+/* 输入态给键盘让位：底栏连同中央凸起头像一起收起，避免压住输入区。 */
+body.azao-keyboard-open .bottom-nav {
+  transform: translate(-50%, 110%);
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .nav-azao-slot {
@@ -1331,12 +1343,19 @@ body.azao-open .bottom-nav .nav-item.is-active .icon {
 }
 
 .azao-disclaimer {
+  /* 中央头像比导航栏高 24px：留出 30px，确保提示文字在头像上方并保有 6px 间距。 */
   margin-top: 5px;
+  padding-bottom: 22px;
   color: var(--faint);
   font-size: 8.5px;
   letter-spacing: 0.03em;
   line-height: 1.4;
   text-align: center;
+}
+
+/* 键盘输入时优先保证胶囊条、输入框和发送键完整可见。 */
+.azao-layer.is-keyboard-open .azao-disclaimer {
+  display: none;
 }
 
 /* ---------- 头像与动效 ---------- */
