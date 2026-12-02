@@ -1,5 +1,5 @@
 import { openAuthSheet } from '../components/auth.js';
-import { communityPostCard, likeButtonContent } from '../components/community-post.js';
+import { communityPostCard, likeButtonContent, openPostGallery } from '../components/community-post.js';
 import { POST_SORTS } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
 import { navigate } from '../router.js';
@@ -280,7 +280,7 @@ export default {
 
       const imageButton = event.target.closest('[data-post-image-index]');
       if (imageButton) {
-        navigate(card.dataset.cardHref);
+        openPostGallery(post, Number(imageButton.dataset.postImageIndex) || 0);
         return;
       }
 
