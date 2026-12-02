@@ -1,6 +1,6 @@
 {
   "name": "food-soul-android-app",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "private": true,
   "type": "module",
   "description": "食有灵 FOOD SOUL 独立 Android APP：Capacitor + 原生 Web 组件，独立于网页画册。",
