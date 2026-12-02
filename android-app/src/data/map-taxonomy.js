@@ -1,6 +1,6 @@
 /**
  * 地图专用视觉分类。名称/ID 复用 APP taxonomy；
- * 颜色按「美食地图」设计稿固定，不跟着普通页面强调色变化。
+ * 颜色按「食遇」设计稿固定，不跟着普通页面强调色变化。
  */
 export const MAP_CUISINE_COLORS = {
   chuan: '#C64B3D',

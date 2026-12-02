@@ -40,7 +40,7 @@ export default {
             title: '这条足迹不存在',
             text: error?.status === 404 ? '可能已被作者删除，或它只对作者可见。' : error?.message || '网络暂时不可用。'
           })}
-          <div class="checkin-detail__center"><a class="btn btn--ghost" href="/map" data-nav>回到美食地图</a></div>
+          <div class="checkin-detail__center"><a class="btn btn--ghost" href="/map" data-nav>回到食遇</a></div>
         `;
       }
     }

@@ -1,4 +1,4 @@
-/* ---------- 美食地图一级模块：地图 / 广场共用容器 ---------- */
+/* ---------- 食遇一级模块：地图 / 广场共用容器 ---------- */
 .page--map-hub {
   padding: 0;
   margin-bottom: calc(-1 * (var(--nav-height) + var(--safe-bottom) + 34px));

@@ -36,7 +36,7 @@ const ROUTES = [
       return `/workshop?${query.toString()}`;
     } },
   { pattern: '/workshop', load: () => import('./pages/workshop.js'), tab: 'workshop', title: '美食工坊 · 食有灵' },
-  { pattern: '/map', load: () => import('./pages/map-hub.js'), tab: 'map', title: '美食地图 · 食有灵' },
+  { pattern: '/map', load: () => import('./pages/map-hub.js'), tab: 'map', title: '食遇 · 食有灵' },
   { pattern: '/checkins/new', load: () => import('./pages/checkin.js'), tab: 'map', title: '新建打卡 · 食有灵' },
   { pattern: '/checkins/:id/edit', load: () => import('./pages/checkin.js'), tab: 'map', title: '编辑打卡 · 食有灵' },
   { pattern: '/checkins/:id', load: () => import('./pages/checkin-detail.js'), tab: 'map', title: '美食打卡 · 食有灵' },
@@ -300,7 +300,7 @@ export function navigate(target, { replace = false, silent = false } = {}) {
     history.pushState({ ...(history.state || {}), fs: true }, '', full);
   }
   const tab = tabForPath(full);
-  // 帖子、打卡详情都不是底部「美食地图」的落点；否则从其他 tab 点地图会掉进详情。
+  // 帖子、打卡详情都不是底部「食遇」的落点；否则从其他 tab 点食遇会掉进详情。
   // 地图/广场共用 /map，内部视图切换不写 URL，因此只记录地图根地址。
   const isTabRoot = tab !== 'map' || full === '/map';
   if (tab && isTabRoot && !full.startsWith('/community/new') && !(tab === 'workshop' && full.startsWith('/chat'))) {
@@ -322,7 +322,7 @@ export function back(fallback = '/') {
 export function switchTab(tab) {
   if (!TABS[tab]) return;
   if (tab === 'map') {
-    // 底部「美食地图」是地图模式入口；广场通过页内胶囊切换。
+    // 底部「食遇」是地图模式入口；广场通过页内胶囊切换。
     // 意图用于离开地图页后从其他 tab 回来；事件用于当前页面的即时切换。
     requestMapHubView('map');
     window.dispatchEvent(new CustomEvent('foodsoul:map-tab'));

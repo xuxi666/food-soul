@@ -7,7 +7,7 @@ import { ensureAutoLocation } from './lib/map-auto-location.js';
 const NAV = [
   { tab: 'home', href: '/', label: '首页', icon: 'home' },
   { tab: 'workshop', href: '/workshop', label: '美食工坊', icon: 'sparkles' },
-  { tab: 'map', href: '/map', label: '美食地图', icon: 'globe' },
+  { tab: 'map', href: '/map', label: '食遇', icon: 'globe' },
   { tab: 'profile', href: '/profile', label: '我的', icon: 'user' }
 ];
 
@@ -163,7 +163,7 @@ function showFirstRunNote() {
         <div class="intro-sheet__mark">食</div>
         <p>APP 与网页共用同一套菜品、菜谱、广场和 AI 服务，但导航、画册阅读和交互是重新设计的移动端，不是网页套壳。</p>
         <ul class="intro-list">
-          <li><b>底部四栏</b><span>首页、美食工坊、美食地图、我的</span></li>
+          <li><b>底部四栏</b><span>首页、美食工坊、食遇、我的</span></li>
           <li><b>美食工坊</b><span>AI推荐、食材厨房、菜谱制作在同一个工作台里完成</span></li>
           <li><b>真实地图</b><span>省份、城市、菜系分布与打卡足迹，来自真实菜品数据</span></li>
           <li><b>数据同源</b><span>菜品与广场内容来自线上 API，不使用假数据</span></li>

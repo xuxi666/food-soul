@@ -1,6 +1,6 @@
 /**
  * 地图 / 广场属于同一个一级模块。这里只保存一次性的视图意图，
- * 用于兼容旧 /community 链接和底部「美食地图」入口，不复制页面状态。
+ * 用于兼容旧 /community 链接和底部「食遇」入口，不复制页面状态。
  */
 const INTENT_KEY = 'foodsoul.map.hub.intent.v1';
 const INTENT_MAX_AGE = 10_000;

@@ -89,7 +89,7 @@ function clampText(text, length = 120) {
 }
 
 export default {
-  title: '美食地图 · 食有灵',
+  title: '食遇 · 食有灵',
   tab: 'map',
 
   async mount(root, ctx) {
@@ -435,7 +435,7 @@ export default {
       panel.innerHTML = html`
         <div class="map-city-panel__head">
           <div>
-            <span class="map-city-panel__eyebrow">${city.provinceName || ''} · 美食地图</span>
+            <span class="map-city-panel__eyebrow">${city.provinceName || ''} · 食遇</span>
             <h2>${city.name}</h2>
             <p>${dishes.length} 道可定位菜品 · ${city.checkinCount || 0} 条公开打卡</p>
           </div>

@@ -106,7 +106,7 @@ export default {
           title: '我的美食足迹',
           sub: stats.total ? `从 ${formatTime(stats.firstAt)} 开始，走过 ${stats.cities} 座城市` : '还没有留下足迹',
           back: true,
-          actions: html`<a class="icon-button" href="/map" data-nav aria-label="打开美食地图">${icon('globe')}</a>`
+          actions: html`<a class="icon-button" href="/map" data-nav aria-label="打开食遇">${icon('globe')}</a>`
         })}
 
         <section class="footprint-stats">
@@ -153,8 +153,8 @@ export default {
           : emptyState({
               iconName: 'mapPin',
               title: filterActive ? '这个筛选下还没有记录' : '还没有打卡',
-              text: filterActive ? '换一个年份、城市或味型试试。' : '去美食地图找一道菜、选一座城市，留下第一条味觉足迹。',
-              action: html`<a class="btn btn--primary" href="/map" data-nav>去美食地图</a>`
+              text: filterActive ? '换一个年份、城市或味型试试。' : '去食遇找一道菜、选一座城市，留下第一条味觉足迹。',
+              action: html`<a class="btn btn--primary" href="/map" data-nav>去食遇</a>`
             })}
 
         <p class="footprint-foot">足迹服务会校验账号身份；私密打卡不会出现在公开地图和别人的视野里。删除打卡时可以单独选择是否删除关联广场帖子。</p>

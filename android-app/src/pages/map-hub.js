@@ -4,12 +4,12 @@ import { consumeMapHubView } from '../lib/map-hub-view.js';
 import { html, qs, qsa } from '../lib/ui.js';
 
 /**
- * 美食地图一级模块：地图与广场共用同一个路由节点、同一个页面容器。
+ * 食遇一级模块：地图与广场共用同一个路由节点、同一个页面容器。
  * 两个视图只在首次使用时挂载，之后用重叠布局 + inert 切换；地图始终保持
  * 实际尺寸，避免 display:none 触发 Leaflet 零尺寸重排，广场滚动位置也留在原 DOM。
  */
 export default {
-  title: '美食地图 · 食有灵',
+  title: '食遇 · 食有灵',
   tab: 'map',
 
   async mount(root, ctx) {
@@ -24,8 +24,8 @@ export default {
       <div class="map-hub">
         <header class="map-hub__head">
           <div class="map-hub__title">
-            <span class="map-hub__eyebrow">食有灵 · 中国味觉</span>
-            <h1>美食地图</h1>
+            <span class="map-hub__eyebrow">食有灵 · 探索与分享</span>
+            <h1>食遇</h1>
           </div>
           <div
             class="map-hub__switch"
@@ -108,7 +108,7 @@ export default {
         button.setAttribute('aria-selected', active ? 'true' : 'false');
         button.tabIndex = active ? 0 : -1;
       });
-      document.title = view === 'plaza' ? '广场 · 食有灵' : '美食地图 · 食有灵';
+      document.title = view === 'plaza' ? '食遇 · 广场 · 食有灵' : '食遇 · 食有灵';
     }
 
     function rememberPlazaScroll() {
