@@ -70,7 +70,7 @@ export default {
         <section class="card checkin-gate">
           <div class="checkin-gate__mark">${icon('mapPin')}</div>
           <h2>登录后留下味觉足迹</h2>
-          <p>打卡会记到你的账号，并可以选择同步到社区。未登录仍可浏览地图，但不会写入任何内容。</p>
+          <p>打卡会记到你的账号，并可以选择同步到广场。未登录仍可浏览地图，但不会写入任何内容。</p>
           <button class="btn btn--primary btn--wide" type="button" data-open-auth>登录 / 注册</button>
         </section>
       `;
@@ -307,7 +307,7 @@ export default {
               <span class="checkin-optional">最多 6 张</span>
             </div>
             <div class="checkin-photos" data-photos></div>
-            <p class="checkin-field-note">先压缩再上传；上传失败会保留失败状态，不会假装成功。同步到社区时只带前 3 张。</p>
+            <p class="checkin-field-note">先压缩再上传；上传失败会保留失败状态，不会假装成功。同步到广场时只带前 3 张。</p>
           </section>
 
           <section class="card checkin-section">
@@ -327,16 +327,16 @@ export default {
             </div>
             <label class="checkin-sync ${state.visibility === 'private' ? 'is-disabled' : ''}">
               <input type="checkbox" data-sync ${state.sync && state.visibility === 'public' ? 'checked' : ''} ${state.visibility === 'private' ? 'disabled' : ''} />
-              <span><strong>同步到社区</strong><small>生成一条「美食打卡」帖子。失败时先保留打卡，可在详情页重试。</small></span>
+              <span><strong>同步到广场</strong><small>生成一条「美食打卡」帖子。失败时先保留打卡，可在详情页重试。</small></span>
             </label>
             ${state.current?.postId
-              ? html`<p class="checkin-field-note checkin-field-note--warn">这条打卡已有一条社区帖子。改为私密时，系统会询问是否同时隐藏帖子。</p>`
+              ? html`<p class="checkin-field-note checkin-field-note--warn">这条打卡已有一条广场帖子。改为私密时，系统会询问是否同时隐藏帖子。</p>`
               : ''}
           </section>
 
           <div class="checkin-submit">
             <button class="btn btn--primary btn--wide" type="submit" data-submit-main>${isEdit ? '保存修改' : '发布美食打卡'}</button>
-            <p>${isEdit ? '保存后会同步更新已关联的社区帖子（如果存在）。' : '发布前不会上传任何内容；照片先上传，再写入打卡。'}</p>
+            <p>${isEdit ? '保存后会同步更新已关联的广场帖子（如果存在）。' : '发布前不会上传任何内容；照片先上传，再写入打卡。'}</p>
           </div>
         </form>
       `;
@@ -618,8 +618,8 @@ export default {
       let hidePost = false;
       if (isEdit && state.visibility === 'private' && state.current?.postId) {
         const approved = await openConfirm({
-          title: '同时隐藏社区帖子？',
-          message: '打卡改为私密后，已经同步到社区的帖子不应继续公开。确认后会把关联帖子隐藏；也可以取消，先保持公开。',
+          title: '同时隐藏广场帖子？',
+          message: '打卡改为私密后，已经同步到广场的帖子不应继续公开。确认后会把关联帖子隐藏；也可以取消，先保持公开。',
           confirmText: '隐藏帖子并保存'
         });
         if (!approved) return;
@@ -655,7 +655,7 @@ export default {
           : await api.map.createCheckin({ ...payload, clientId: state.clientId });
         const checkin = result.checkin;
         if (result.syncError) {
-          toast('打卡已保存，但社区同步失败；去详情页可以重试', 'warn', 5200);
+          toast('打卡已保存，但广场同步失败；去详情页可以重试', 'warn', 5200);
         } else if (result.postSyncError) {
           toast('打卡已保存，但关联帖子同步有异常；详情页可继续处理', 'warn', 4600);
         } else {

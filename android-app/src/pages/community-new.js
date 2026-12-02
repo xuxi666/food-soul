@@ -7,7 +7,7 @@ import { navigate } from '../router.js';
 
 export default {
   title: '发布 · 食有灵',
-  tab: 'community',
+  tab: 'map',
   mount(root, ctx) {
     const shared = ['kitchen', 'recipe'].includes(ctx.query.share) ? getRecipeShareDraft() : null;
     const sharedRecipe = shared?.recipe || null;
@@ -36,7 +36,7 @@ export default {
       root.innerHTML = html`
         ${pageHeader({ title: '发布', sub: '把这一顿写下来', back: true })}
         ${!user
-          ? html`<div class="state-block"><div class="state-block__icon">${icon('lock')}</div><h3>登录后才能发布</h3><p>社区内容与网页共用同一套账号，APP 不另建用户库。</p><button class="btn btn--primary btn--sm" type="button" data-login>去登录</button></div>`
+          ? html`<div class="state-block"><div class="state-block__icon">${icon('lock')}</div><h3>登录后才能发布</h3><p>广场内容与网页共用同一套账号，APP 不另建用户库。</p><button class="btn btn--primary btn--sm" type="button" data-login>去登录</button></div>`
           : html`
             <form class="compose" data-compose>
               <div class="compose__kind">
@@ -66,14 +66,14 @@ export default {
                 </label>
               </div>
               <div class="compose__foot">
-                <p>发布后内容会进入共用社区数据；作者身份由服务端会话决定，客户端无法伪造。</p>
+                <p>发布后内容会进入共用广场数据；作者身份由服务端会话决定，客户端无法伪造。</p>
                 <button class="btn btn--primary" type="submit" ${state.busy ? 'disabled' : ''}>${state.busy ? '发布中…' : '发布'}</button>
               </div>
             </form>
           `}
       `;
 
-      qs('[data-login]', root)?.addEventListener('click', () => openAuthSheet({ message: '登录后即可发布社区内容。' }));
+      qs('[data-login]', root)?.addEventListener('click', () => openAuthSheet({ message: '登录后即可发布广场内容。' }));
       root.querySelectorAll('[data-kind]').forEach((button) => {
         button.addEventListener('click', () => {
           state.kind = button.dataset.kind;

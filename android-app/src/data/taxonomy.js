@@ -1,7 +1,7 @@
 /**
  * APP 自有分类元数据。
  * 只放稳定的文化分类与展示标签，不复制网页画册、CSS、组件或页面逻辑。
- * 菜品、社区、AI、Epicure 数据全部来自真实 API。
+ * 菜品、广场、AI、Epicure 数据全部来自真实 API。
  */
 
 export const CUISINES = [
@@ -97,8 +97,7 @@ export const QUICK_STARTS = [
 export const POST_SORTS = [
   { id: 'recommended', label: '推荐' },
   { id: 'latest', label: '最新' },
-  { id: 'hot', label: '热门' },
-  { id: 'discussed', label: '讨论最多' }
+  { id: 'hot', label: '热门' }
 ];
 
 export const POST_KINDS = ['讨论', '菜谱分享', '提问', '角色话题'];

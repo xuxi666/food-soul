@@ -1,7 +1,7 @@
 import { CUISINES, KITCHEN_STYLES, TASTES } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
 import { getKitchenSelection, pushCreationHistory, setKitchenSelection, setRecipeShareDraft, toggleKitchenIngredient } from '../lib/store.js';
-import { debounce, html, icon, notice, openSheet, pageHeader, qs, skeletonCards, toast } from '../lib/ui.js';
+import { debounce, html, icon, notice, openSheet, qs, skeletonCards, toast } from '../lib/ui.js';
 import { mountNutrition, nutritionPayload } from '../components/nutrition.js';
 import { navigate } from '../router.js';
 import { kitchenRecipeContext } from '../lib/workshop-context.js';
@@ -83,7 +83,6 @@ export default {
             </div>
           `
         : html`
-            ${pageHeader({ title: 'AI厨房', sub: '从手边食材，反推一道菜', back: false, actions: html`<a class="icon-button" href="/recipe" data-nav aria-label="菜谱">${icon('book')}</a>` })}
             <section class="kitchen-hero">
               <span class="eyebrow">IMPROVISED KITCHEN</span>
               <h1>冰箱里有什么，<br /><em>就先从什么开始。</em></h1>
@@ -541,7 +540,7 @@ export default {
               <button class="btn btn--ghost btn--sm" type="button" data-modify-created>${icon('edit')} 修改要求</button>
               <button class="btn btn--ghost btn--sm" type="button" data-regenerate-created>${icon('refresh')} 重新生成</button>
               <button class="btn btn--ghost btn--sm" type="button" data-favorite-created>${icon('heart')} 收藏创作</button>
-              <button class="btn btn--ghost btn--sm" type="button" data-share-recipe>${icon('edit')} 分享到社区</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-share-recipe>${icon('edit')} 分享到广场</button>
               <button class="btn btn--ghost btn--sm" type="button" data-create-again>${icon('refresh')} 再想一道</button>
             </div>
           </footer>

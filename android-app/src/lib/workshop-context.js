@@ -148,7 +148,7 @@ export function recipeContextIngredients(context) {
   return (context.ingredients || []).join('、').slice(0, 200);
 }
 
-/** 转成社区发布页认识的菜谱草稿结构，保留原有分享接口。 */
+/** 转成广场发布页认识的菜谱草稿结构，保留原有分享接口。 */
 export function toCommunityRecipe(data) {
   const recipe = data?.recipe;
   if (!recipe) return null;

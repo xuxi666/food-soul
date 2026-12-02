@@ -118,12 +118,12 @@ export default {
 
           <div class="checkin-detail__links">
             ${postActive
-              ? html`<a class="btn btn--primary btn--wide" href="/community/${encodeURIComponent(c.postId)}" data-nav>${icon('users')} 在社区看这条打卡</a>`
+              ? html`<a class="btn btn--primary btn--wide" href="/community/${encodeURIComponent(c.postId)}" data-nav>${icon('users')} 在广场看这条打卡</a>`
               : c.postId && c.postDeleted
-                ? html`<div class="checkin-sync-state">${icon('info')} 关联的社区帖子已被删除；打卡本身仍保留。</div>`
-                : html`<div class="checkin-sync-state">${icon('info')} 这条打卡还没有同步到社区。</div>`}
+                ? html`<div class="checkin-sync-state">${icon('info')} 关联的广场帖子已被删除；打卡本身仍保留。</div>`
+                : html`<div class="checkin-sync-state">${icon('info')} 这条打卡还没有同步到广场。</div>`}
             ${isOwner && c.visibility === 'public' && !postActive
-              ? html`<button class="btn btn--ghost btn--wide" type="button" data-sync-post ${state.busy ? 'disabled' : ''}>${icon('refresh')} ${c.postDeleted ? '帖子已删除，不能自动重建' : '同步到社区'}</button>`
+              ? html`<button class="btn btn--ghost btn--wide" type="button" data-sync-post ${state.busy ? 'disabled' : ''}>${icon('refresh')} ${c.postDeleted ? '帖子已删除，不能自动重建' : '同步到广场'}</button>`
               : ''}
           </div>
 
@@ -168,7 +168,7 @@ export default {
       }
       try {
         const result = await api.map.syncCheckin(state.checkin.id);
-        toast('已同步到社区', 'success', 2200);
+        toast('已同步到广场', 'success', 2200);
         if (result.post?.id) ctx.navigate(`/community/${encodeURIComponent(result.post.id)}`);
         else await load();
       } catch (error) {
@@ -186,7 +186,7 @@ export default {
       const c = state.checkin;
       const ok = await openConfirm({
         title: '删除这条打卡？',
-        message: '删除后不会出现在你的美食足迹里。若已同步社区，下一步可以选择是否同时删除帖子。',
+        message: '删除后不会出现在你的美食足迹里。若已同步广场，下一步可以选择是否同时删除帖子。',
         confirmText: '继续删除',
         danger: true
       });
@@ -194,8 +194,8 @@ export default {
       let postAction = 'keep';
       if (c.postId) {
         const deletePost = await openConfirm({
-          title: '关联社区帖子怎么处理？',
-          message: '点「同时删除帖子」会把社区帖子一起删除；点「取消」则保留帖子，只删除打卡。',
+          title: '关联广场帖子怎么处理？',
+          message: '点「同时删除帖子」会把广场帖子一起删除；点「取消」则保留帖子，只删除打卡。',
           confirmText: '同时删除帖子',
           danger: true
         });

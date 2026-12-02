@@ -2,7 +2,7 @@ import { logout, openAuthSheet, refreshAuth } from '../components/auth.js';
 import { APP_NAME, APP_VERSION } from '../config.js';
 import { api } from '../lib/api.js';
 import { clearHistory, currentUser, isAdmin, listFavorites, listHistory, listPostFavorites } from '../lib/store.js';
-import { avatar, formatDate, html, icon, openConfirm, openSheet, pageHeader, qs, toast } from '../lib/ui.js';
+import { avatar, formatDate, html, icon, openConfirm, openSheet, qs, toast } from '../lib/ui.js';
 
 const AVATAR_INPUT_MAX = 12 * 1024 * 1024;
 
@@ -40,7 +40,7 @@ const MENU = [
   { href: '/profile/footprints', icon: 'globe', title: '我的美食足迹', sub: '地图足迹、打卡日记与隐私' },
   { href: '/profile/favorites', icon: 'heart', title: '我的收藏', sub: '菜品与帖子，换设备不同步' },
   { href: '/profile/history', icon: 'clock', title: '浏览历史', sub: '只保存在这台设备' },
-  { href: '/profile/content?view=posts', icon: 'edit', title: '我的帖子', sub: '当前账号发布的社区内容' },
+  { href: '/profile/content?view=posts', icon: 'edit', title: '我的帖子', sub: '当前账号发布的广场内容' },
   { href: '/profile/content?view=recipes', icon: 'book', title: '我的菜谱', sub: '从 AI厨房分享的原创菜谱' },
   { href: '/profile/content?view=interactions', icon: 'chat', title: '互动记录', sub: '本机点赞、收藏与评论动作' },
   { href: '/profile/ai', icon: 'sparkles', title: '我的模型', sub: '接入自己的 AI' },
@@ -52,6 +52,7 @@ export default {
   title: '我的 · 食有灵',
   tab: 'profile',
   async mount(root) {
+    root.classList.add('page--profile');
     let health = null;
 
     const paint = () => {
@@ -60,7 +61,6 @@ export default {
       const postFavorites = listPostFavorites();
       const history = listHistory();
       root.innerHTML = html`
-        ${pageHeader({ title: '我的', sub: '账号、本机数据与设置', back: false, actions: html`<a class="icon-button" href="/about" data-nav aria-label="关于">${icon('info')}</a>` })}
         <section class="profile-head">
           ${user
             ? html`
@@ -160,7 +160,7 @@ export default {
               </div>
               <label class="field"><span class="field__label">昵称 <span class="field__hint">1–20 字</span></span><input class="input" name="name" maxlength="20" value="${person.name || ''}" required data-profile-name /></label>
               <label class="field"><span class="field__label">邮箱 <span class="field__hint">账号唯一标识，暂不支持修改</span></span><input class="input" value="${person.email || ''}" disabled /></label>
-              <p class="profile-edit__note">${icon('info')} 头像保存在共用账号数据库，社区帖子与评论会同步展示；昵称与网页端共用。邮箱与密码仍由原账号体系统一管理。</p>
+              <p class="profile-edit__note">${icon('info')} 头像保存在共用账号数据库，广场帖子与评论会同步展示；昵称与网页端共用。邮箱与密码仍由原账号体系统一管理。</p>
               <div class="sheet-actions"><button class="btn btn--primary btn--wide" type="submit">保存资料</button></div>
             </form>
           `,

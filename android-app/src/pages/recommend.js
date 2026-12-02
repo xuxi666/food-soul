@@ -1,7 +1,7 @@
 import { BUDGETS, CUISINE_BY_ID, DIETS, DIFFICULTY_LABEL, MOODS, PEOPLE, QUICK_STARTS, SCENES, TASTES, TASTE_BY_ID, TIMES } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
 import { currentUser, listRecommendationHistory, pushRecommendationHistory } from '../lib/store.js';
-import { debounce, html, icon, image, openSheet, pageHeader, qs, toast } from '../lib/ui.js';
+import { debounce, html, icon, image, openSheet, qs, toast } from '../lib/ui.js';
 import { recommendationRecipeContext } from '../lib/workshop-context.js';
 
 const DIFFICULTIES = [
@@ -276,7 +276,6 @@ export default {
             </section>
           `
         : html`
-            ${pageHeader({ title: 'AI推荐', sub: '把这一顿想清楚', back: false, actions: html`<button class="icon-button" type="button" data-rec-history aria-label="推荐历史">${icon('clock')}</button><a class="icon-button" href="/chat" data-nav aria-label="对话">${icon('chat')}</a>` })}
             <section class="rec-hero">
               <span class="eyebrow">CULINARY INTELLIGENCE</span>
               <h1>说出你的条件，<br /><em>让味道自己靠近。</em></h1>

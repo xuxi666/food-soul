@@ -157,7 +157,7 @@ export default {
               action: html`<a class="btn btn--primary" href="/map" data-nav>去美食地图</a>`
             })}
 
-        <p class="footprint-foot">足迹服务会校验账号身份；私密打卡不会出现在公开地图和别人的视野里。删除打卡时可以单独选择是否删除关联社区帖子。</p>
+        <p class="footprint-foot">足迹服务会校验账号身份；私密打卡不会出现在公开地图和别人的视野里。删除打卡时可以单独选择是否删除关联广场帖子。</p>
       `;
       bind();
     }
@@ -181,7 +181,7 @@ export default {
               <p class="footprint-item__copy">${short(item.content)}</p>
               <div class="footprint-item__tags">
                 ${(item.tasteNames || []).slice(0, 3).map((name) => html`<span>${name}</span>`)}
-                ${item.postId ? html`<span class="${item.postDeleted ? 'is-muted' : ''}">${item.postDeleted ? '帖子已删除' : '已同步社区'}</span>` : ''}
+                ${item.postId ? html`<span class="${item.postDeleted ? 'is-muted' : ''}">${item.postDeleted ? '帖子已删除' : '已同步广场'}</span>` : ''}
               </div>
             </div>
           </a>
@@ -236,7 +236,7 @@ export default {
       if (target === 'private' && item.postId && !item.postDeleted) {
         const ok = await openConfirm({
           title: '改为私密并隐藏帖子？',
-          message: '这条打卡已同步到社区。改为私密后，关联帖子会一起隐藏，避免私人内容继续公开。确认继续吗？',
+          message: '这条打卡已同步到广场。改为私密后，关联帖子会一起隐藏，避免私人内容继续公开。确认继续吗？',
           confirmText: '隐藏帖子并改为私密'
         });
         if (!ok) return;
@@ -259,7 +259,7 @@ export default {
       if (!item) return;
       const ok = await openConfirm({
         title: '删除这条打卡？',
-        message: '删除后不会出现在你的美食足迹里。若已同步社区，下一步可以选择是否同时删除帖子。',
+        message: '删除后不会出现在你的美食足迹里。若已同步广场，下一步可以选择是否同时删除帖子。',
         confirmText: '继续删除',
         danger: true
       });
@@ -267,7 +267,7 @@ export default {
       let postAction = 'keep';
       if (item.postId) {
         const deletePost = await openConfirm({
-          title: '关联社区帖子怎么处理？',
+          title: '关联广场帖子怎么处理？',
           message: '点「同时删除帖子」会一起删除；点「取消」则只删除打卡、保留帖子。',
           confirmText: '同时删除帖子',
           danger: true

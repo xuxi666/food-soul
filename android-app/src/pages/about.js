@@ -19,7 +19,7 @@ export default {
         <div class="section-title"><div><h2>这是什么</h2><p>一个独立 APP，不是网页套壳</p></div></div>
         <div class="explain-list">
           <div><strong>独立前端</strong><p>APP 有自己的入口、路由、导航、样式、组件和构建目录；网页端的翻书、书签和桌面双页交互不被改动。</p></div>
-          <div><strong>共用后端</strong><p>账号、菜品、菜系、味型、社区、评论、AI、Epicure 与上传都调用同一套服务端接口；不建立第二份用户数据库。</p></div>
+          <div><strong>共用后端</strong><p>账号、菜品、菜系、味型、广场、评论、AI、Epicure 与上传都调用同一套服务端接口；不建立第二份用户数据库。</p></div>
           <div><strong>本机能力</strong><p>收藏、浏览历史和搜索记录保存在本机，界面明确标注未云同步。需要跨设备时应由后端补接口，而不是在客户端伪装。</p></div>
         </div>
       </section>

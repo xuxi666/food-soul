@@ -19,7 +19,6 @@ import {
   icon,
   image,
   notice,
-  pageHeader,
   qs,
   toast
 } from '../lib/ui.js';
@@ -196,7 +195,6 @@ export default {
             </div>
           `
         : html`
-            ${pageHeader({ title: '菜谱制作', sub: '从食材到步骤，讲清楚', back: true })}
             <section class="recipe-hero">
               <span class="eyebrow">RECIPE, EXPLAINED</span>
               <h1>把一道菜，<br /><em>拆成能照做的步骤。</em></h1>

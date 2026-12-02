@@ -479,17 +479,14 @@
   accent-color: var(--brand);
 }
 
-/* ---------------- 页面头部 ---------------- */
+/* ---------------- 页面控制行（无标题栏） ---------------- */
 .page-header {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 20;
-  margin: 0 -18px 16px;
-  padding: calc(10px + var(--safe-top)) 16px 10px;
-  background: rgba(247, 244, 237, 0.86);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border-bottom: 1px solid rgba(64, 48, 34, 0.06);
+  margin: 0 0 2px;
+  padding: calc(4px + var(--safe-top)) 0 2px;
+  background: transparent;
+  border: 0;
 }
 
 .page-header__top {
@@ -499,36 +496,11 @@
   min-height: 44px;
 }
 
-.page-header__titles {
-  flex: 1;
-  min-width: 0;
-}
-
-.page-header__titles h1 {
-  overflow: hidden;
-  color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 19px;
-  font-weight: 650;
-  letter-spacing: 0.03em;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.page-header__titles p {
-  margin-top: 2px;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 9.5px;
-  letter-spacing: 0.14em;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .page-header__actions {
   display: flex;
   align-items: center;
   gap: 6px;
+  margin-left: auto;
 }
 
 .page-header__actions .icon-button {
@@ -912,7 +884,7 @@ img.is-placeholder {
   bottom: 0;
   z-index: 70;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   width: min(100vw, 620px);
   height: calc(var(--nav-height) + var(--safe-bottom));
   padding: 6px 6px calc(6px + var(--safe-bottom));

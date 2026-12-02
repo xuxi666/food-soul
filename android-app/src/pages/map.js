@@ -2,7 +2,6 @@ import { api } from '../lib/api.js';
 import { currentUser } from '../lib/store.js';
 import {
   closeSheet,
-  emptyState,
   formatTime,
   html,
   icon,
@@ -97,20 +96,6 @@ export default {
     root.classList.add('page--map');
     root.innerHTML = html`
       <div class="map-page" data-map-page>
-        <header class="map-head">
-          <div class="map-head__brand">
-            <span class="map-head__eyebrow">FOOD SOUL · CHINESE FOOD EXPLORATION</span>
-            <div class="map-head__title-row">
-              <h1>美食地图</h1>
-              <span>食有灵</span>
-            </div>
-            <p>探索中国每一座城市的味道。</p>
-          </div>
-          <button class="map-search-trigger" type="button" data-map-search aria-label="搜索省份、城市、菜系、味型或菜品">
-            ${icon('search')}<span>搜索</span>
-          </button>
-        </header>
-
         <div class="map-toolbar" data-map-toolbar>
           <div class="map-mode" role="group" aria-label="地图分类">
             <button type="button" class="is-active" data-map-mode="cuisine">菜系</button>
@@ -148,7 +133,6 @@ export default {
         </div>
 
         <section class="map-city-panel" data-map-city-panel hidden></section>
-        <section class="map-search-panel" data-map-search-panel hidden></section>
         <div class="map-data-note" data-map-data-note></div>
       </div>
     `;
@@ -157,7 +141,6 @@ export default {
     const stage = qs('[data-map-stage]', root);
     const cardLayer = qs('[data-map-card-layer]', root);
     const panel = qs('[data-map-city-panel]', root);
-    const searchPanel = qs('[data-map-search-panel]', root);
     const chips = qs('[data-map-chips]', root);
     const legend = qs('[data-map-legend]', root);
     const levelBadge = qs('[data-map-level]', root);
@@ -173,7 +156,6 @@ export default {
       view: { zoom: 1, level: 'national' },
       checkins: [],
       sourceFilter: 'all',
-      searchOpen: false,
       nearbyBusy: false,
       cardFrame: 0,
       location: null,
@@ -182,6 +164,7 @@ export default {
       savedView: false,
       userInteracted: false,
       queryFocus: false,
+      focusCheckin: null,
       adminCities: null,
       user: currentUser(),
       query: ctx.query || {}
@@ -283,14 +266,6 @@ export default {
       applyAutoLocation(event?.detail);
     };
     window.addEventListener(AUTO_LOCATION_EVENT, onAutoLocation);
-
-    // 搜索输入用事件委托绑定一次，避免重绘 DOM 后监听器丢失。
-    searchPanel.addEventListener('input', (event) => {
-      if (!event.target.matches?.('[data-map-search-input]')) return;
-      const results = qs('[data-map-search-results]', searchPanel);
-      if (results) results.innerHTML = renderSearchResultsOnly(event.target.value);
-      bindSearchResults();
-    });
 
     function renderChips() {
       const list = categoryList(state.mode);
@@ -661,24 +636,30 @@ export default {
         await refreshCheckins();
         map.setSourceFilter(state.sourceFilter);
         if (focusCheckin) {
-          // 社区帖子 → 地图：优先定位到打卡保存的坐标；城市级打卡则定位到城市中心，
+          // 广场帖子 → 地图：优先定位到打卡保存的坐标；城市级打卡则定位到城市中心，
           // 并在详情里明确标注“大致位置”，不把城市中心伪装成门店地址。
-          map.focusPoint(focusCheckin.mapLng, focusCheckin.mapLat, focusCheckin.locationPrecision === 'exact' ? 13 : 10.5);
-          openCheckinPreview(
-            {
-              checkin: focusCheckin,
-              photo: focusCheckin.photos?.[0] || '',
-              photoIndex: 0,
-              key: `${focusCheckin.id}:0`
-            },
-            []
-          );
+          state.focusCheckin = focusCheckin;
+          focusQueryCheckin(focusCheckin);
         }
       } catch (error) {
         if (disposed) return;
         console.error('[map] load failed', error);
         renderMapError(error);
       }
+    }
+
+    function focusQueryCheckin(checkin) {
+      if (!map || !checkin) return;
+      map.focusPoint(checkin.mapLng, checkin.mapLat, checkin.locationPrecision === 'exact' ? 13 : 10.5);
+      openCheckinPreview(
+        {
+          checkin,
+          photo: checkin.photos?.[0] || '',
+          photoIndex: 0,
+          key: `${checkin.id}:0`
+        },
+        []
+      );
     }
 
     async function refreshCheckins() {
@@ -688,7 +669,7 @@ export default {
         state.checkins = publicData.items || [];
         renderCheckinPins();
       } catch {
-        /* 打卡图层失败不影响地图浏览；用户仍可搜索与查看菜品 */
+        /* 打卡图层失败不影响地图浏览与菜品查看 */
       }
     }
 
@@ -819,7 +800,7 @@ export default {
               <div class="sheet-actions">
                 <button class="btn btn--primary" type="button" data-checkin-detail="${checkin.id}">查看打卡详情</button>
                 ${postActive
-                  ? html`<button class="btn btn--ghost" type="button" data-checkin-post="${checkin.postId}">看社区帖子</button>`
+                  ? html`<button class="btn btn--ghost" type="button" data-checkin-post="${checkin.postId}">看广场帖子</button>`
                   : ''}
                 <button class="btn btn--ghost" type="button" data-sheet-close>继续看地图</button>
               </div>
@@ -1104,178 +1085,6 @@ export default {
       void sheet;
     }
 
-    function openSearch() {
-      state.searchOpen = true;
-      searchPanel.hidden = false;
-      renderSearch('');
-      qs('[data-map-search-input]', searchPanel)?.focus();
-      document.body.classList.add('map-search-open');
-    }
-
-    function closeSearch() {
-      state.searchOpen = false;
-      searchPanel.hidden = true;
-      searchPanel.innerHTML = '';
-      document.body.classList.remove('map-search-open');
-    }
-
-    function searchItems(query) {
-      const q = String(query || '').trim().toLowerCase();
-      const catalog = state.catalog;
-      if (!catalog) return [];
-      const groups = [];
-      const provinceItems = catalog.provinces
-        .filter((p) => !q || `${p.name}${p.shortName}`.toLowerCase().includes(q))
-        .slice(0, 8)
-        .map((p) => ({ type: 'province', id: p.id, title: p.shortName, sub: '省份', action: '定位省份' }));
-      const cityItems = catalog.cities
-        .filter((c) => !q || `${c.name}${c.provinceName}`.toLowerCase().includes(q))
-        .slice(0, 12)
-        .map((c) => ({
-          type: 'city',
-          id: c.id,
-          title: c.name,
-          sub: `${c.provinceName} · ${c.dishCount} 道菜`,
-          action: '查看城市'
-        }));
-      const cuisineItems = CUISINES.filter((c) => !q || c.name.toLowerCase().includes(q))
-        .slice(0, 8)
-        .map((c) => ({ type: 'cuisine', id: c.id, title: c.name, sub: '菜系分布', action: '看分布' }));
-      const tasteItems = TASTES.filter((t) => !q || t.name.toLowerCase().includes(q))
-        .slice(0, 8)
-        .map((t) => ({ type: 'taste', id: t.id, title: t.name, sub: '味型分布', action: '看分布' }));
-      const dishItems = catalog.dishes
-        .filter(
-          (d) =>
-            !q ||
-            `${d.name}${d.nameEn || ''}${d.cityName}${d.cuisineName}${(d.tasteNames || []).join('')}`
-              .toLowerCase()
-              .includes(q)
-        )
-        .slice(0, 16)
-        .map((d) => ({
-          type: 'dish',
-          id: d.id,
-          title: d.name,
-          sub: `${d.cityName || '未收录城市'} · ${d.cuisineName || ''}`,
-          image: d.image,
-          action: '菜品详情'
-        }));
-      const checkinItems = state.checkins
-        .filter((c) => !q || `${c.content}${c.dish?.name || ''}${c.cityName}`.toLowerCase().includes(q))
-        .slice(0, 8)
-        .map((c) => ({
-          type: 'checkin',
-          id: c.id,
-          title: c.dish?.name || `在${c.cityName}的打卡`,
-          sub: `${c.cityName} · ${formatTime(c.createdAt)}`,
-          action: '在地图查看'
-        }));
-      if (provinceItems.length) groups.push({ label: '省份', items: provinceItems });
-      if (cityItems.length) groups.push({ label: '城市', items: cityItems });
-      if (cuisineItems.length) groups.push({ label: '菜系', items: cuisineItems });
-      if (tasteItems.length) groups.push({ label: '味型', items: tasteItems });
-      if (dishItems.length) groups.push({ label: '菜品', items: dishItems });
-      if (checkinItems.length) groups.push({ label: '用户打卡', items: checkinItems });
-      return groups;
-    }
-
-    function renderSearch(query) {
-      const groups = searchItems(query);
-      searchPanel.innerHTML = html`
-        <div class="map-search-panel__top">
-          <button class="icon-button" type="button" data-map-search-close aria-label="关闭搜索">${icon('arrowLeft')}</button>
-          <label class="map-search-box">
-            ${icon('search')}
-            <input type="search" data-map-search-input placeholder="搜省份、城市、菜系、味型、菜品或用户打卡" value="${query}" autocomplete="off" enterkeyhint="search" />
-          </label>
-        </div>
-        <div class="map-search-quick">
-          <button type="button" data-map-nearby>${icon('mapPin')} 附近美食</button>
-          <button type="button" data-map-pick-city>${icon('globe')} 手动选城市</button>
-        </div>
-        <div class="map-search-results" data-map-search-results>
-          ${groups.length
-            ? groups.map(
-                (group) => html`
-                  <section class="map-search-group">
-                    <h3>${group.label}</h3>
-                    ${group.items.map(
-                      (item) => html`
-                        <button class="map-search-result" type="button" data-search-type="${item.type}" data-search-id="${item.id}">
-                          ${item.image ? image(item.image, item.title, { className: 'map-search-result__img' }) : html`<span class="map-search-result__icon">${icon(item.type === 'city' ? 'mapPin' : item.type === 'dish' ? 'flame' : 'compass')}</span>`}
-                          <span class="map-search-result__body"><strong>${item.title}</strong><small>${item.sub}</small></span>
-                          <span class="map-search-result__action">${item.action}</span>
-                        </button>
-                      `
-                    )}
-                  </section>
-                `
-              )
-            : emptyState({ iconName: 'search', title: '没有找到', text: '换个关键词，或直接在地图上点省份和城市。' })}
-        </div>
-      `;
-      qs('[data-map-search-close]', searchPanel)?.addEventListener('click', closeSearch);
-      qs('[data-map-nearby]', searchPanel)?.addEventListener('click', requestNearby);
-      qs('[data-map-pick-city]', searchPanel)?.addEventListener('click', openRegionPicker);
-      bindSearchResults();
-    }
-
-    function renderSearchResultsOnly(query) {
-      const groups = searchItems(query);
-      return groups.length
-        ? groups
-            .map(
-              (group) => html`
-                <section class="map-search-group">
-                  <h3>${group.label}</h3>
-                  ${group.items.map(
-                    (item) => html`
-                      <button class="map-search-result" type="button" data-search-type="${item.type}" data-search-id="${item.id}">
-                        ${item.image ? image(item.image, item.title, { className: 'map-search-result__img' }) : html`<span class="map-search-result__icon">${icon(item.type === 'city' ? 'mapPin' : item.type === 'dish' ? 'flame' : 'compass')}</span>`}
-                        <span class="map-search-result__body"><strong>${item.title}</strong><small>${item.sub}</small></span>
-                        <span class="map-search-result__action">${item.action}</span>
-                      </button>
-                    `
-                  )}
-                </section>
-              `
-            )
-            .join('')
-        : emptyState({ iconName: 'search', title: '没有找到', text: '换个关键词，或直接在地图上点省份和城市。' }).toString();
-    }
-
-    function bindSearchResults() {
-      qsa('[data-search-type]', searchPanel).forEach((button) => {
-        button.addEventListener('click', () => {
-          const type = button.dataset.searchType;
-          const id = button.dataset.searchId;
-          closeSearch();
-          if (type === 'province') {
-            map?.focusProvince(id);
-            toast('已定位到省份', 'info', 1600);
-          } else if (type === 'city') {
-            selectCity(id);
-          } else if (type === 'cuisine' || type === 'taste') {
-            setMode(type);
-            state.activeId = id;
-            map?.setMode(state.mode, state.activeId);
-            renderChips();
-            renderLegend();
-            toast(`正在看${categoryName(state.mode, id)}分布`, 'info', 1800);
-          } else if (type === 'dish') {
-            ctx.navigate(`/dishes/${encodeURIComponent(id)}`);
-          } else if (type === 'checkin') {
-            const checkin = state.checkins.find((item) => item.id === id);
-            if (!checkin) return;
-            setSourceFilter('checkin');
-            map?.focusPoint(checkin.mapLng, checkin.mapLat, checkin.locationPrecision === 'exact' ? 13 : 10.5);
-            openCheckinPreview({ checkin, photo: checkin.photos?.[0] || '', photoIndex: 0, key: `${checkin.id}:0` }, []);
-          }
-        });
-      });
-    }
-
     async function requestNearby() {
       if (state.nearbyBusy) return;
       const approved = await openConfirm({
@@ -1286,8 +1095,6 @@ export default {
       });
       if (!approved) return;
       state.nearbyBusy = true;
-      const button = qs('[data-map-nearby]', searchPanel);
-      if (button) button.disabled = true;
       let pos = null;
       try {
         pos = await getCurrentPosition();
@@ -1320,7 +1127,6 @@ export default {
           address.city ? `${address.city}${address.district ? ` · ${address.district}` : ''}` : '当前位置'
         );
         map?.focusUser(pos.latitude, pos.longitude, 13);
-        closeSearch();
         const city = findCatalogCity(state.catalog?.cities || [], address);
         if (city && city.dishCount > 0) {
           await selectCity(city.id, { focus: false, open: true });
@@ -1356,7 +1162,6 @@ export default {
         void openRegionPicker();
       } finally {
         state.nearbyBusy = false;
-        if (button) button.disabled = false;
       }
     }
 
@@ -1401,7 +1206,6 @@ export default {
       void sheet;
     }
 
-    qs('[data-map-search]', root)?.addEventListener('click', openSearch);
     qsa('[data-map-mode]', root).forEach((button) => {
       button.addEventListener('click', () => setMode(button.dataset.mapMode));
     });
@@ -1425,11 +1229,16 @@ export default {
     await loadAll();
 
     return {
-      onShow() {
+      onShow({ reopenQuery = false } = {}) {
         map?.resize();
         state.user = currentUser();
         if (!state.savedView && !state.autoApplied) consumeAutoLocation();
         void refreshCheckins();
+        // 从帖子/打卡详情返回同一个 /map?checkin= 时，路由会复用缓存的页面；
+        // 此时只刷新地图不会重新打开预览，所以按需补一次定位与详情。
+        if (reopenQuery && state.focusCheckin && !document.body.classList.contains('sheet-open')) {
+          focusQueryCheckin(state.focusCheckin);
+        }
       },
       onLeave() {
         persistView();

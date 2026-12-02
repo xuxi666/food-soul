@@ -1,16 +1,19 @@
 import { openAuthSheet } from '../components/auth.js';
-import { communityPostCard, likeButtonContent, openPostGallery } from '../components/community-post.js';
+import { communityPostCard, likeButtonContent, openPostGallery, postTags } from '../components/community-post.js';
 import { POST_SORTS } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
 import { navigate } from '../router.js';
 import { currentUser, isPostFavorite, recordInteraction } from '../lib/store.js';
-import { html, icon, pageHeader, qs, skeletonCards, toast } from '../lib/ui.js';
+import { html, icon, qs, skeletonCards, toast } from '../lib/ui.js';
 
 const PAGE_SIZE = 8;
+const SEARCH_PAGE_SIZE = 12;
+const SEARCH_MAX_PAGES = 50;
+const SEARCH_CACHE_MS = 30_000;
 
 export default {
-  title: '食客社区 · 食有灵',
-  tab: 'community',
+  title: '广场 · 食有灵',
+  tab: 'map',
   async mount(root, ctx) {
     const sort = POST_SORTS.some((item) => item.id === ctx.query.sort) ? ctx.query.sort : 'recommended';
     const state = {
@@ -24,9 +27,20 @@ export default {
       loaded: false,
       error: '',
       moreError: '',
-      userId: currentUser()?.id || ''
+      userId: currentUser()?.id || '',
+      searchActive: false,
+      searchQuery: '',
+      searchPosts: [],
+      searchResults: [],
+      searchDishNames: new Map(),
+      searchLoading: false,
+      searchLoaded: false,
+      searchLoadedAt: 0,
+      searchError: ''
     };
     let seq = 0;
+    let searchSeq = 0;
+    let searchTimer = 0;
     let observer = null;
 
     function sortRecommended(items) {
@@ -38,13 +52,24 @@ export default {
 
     root.classList.add('community-page');
     root.innerHTML = html`
-      ${pageHeader({ title: '食客社区', sub: '真实账号的生活记录', back: false })}
-      <div class="community-toolbar" aria-label="社区排序">
-        <div class="segmented segmented--sm community-sort">
+      <div class="community-toolbar" aria-label="广场分类">
+        <div class="segmented segmented--sm community-sort" role="group" aria-label="广场分类">
           ${POST_SORTS.map((item) => html`<button class="segmented__btn ${state.sort === item.id ? 'is-on' : ''}" type="button" data-sort="${item.id}">${item.label}</button>`)}
         </div>
-        <span class="community-toolbar__meta" data-community-meta></span>
+        <button class="icon-button community-search-trigger" type="button" data-community-search aria-label="搜索广场" aria-expanded="false">
+          ${icon('search')}
+        </button>
       </div>
+      <section class="community-search" data-community-search-panel aria-label="广场搜索" hidden>
+        <form class="community-search__form" data-community-search-form role="search">
+          <span class="community-search__icon" aria-hidden="true">${icon('search')}</span>
+          <input class="community-search__input" type="search" inputmode="search" enterkeyhint="search"
+            placeholder="搜索帖子、用户、菜品或标签" autocomplete="off" data-community-search-input />
+          <button class="community-search__clear" type="button" data-community-search-clear aria-label="清除关键词" hidden>${icon('close')}</button>
+          <button class="community-search__cancel" type="button" data-community-search-cancel>取消</button>
+        </form>
+        <p class="community-search__status" data-community-search-status role="status" aria-live="polite"></p>
+      </section>
       <div class="community-feed community-feed--stream" data-community-feed>${skeletonCards(4)}</div>
       <div class="community-sentinel" data-community-sentinel aria-hidden="true"></div>
       <div class="community-stream__status" data-community-more role="status" aria-live="polite"></div>
@@ -56,6 +81,13 @@ export default {
     const feed = qs('[data-community-feed]', root);
     const more = qs('[data-community-more]', root);
     const sentinel = qs('[data-community-sentinel]', root);
+    const searchTrigger = qs('[data-community-search]', root);
+    const searchPanel = qs('[data-community-search-panel]', root);
+    const searchForm = qs('[data-community-search-form]', root);
+    const searchInput = qs('[data-community-search-input]', root);
+    const searchClear = qs('[data-community-search-clear]', root);
+    const searchCancel = qs('[data-community-search-cancel]', root);
+    const searchStatus = qs('[data-community-search-status]', root);
     let fitTimer = 0;
 
     /**
@@ -78,6 +110,227 @@ export default {
     function scheduleFit() {
       clearTimeout(fitTimer);
       fitTimer = setTimeout(() => fitCardTags(feed), 120);
+    }
+
+    function normalizeSearchValue(value) {
+      return String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    }
+
+    /**
+     * 公开帖子列表没有搜索参数，先在客户端按真实字段过滤。
+     * 搜索范围：正文/标题、作者昵称、关联菜品名称、帖子标签。
+     */
+    function searchHaystack(post) {
+      const dishName = state.searchDishNames.get(post.dishId)
+        || post.dishName
+        || post.recipe?.dish_name
+        || post.recipe?.title
+        || '';
+      return normalizeSearchValue([
+        post.title,
+        post.content,
+        post.author?.name,
+        post.author?.nickname,
+        dishName,
+        ...postTags(post)
+      ].filter(Boolean).join(' '));
+    }
+
+    /** 分页读取全部真实帖子；现有公开接口没有关键词查询，不能伪造搜索结果。 */
+    async function fetchAllSearchPosts(my) {
+      const all = [];
+      const seen = new Set();
+      for (let page = 1; page <= SEARCH_MAX_PAGES; page += 1) {
+        const res = await api.posts.list({ sort: 'latest', page, pageSize: SEARCH_PAGE_SIZE });
+        if (my !== searchSeq) return null;
+        const incoming = Array.isArray(res.items) ? res.items : [];
+        for (const post of incoming) {
+          if (!post?.id || seen.has(post.id)) continue;
+          seen.add(post.id);
+          all.push(post);
+        }
+        const hasMore = typeof res.hasMore === 'boolean' ? res.hasMore : incoming.length >= SEARCH_PAGE_SIZE;
+        if (!hasMore || !incoming.length) break;
+      }
+      return all;
+    }
+
+    /** 菜品目录只用于把 dishId 解析成可搜索的菜名；失败不阻断其他字段。 */
+    async function loadDishNames() {
+      const names = new Map();
+      try {
+        let offset = 0;
+        for (let page = 0; page < 10; page += 1) {
+          const res = await api.dishes({ offset, limit: 120 });
+          const items = Array.isArray(res.items) ? res.items : [];
+          for (const dish of items) {
+            if (dish?.id && dish?.name) names.set(dish.id, dish.name);
+          }
+          if (!res.hasMore || !items.length) break;
+          offset = Number(res.nextOffset) || offset + items.length;
+        }
+      } catch {
+        // 菜品目录不可用时，正文、昵称和标签搜索仍然可用。
+      }
+      return names;
+    }
+
+    async function loadSearchData(force = false) {
+      if (!state.searchActive) return;
+      if (!force && state.searchLoaded && Date.now() - state.searchLoadedAt < SEARCH_CACHE_MS) {
+        runSearch();
+        return;
+      }
+      const my = ++searchSeq;
+      state.searchLoading = true;
+      state.searchLoaded = false;
+      state.searchError = '';
+      state.searchPosts = [];
+      state.searchResults = [];
+      paintSearchResults();
+      try {
+        const [posts, dishNames] = await Promise.all([
+          fetchAllSearchPosts(my),
+          loadDishNames()
+        ]);
+        if (my !== searchSeq || !state.searchActive || !posts) return;
+        state.searchPosts = posts;
+        state.searchDishNames = dishNames;
+        state.searchLoading = false;
+        state.searchLoaded = true;
+        state.searchLoadedAt = Date.now();
+        runSearch();
+      } catch (error) {
+        if (my !== searchSeq || !state.searchActive) return;
+        state.searchLoading = false;
+        state.searchError = error.message || '广场搜索暂时不可用';
+        paintSearchResults();
+      }
+    }
+
+    function runSearch() {
+      if (!state.searchActive) return;
+      if (!state.searchLoaded) {
+        paintSearchResults();
+        return;
+      }
+      const query = normalizeSearchValue(state.searchQuery);
+      if (!query) {
+        state.searchResults = [];
+        paintSearchResults();
+        return;
+      }
+      const tokens = query.split(' ').map((token) => token.replace(/^#/, '')).filter(Boolean);
+      state.searchResults = state.searchPosts.filter((post) => {
+        const haystack = searchHaystack(post);
+        return tokens.every((token) => haystack.includes(token));
+      });
+      paintSearchResults();
+    }
+
+    function paintSearchResults() {
+      if (!state.searchActive) return;
+      feed.classList.add('community-feed--search');
+      const query = state.searchQuery.trim();
+
+      if (state.searchLoading) {
+        feed.innerHTML = skeletonCards(3).toString();
+        searchStatus.textContent = '正在加载广场帖子…';
+        return;
+      }
+
+      if (state.searchError) {
+        feed.innerHTML = html`<div class="state-block state-block--error">
+          <div class="state-block__icon">${icon('alert')}</div>
+          <h3>搜索没有完成</h3>
+          <p>${state.searchError}</p>
+          <button class="btn btn--ghost btn--sm" type="button" data-search-retry>再试一次</button>
+        </div>`.toString();
+        feed.querySelector('[data-search-retry]')?.addEventListener('click', () => loadSearchData(true));
+        searchStatus.textContent = '广场搜索暂时不可用';
+        return;
+      }
+
+      if (!state.searchLoaded) {
+        feed.innerHTML = skeletonCards(3).toString();
+        searchStatus.textContent = '正在准备搜索…';
+        return;
+      }
+
+      if (!query) {
+        feed.innerHTML = html`<div class="state-block community-search__intro">
+          <div class="state-block__icon">${icon('search')}</div>
+          <h3>搜一搜广场</h3>
+          <p>可以搜索帖子正文、用户昵称、关联菜品或帖子标签。</p>
+        </div>`.toString();
+        searchStatus.textContent = '输入关键词开始搜索';
+        return;
+      }
+
+      if (!state.searchResults.length) {
+        feed.innerHTML = html`<div class="state-block">
+          <div class="state-block__icon">${icon('search')}</div>
+          <h3>没有找到相关帖子</h3>
+          <p>换个关键词试试，或清空后看看广场。</p>
+          <button class="btn btn--ghost btn--sm" type="button" data-search-reset>清空关键词</button>
+        </div>`.toString();
+        feed.querySelector('[data-search-reset]')?.addEventListener('click', () => {
+          searchInput.value = '';
+          state.searchQuery = '';
+          searchClear.hidden = true;
+          searchInput.focus();
+          runSearch();
+        });
+        searchStatus.textContent = '没有匹配结果';
+        return;
+      }
+
+      feed.innerHTML = html`${state.searchResults.map((post) => communityPostCard(post, {
+        currentUserId: currentUser()?.id || ''
+      }))}`.toString();
+      fitCardTags(feed);
+      requestAnimationFrame(() => fitCardTags(feed));
+      searchStatus.textContent = `找到 ${state.searchResults.length} 条相关帖子`;
+    }
+
+    function openSearch() {
+      if (state.searchActive) {
+        searchInput.focus();
+        return;
+      }
+      state.searchActive = true;
+      state.searchQuery = '';
+      searchInput.value = '';
+      searchClear.hidden = true;
+      searchStatus.textContent = '';
+      searchPanel.hidden = false;
+      searchTrigger.classList.add('is-active');
+      searchTrigger.setAttribute('aria-expanded', 'true');
+      sentinel.hidden = true;
+      more.innerHTML = '';
+      if (state.searchLoaded && Date.now() - state.searchLoadedAt < SEARCH_CACHE_MS) {
+        paintSearchResults();
+      } else {
+        loadSearchData();
+      }
+      requestAnimationFrame(() => searchInput.focus());
+    }
+
+    function closeSearch() {
+      if (!state.searchActive) return;
+      state.searchActive = false;
+      searchSeq += 1;
+      state.searchLoading = false;
+      state.searchQuery = '';
+      searchInput.value = '';
+      searchClear.hidden = true;
+      searchStatus.textContent = '';
+      searchPanel.hidden = true;
+      searchTrigger.classList.remove('is-active');
+      searchTrigger.setAttribute('aria-expanded', 'false');
+      sentinel.hidden = false;
+      feed.classList.remove('community-feed--search');
+      paintFeed();
     }
 
     function syncCardFavorites() {
@@ -136,10 +389,11 @@ export default {
       });
     }
 
-    /** 详情页点赞成功后广播，保证返回社区时卡片状态同步。 */
+    /** 详情页点赞成功后广播，保证返回广场时卡片状态同步。 */
     function onExternalLike(event) {
       const detail = event.detail || {};
-      const post = state.items.find((item) => item.id === detail.id);
+      const post = state.items.find((item) => item.id === detail.id)
+        || state.searchResults.find((item) => item.id === detail.id);
       if (!post || post._likePending) return;
       const liked = Boolean(detail.liked);
       const likes = Number.isFinite(Number(detail.likes)) ? Math.max(0, Number(detail.likes)) : Number(post.likes) || 0;
@@ -149,7 +403,7 @@ export default {
     window.addEventListener('foodsoul:post-like', onExternalLike);
 
     function paintFeed() {
-      qs('[data-community-meta]', root).textContent = state.total ? `${state.total} 条记录` : '';
+      if (state.searchActive) return;
 
       if (!state.loaded && state.loading) {
         feed.innerHTML = skeletonCards(4).toString();
@@ -160,7 +414,7 @@ export default {
       if (state.error && !state.items.length) {
         feed.innerHTML = html`<div class="state-block state-block--error">
           <div class="state-block__icon">${icon('alert')}</div>
-          <h3>社区没有加载出来</h3>
+          <h3>广场没有加载出来</h3>
           <p>${state.error}</p>
           <button class="btn btn--ghost btn--sm" type="button" data-retry>再试一次</button>
         </div>`.toString();
@@ -187,6 +441,7 @@ export default {
     }
 
     function paintStatus() {
+      if (state.searchActive) return;
       if (state.loadingMore) {
         more.innerHTML = html`<div class="community-stream__loading"><span class="community-stream__spinner" aria-hidden="true"></span>正在加载更多…</div>`.toString();
       } else if (state.moreError) {
@@ -206,14 +461,16 @@ export default {
     }
 
     function scheduleAutoLoad() {
+      if (state.searchActive) return;
       requestAnimationFrame(() => {
-        if (!state.hasMore || state.loading || state.loadingMore) return;
+        if (state.searchActive || !state.hasMore || state.loading || state.loadingMore) return;
         if (!sentinel?.isConnected) return;
         if (sentinel.getBoundingClientRect().top < window.innerHeight + 360) load(false);
       });
     }
 
     async function load(reset = true) {
+      if (state.searchActive) return;
       if (!reset && (state.loading || state.loadingMore || !state.hasMore || state.error || state.moreError)) return;
       const my = ++seq;
 
@@ -259,7 +516,7 @@ export default {
         state.page += 1;
       } catch (error) {
         if (my !== seq) return;
-        if (reset) state.error = error.message || '社区加载失败';
+        if (reset) state.error = error.message || '广场加载失败';
         else state.moreError = error.message || '加载更多失败';
       } finally {
         if (my === seq) {
@@ -275,7 +532,10 @@ export default {
     feed.addEventListener('click', async (event) => {
       const card = event.target.closest('[data-community-card]');
       if (!card) return;
-      const post = state.items.find((item) => item.id === card.dataset.postId);
+      const post = (state.searchActive ? state.searchResults : state.items)
+        .find((item) => item.id === card.dataset.postId)
+        || state.items.find((item) => item.id === card.dataset.postId)
+        || state.searchResults.find((item) => item.id === card.dataset.postId);
       if (!post) return;
 
       const imageButton = event.target.closest('[data-post-image-index]');
@@ -340,8 +600,48 @@ export default {
       navigate(card.dataset.cardHref);
     });
 
+    searchTrigger.addEventListener('click', () => {
+      if (state.searchActive) closeSearch();
+      else openSearch();
+    });
+
+    searchCancel.addEventListener('click', () => {
+      closeSearch();
+      searchTrigger.focus({ preventScroll: true });
+    });
+
+    searchForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      clearTimeout(searchTimer);
+      state.searchQuery = searchInput.value.trim();
+      if (!state.searchLoaded && !state.searchLoading) loadSearchData();
+      else runSearch();
+      searchInput.blur();
+    });
+
+    searchInput.addEventListener('input', () => {
+      searchClear.hidden = !searchInput.value;
+      state.searchQuery = searchInput.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        if (!state.searchActive) return;
+        if (!state.searchLoaded && !state.searchLoading) loadSearchData();
+        else runSearch();
+      }, 180);
+    });
+
+    searchClear.addEventListener('click', () => {
+      clearTimeout(searchTimer);
+      searchInput.value = '';
+      state.searchQuery = '';
+      searchClear.hidden = true;
+      searchInput.focus();
+      runSearch();
+    });
+
     root.querySelectorAll('[data-sort]').forEach((button) => {
       button.addEventListener('click', () => {
+        if (state.searchActive) closeSearch();
         if (state.sort === button.dataset.sort) return;
         state.sort = button.dataset.sort;
         root.querySelectorAll('[data-sort]').forEach((item) => item.classList.toggle('is-on', item === button));
@@ -352,7 +652,7 @@ export default {
     if ('IntersectionObserver' in window) {
       observer = new IntersectionObserver(
         (entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) load(false);
+          if (!state.searchActive && entries.some((entry) => entry.isIntersecting)) load(false);
         },
         { rootMargin: '360px 0px' }
       );
@@ -368,6 +668,7 @@ export default {
         if (userId !== state.userId) {
           // 换账号后必须重新拉取，卡片上的 likedBy 不能沿用上一个账号。
           state.userId = userId;
+          if (state.searchActive) closeSearch();
           load(true);
           return;
         }

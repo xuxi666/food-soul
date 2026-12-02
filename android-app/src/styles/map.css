@@ -47,88 +47,13 @@
   }
 }
 
-.map-head {
-  position: relative;
-  z-index: 3;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: calc(12px + var(--safe-top)) 16px 8px;
-}
-
-.map-head__brand {
-  flex: 1;
-  min-width: 0;
-}
-
-.map-head__eyebrow {
-  display: block;
-  overflow: hidden;
-  color: var(--map-gold);
-  font-size: 8px;
-  font-weight: 650;
-  letter-spacing: 0.18em;
-  line-height: 1.4;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.map-head__title-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.map-head__title-row h1 {
-  margin: 2px 0 0;
-  color: var(--map-ink);
-  font-family: var(--font-display);
-  font-size: 26px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  line-height: 1.22;
-}
-
-.map-head__title-row span {
-  color: var(--map-brand);
-  font-family: var(--font-display);
-  font-size: 11px;
-  letter-spacing: 0.18em;
-}
-
-.map-head p {
-  margin: 4px 0 0;
-  color: var(--map-muted);
-  font-size: 11.5px;
-  letter-spacing: 0.02em;
-}
-
-.map-search-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 38px;
-  padding: 0 11px;
-  color: var(--map-ink);
-  background: rgba(255, 254, 250, 0.86);
-  border: 1px solid rgba(48, 39, 31, 0.1);
-  border-radius: 999px;
-  box-shadow: 0 4px 14px rgba(64, 48, 34, 0.06);
-  font-size: 11px;
-}
-
-.map-search-trigger .icon {
-  width: 16px;
-  height: 16px;
-}
-
 .map-toolbar {
   position: relative;
   z-index: 3;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 0 8px 16px;
+  padding: calc(10px + var(--safe-top)) 0 8px 16px;
 }
 
 .map-mode {
@@ -943,177 +868,6 @@
   color: var(--map-brand);
   font-family: var(--font-display);
   font-size: 11px;
-}
-
-/* ---------------- 搜索 ---------------- */
-.map-search-panel {
-  position: absolute;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
-  padding: calc(10px + var(--safe-top)) 14px 10px;
-  background: #f7f4ed;
-  animation: map-search-in 0.2s ease both;
-}
-
-.map-search-panel[hidden] {
-  display: none;
-}
-
-@keyframes map-search-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.map-search-panel__top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.map-search-box {
-  display: flex;
-  min-height: 42px;
-  flex: 1;
-  align-items: center;
-  gap: 7px;
-  padding: 0 12px;
-  background: #fffefa;
-  border: 1px solid #e9e2d7;
-  border-radius: 12px;
-}
-
-.map-search-box .icon {
-  width: 17px;
-  height: 17px;
-  flex: none;
-  color: var(--map-muted);
-}
-
-.map-search-box input {
-  width: 100%;
-  min-width: 0;
-  color: var(--map-ink);
-  background: transparent;
-  border: 0;
-  outline: 0;
-  font-size: 13px;
-}
-
-.map-search-box input::placeholder {
-  color: var(--map-faint);
-}
-
-.map-search-quick {
-  display: flex;
-  gap: 8px;
-  padding: 10px 0 4px;
-}
-
-.map-search-quick button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 31px;
-  padding: 0 11px;
-  color: var(--map-brand);
-  background: rgba(255, 254, 250, 0.86);
-  border: 1px solid rgba(185, 65, 50, 0.18);
-  border-radius: 999px;
-  font-size: 10.5px;
-}
-
-.map-search-quick .icon {
-  width: 14px;
-  height: 14px;
-}
-
-.map-search-results {
-  flex: 1;
-  overflow: auto;
-  padding-bottom: 12px;
-  overscroll-behavior: contain;
-}
-
-.map-search-group h3 {
-  margin: 12px 0 5px;
-  color: var(--map-gold);
-  font-size: 9px;
-  font-weight: 650;
-  letter-spacing: 0.14em;
-}
-
-.map-search-result {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 9px;
-  min-height: 51px;
-  padding: 6px 3px;
-  text-align: left;
-  border-bottom: 1px solid #eee7da;
-}
-
-.map-search-result__img {
-  width: 41px;
-  height: 41px;
-  flex: none;
-  object-fit: cover;
-  border-radius: 9px;
-  background: #f0ebe1;
-}
-
-.map-search-result__icon {
-  display: grid;
-  width: 35px;
-  height: 35px;
-  flex: none;
-  place-items: center;
-  color: var(--map-brand);
-  background: #f0ebe1;
-  border-radius: 9px;
-}
-
-.map-search-result__icon .icon {
-  width: 16px;
-  height: 16px;
-}
-
-.map-search-result__body {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.map-search-result__body strong {
-  overflow: hidden;
-  color: var(--map-ink);
-  font-family: var(--font-display);
-  font-size: 13px;
-  font-weight: 650;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.map-search-result__body small {
-  overflow: hidden;
-  color: var(--map-muted);
-  font-size: 9.5px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.map-search-result__action {
-  flex: none;
-  color: var(--map-faint);
-  font-size: 8.5px;
-}
-
-.map-search-result:active {
-  background: rgba(240, 235, 225, 0.7);
 }
 
 /* ---------------- 打卡编辑器 ---------------- */
@@ -2413,10 +2167,6 @@
   line-height: 1.65;
 }
 
-body.map-search-open {
-  overflow: hidden;
-}
-
 /* ---------------- 横屏 ---------------- */
 @media (orientation: landscape) and (max-height: 620px) {
   .page--map {
@@ -2424,32 +2174,9 @@ body.map-search-open {
     height: calc(100dvh - var(--nav-height) - var(--safe-bottom));
   }
 
-  .map-head {
-    position: absolute;
-    top: 0;
-    left: 0;
-    z-index: 25;
-    width: 245px;
-    padding: calc(8px + var(--safe-top)) 12px 6px;
-    background: linear-gradient(180deg, rgba(247, 244, 237, 0.96), rgba(247, 244, 237, 0.72));
-    border-radius: 0 0 14px 0;
-  }
-
-  .map-head__title-row h1 {
-    font-size: 21px;
-  }
-
-  .map-head p {
-    font-size: 10px;
-  }
-
-  .map-search-trigger span {
-    display: none;
-  }
-
   .map-toolbar {
     position: absolute;
-    top: calc(86px + var(--safe-top));
+    top: calc(43px + var(--safe-top));
     left: 8px;
     z-index: 25;
     width: 226px;
@@ -2495,9 +2222,6 @@ body.map-search-open {
     bottom: 10px;
   }
 
-  .map-search-panel {
-    padding: calc(8px + var(--safe-top)) 16px 8px;
-  }
 }
 /* ------------------------------------------------------------------ */
 /* Leaflet 原生地图层（APP 专用）                                      */

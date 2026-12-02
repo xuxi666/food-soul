@@ -1,6 +1,6 @@
 /**
  * APP 自有 UI 基础件。没有复用网页 DOM/CSS/组件。
- * 所有服务端/用户文本默认转义，避免把社区内容当 HTML 执行。
+ * 所有服务端/用户文本默认转义，避免把广场内容当 HTML 执行。
  */
 import { CapacitorHttp } from '@capacitor/core';
 import { IS_NATIVE, mediaUrl } from '../config.js';
@@ -315,18 +315,20 @@ export function image(src, alt, opts = {}) {
 /* ------------------------------------------------------------------ *
  * 基础组件
  * ------------------------------------------------------------------ */
-export function pageHeader({ title, sub = '', back = true, actions = '', className = '' }) {
+/**
+ * 页面控制行：只保留返回与页面级操作，不显示统一标题/Logo。
+ * 没有返回也没有操作时不占用纵向空间。
+ */
+export function pageHeader({ back = true, actions = '', className = '' } = {}) {
+  const actionContent = actions instanceof Html ? actions : raw(String(actions || ''));
+  if (!back && !actionContent.value.trim()) return html``;
   return html`
     <header class="page-header ${className}">
       <div class="page-header__top">
         ${back
           ? html`<button class="icon-button" type="button" data-back aria-label="返回">${icon('arrowLeft')}</button>`
-          : html`<div class="brand-mark brand-mark--sm" aria-hidden="true">食</div>`}
-        <div class="page-header__titles">
-          <h1>${title}</h1>
-          ${sub ? html`<p>${sub}</p>` : ''}
-        </div>
-        <div class="page-header__actions">${actions instanceof Html ? actions : raw(String(actions || ''))}</div>
+          : ''}
+        <div class="page-header__actions">${actionContent}</div>
       </div>
     </header>
   `;

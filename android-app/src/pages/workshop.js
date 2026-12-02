@@ -57,16 +57,9 @@ export default {
     root.innerHTML = html`
       <div class="workshop-page">
         <header class="workshop-head">
-          <div class="workshop-head__top">
-            <div class="workshop-head__copy">
-              <span class="eyebrow">FOOD WORKSHOP</span>
-              <h1>美食工坊</h1>
-              <p>探索味道，创造属于你的美食</p>
-            </div>
-            <div class="workshop-head__actions">
-              <button class="icon-button" type="button" data-workshop-history aria-label="历史记录">${icon('clock')}</button>
-              <a class="icon-button" href="/chat" data-nav aria-label="和 AI 对话">${icon('chat')}</a>
-            </div>
+          <div class="workshop-head__actions">
+            <button class="icon-button" type="button" data-workshop-history aria-label="历史记录">${icon('clock')}</button>
+            <a class="icon-button" href="/chat" data-nav aria-label="和 AI 对话">${icon('chat')}</a>
           </div>
           <nav class="workshop-tabs" role="tablist" aria-label="美食工坊功能">
             ${TABS.map(
@@ -201,7 +194,7 @@ export default {
             <button class="segmented__btn" type="button" data-history-tab="recipe">我的菜谱</button>
           </div>
           <div data-history-body></div>
-          <p class="page-footnote">${icon('info')} 推荐、创作和菜谱历史都只保存在这台设备；不是账号云端数据。服务端已发布的社区菜谱仍在「我的 → 我的内容」。</p>
+          <p class="page-footnote">${icon('info')} 推荐、创作和菜谱历史都只保存在这台设备；不是账号云端数据。服务端已发布的广场菜谱仍在「我的 → 我的内容」。</p>
         </div>
       `;
       const sheet = openSheet({

@@ -18,7 +18,7 @@ function commentHtml(comment, replies = []) {
 
 export default {
   title: '',
-  tab: 'community',
+  tab: 'map',
   async mount(root, ctx) {
     const state = { post: null, loading: true, error: '', replyTo: null, busy: false };
     root.innerHTML = html`
@@ -47,7 +47,7 @@ export default {
         return;
       }
       if (!state.post) {
-        root.innerHTML = html`${pageHeader({ title: '帖子', back: true })}<div class="state-block"><div class="state-block__icon">${icon('search')}</div><h3>帖子不存在或已删除</h3><a class="btn btn--primary btn--sm" href="/community" data-nav>回到社区</a></div>`;
+        root.innerHTML = html`${pageHeader({ title: '帖子', back: true })}<div class="state-block"><div class="state-block__icon">${icon('search')}</div><h3>帖子不存在或已删除</h3><a class="btn btn--primary btn--sm" href="/community" data-nav>回到广场</a></div>`;
         return;
       }
       const post = state.post;
@@ -174,7 +174,7 @@ export default {
             : beforeLikedBy.filter((id) => id !== user.id);
           paint(serverLiked, serverLikes);
           if (serverLiked) remember('like', '点赞了这条帖子');
-          // 社区页可能被路由缓存；把详情页已成功的服务端状态同步回卡片。
+          // 广场页可能被路由缓存；把详情页已成功的服务端状态同步回卡片。
           window.dispatchEvent(new CustomEvent('foodsoul:post-like', {
             detail: { id: post.id, liked: serverLiked, likes: serverLikes }
           }));

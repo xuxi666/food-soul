@@ -1042,8 +1042,11 @@ export class ChinaMap {
 
   resize() {
     if (!this.map) return;
-    this.map.invalidateSize({ pan: false });
+    // 路由切换或视图隐藏时容器会短暂变成 0×0；此时让 Leaflet 重排会把
+    // 正确的中心点写成异常值。等容器重新有尺寸后由页面的 onShow 再 resize。
     const box = this.container.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    this.map.invalidateSize({ pan: false });
     this.width = box.width;
     this.height = box.height;
   }

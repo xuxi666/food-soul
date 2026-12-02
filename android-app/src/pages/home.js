@@ -8,18 +8,12 @@ import { html, icon, image, notice, raw, skeletonCards } from '../lib/ui.js';
 
 const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
-function topBar() {
+function utilityBar() {
   return html`
-    <header class="home-top">
-      <div class="home-brand">
-        <span class="brand-mark brand-mark--sm" aria-hidden="true">食</span>
-        <span class="brand-word"><strong>食有灵</strong><small>FOOD SOUL</small></span>
-      </div>
-      <div class="home-top__actions">
-        <a class="icon-button" href="/search" data-nav aria-label="搜索">${icon('search')}</a>
-        ${authBadge()}
-      </div>
-    </header>
+    <div class="home-utilities">
+      <a class="icon-button" href="/search" data-nav aria-label="搜索">${icon('search')}</a>
+      ${authBadge()}
+    </div>
   `;
 }
 
@@ -136,15 +130,15 @@ function dishSection(dishList, error) {
 }
 
 function communitySection(posts, error) {
-  if (error) return html`<section class="section"><div class="section-title"><div><h2>社区精选</h2><p>社区暂时没有连上</p></div><a href="/community" data-nav>去看看</a></div>${notice('社区内容加载失败。APP 没有用假帖子填充。', 'warn')}</section>`;
+  if (error) return html`<section class="section"><div class="section-title"><div><h2>广场精选</h2><p>广场暂时没有连上</p></div><a href="/community" data-nav>去看看</a></div>${notice('广场内容加载失败。APP 没有用假帖子填充。', 'warn')}</section>`;
   if (!posts.length) {
-    return html`<section class="section"><div class="section-title"><div><h2>社区精选</h2><p>第一批记录等你写下</p></div><a href="/community/new" data-nav>写一条</a></div>${notice('社区还没有内容。登录后可以发布第一条真实记录。', 'soft')}</section>`;
+    return html`<section class="section"><div class="section-title"><div><h2>广场精选</h2><p>第一批记录等你写下</p></div><a href="/community/new" data-nav>写一条</a></div>${notice('广场还没有内容。登录后可以发布第一条真实记录。', 'soft')}</section>`;
   }
   return html`
     <section class="section">
       <div class="section-title">
-        <div><h2>社区精选</h2><p>真实的餐桌，真实的问题</p></div>
-        <a href="/community" data-nav>进入社区 ${icon('chevronRight')}</a>
+        <div><h2>广场精选</h2><p>真实的餐桌，真实的问题</p></div>
+        <a href="/community" data-nav>进入广场 ${icon('chevronRight')}</a>
       </div>
       <div class="post-stack">${posts.slice(0, 2).map((post) => postCard(post, { compact: true }))}</div>
     </section>
@@ -156,7 +150,7 @@ function entryGrid() {
     { href: '/recipe', icon: 'book', title: '结构化菜谱', desc: '把一道菜拆成能照着做的步骤' },
     { href: '/kitchen', icon: 'pot', title: 'AI 厨房', desc: '冰箱里有什么，就做什么' },
     { href: '/chat', icon: 'chat', title: '与食物对话', desc: '关于味道、做法与来历' },
-    { href: '/community', icon: 'globe', title: '食客社区', desc: '晒菜、提问、交换经验' }
+    { href: '/community', icon: 'globe', title: '食客广场', desc: '晒菜、提问、交换经验' }
   ];
   return html`
     <section class="section">
@@ -222,7 +216,7 @@ function footer() {
     <footer class="app-footer">
       <span class="brand-mark brand-mark--sm">食</span>
       <p>食有灵 · 把中国菜的味道讲清楚</p>
-      <div><a href="/about" data-nav>关于</a><a href="/community" data-nav>社区</a><a href="/admin" data-nav>管理</a></div>
+      <div><a href="/about" data-nav>关于</a><a href="/community" data-nav>广场</a><a href="/admin" data-nav>管理</a></div>
       <small>APP 0.1 · 与网页共用内容与账号</small>
     </footer>
   `;
@@ -232,8 +226,9 @@ export default {
   title: '食有灵 FOOD SOUL',
   tab: 'home',
   async mount(root) {
+    root.classList.add('page--home');
     root.innerHTML = html`
-      ${topBar()}
+      ${utilityBar()}
       <div data-home-body>
         <section class="home-hero home-hero--loading">
           <div class="home-hero__copy">
@@ -271,7 +266,7 @@ export default {
     `.toString();
   },
   onAuth() {
-    const host = document.querySelector('.home-top__actions');
+    const host = document.querySelector('.home-utilities');
     if (!host) return;
     const old = host.querySelector('.pill');
     if (old) {

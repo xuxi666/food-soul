@@ -7,12 +7,6 @@
     padding-left: 14px;
   }
 
-  /* 页头要和页面同一条出血线，不能继续用 18px 负边距。 */
-  .page-header {
-    margin-right: -14px;
-    margin-left: -14px;
-  }
-
   .quick-strip,
   .rail,
   .category-rail,
@@ -316,12 +310,11 @@
   }
 
   .page-header {
-    padding-top: 4px;
+    padding-top: calc(2px + var(--safe-top));
   }
 
-  .home-top {
-    padding-top: calc(8px + var(--safe-top));
-    padding-bottom: 4px;
+  .home-utilities {
+    padding-top: calc(4px + var(--safe-top));
   }
 
   .home-hero {

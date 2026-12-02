@@ -6,45 +6,16 @@
 
 .workshop-head {
   position: relative;
-  padding: 20px 16px 0;
+  padding: calc(var(--safe-top) + 10px) 16px 0;
   background:
     radial-gradient(120% 80% at 100% 0%, rgba(185, 65, 50, 0.09), transparent 58%),
     linear-gradient(180deg, rgba(255, 253, 247, 0.96), rgba(250, 246, 238, 0.86));
 }
 
-.workshop-head__top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.workshop-head__copy .eyebrow {
-  display: block;
-  margin-bottom: 4px;
-}
-
-.workshop-head__copy h1 {
-  margin: 0;
-  color: var(--ink);
-  font-family: var(--font-serif, "Noto Serif SC", "Songti SC", serif);
-  font-size: clamp(30px, 9vw, 42px);
-  line-height: 1.08;
-  letter-spacing: 0.02em;
-}
-
-.workshop-head__copy p {
-  margin: 7px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
 .workshop-head__actions {
   display: flex;
-  flex: 0 0 auto;
+  justify-content: flex-end;
   gap: 8px;
-  padding-top: 2px;
 }
 
 .workshop-tabs {
@@ -54,7 +25,7 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
-  margin: 16px -16px 0;
+  margin: 10px -16px 0;
   padding: 8px 14px 10px;
   background: rgba(251, 247, 239, 0.94);
   border-bottom: 1px solid rgba(64, 48, 34, 0.09);

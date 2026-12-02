@@ -12,7 +12,7 @@ const TITLES = {
 };
 
 const CONTENT_VIEWS = {
-  posts: { title: '我的帖子', sub: '来自当前账号的真实社区内容' },
+  posts: { title: '我的帖子', sub: '来自当前账号的真实广场内容' },
   recipes: { title: '我的菜谱', sub: '从 AI厨房分享出去的原创菜谱' },
   interactions: { title: '互动记录', sub: '本机记录的点赞、收藏与评论动作' }
 };
@@ -48,7 +48,7 @@ export default {
                   : html`<p class="page-footnote">还没有收藏菜品。在菜品详情点一下爱心就会留在这里。</p>`}
               </section>
               <section class="section">
-                <div class="section-title"><div><h2>帖子 <span class="section-count">${postFavorites.length}</span></h2><p>社区里收藏的讨论与菜谱</p></div>${postFavorites.length ? html`<button class="btn btn--ghost btn--sm" type="button" data-clear-posts>清空</button>` : ''}</div>
+                <div class="section-title"><div><h2>帖子 <span class="section-count">${postFavorites.length}</span></h2><p>广场里收藏的讨论与菜谱</p></div>${postFavorites.length ? html`<button class="btn btn--ghost btn--sm" type="button" data-clear-posts>清空</button>` : ''}</div>
                 ${postFavorites.length
                   ? html`<div class="content-list">${postFavorites.map(
                       (post) => html`
@@ -151,7 +151,7 @@ export default {
                         </a>
                       `
                     )}</div>`
-                  : emptyState({ iconName: 'chat', title: '还没有本机互动记录', text: '在帖子里点赞、收藏或评论后，这里会留下记录；它只存在这台设备。', action: html`<a class="btn btn--primary btn--sm" href="/community" data-nav>去社区</a>` })}
+                  : emptyState({ iconName: 'chat', title: '还没有本机互动记录', text: '在帖子里点赞、收藏或评论后，这里会留下记录；它只存在这台设备。', action: html`<a class="btn btn--primary btn--sm" href="/community" data-nav>去广场</a>` })}
                 <p class="page-footnote">本机互动记录从本版本开始记录，历史操作不会补录，也不冒充服务器消息中心。</p>
               `
               : state.loading
@@ -169,11 +169,11 @@ export default {
                             </a>
                           `
                         )}</div>`
-                      : html`<div class="community-feed">${currentPosts.map((post) => postCard(post))}</div><p class="page-footnote">只列出当前账号发布的内容；删除或审核状态以社区详情为准。</p>`
+                      : html`<div class="community-feed">${currentPosts.map((post) => postCard(post))}</div><p class="page-footnote">只列出当前账号发布的内容；删除或审核状态以广场详情为准。</p>`
                     : emptyState({
                         iconName: view === 'recipes' ? 'book' : 'edit',
                         title: view === 'recipes' ? '还没有分享过菜谱' : '还没有发过帖子',
-                        text: view === 'recipes' ? '在 AI厨房生成一道菜，点「分享到社区」并发布，这里就会出现。' : '去社区写下这一顿，或先看看别人在讨论什么。',
+                        text: view === 'recipes' ? '在 AI厨房生成一道菜，点「分享到广场」并发布，这里就会出现。' : '去广场写下这一顿，或先看看别人在讨论什么。',
                         action: html`<a class="btn btn--primary btn--sm" href="${view === 'recipes' ? '/kitchen' : '/community/new'}" data-nav>${view === 'recipes' ? '去 AI厨房' : '写一条'}</a>`
                       })}
           `}

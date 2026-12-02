@@ -8,7 +8,6 @@ const NAV = [
   { tab: 'home', href: '/', label: '首页', icon: 'home' },
   { tab: 'workshop', href: '/workshop', label: '美食工坊', icon: 'sparkles' },
   { tab: 'map', href: '/map', label: '美食地图', icon: 'globe' },
-  { tab: 'community', href: '/community', label: '社区', icon: 'users' },
   { tab: 'profile', href: '/profile', label: '我的', icon: 'user' }
 ];
 
@@ -124,7 +123,7 @@ function bindNativeBack() {
       closeSheet();
       return;
     }
-    const tabRoots = new Set(['/discover', '/workshop', '/recommend', '/kitchen', '/map', '/community', '/profile']);
+    const tabRoots = new Set(['/discover', '/workshop', '/recommend', '/kitchen', '/map', '/profile']);
     if (location.pathname === '/') {
       App.exitApp();
       return;
@@ -146,7 +145,7 @@ function bindNativeBack() {
 function showFirstRunNote() {
   try {
     if (localStorage.getItem('foodsoul.android.v1.introSeen') === 'true') return;
-    // 深链（例如社区帖子 → ?checkin=）可能已经先打开了打卡预览；
+    // 深链（例如广场帖子 → ?checkin=）可能已经先打开了打卡预览；
     // 首次引导不能把它顶掉，否则用户以为链接没生效。下次启动再展示引导。
     if (document.body.classList.contains('sheet-open')) return;
     // 打卡深链需要保留地图预览，不被首次引导遮挡。
@@ -162,12 +161,12 @@ function showFirstRunNote() {
     content: `
       <div class="intro-sheet">
         <div class="intro-sheet__mark">食</div>
-        <p>APP 与网页共用同一套菜品、菜谱、社区和 AI 服务，但导航、画册阅读和交互是重新设计的移动端，不是网页套壳。</p>
+        <p>APP 与网页共用同一套菜品、菜谱、广场和 AI 服务，但导航、画册阅读和交互是重新设计的移动端，不是网页套壳。</p>
         <ul class="intro-list">
-          <li><b>底部五栏</b><span>首页、美食工坊、美食地图、社区、我的</span></li>
+          <li><b>底部四栏</b><span>首页、美食工坊、美食地图、我的</span></li>
           <li><b>美食工坊</b><span>AI推荐、食材厨房、菜谱制作在同一个工作台里完成</span></li>
           <li><b>真实地图</b><span>省份、城市、菜系分布与打卡足迹，来自真实菜品数据</span></li>
-          <li><b>数据同源</b><span>菜品与社区内容来自线上 API，不使用假数据</span></li>
+          <li><b>数据同源</b><span>菜品与广场内容来自线上 API，不使用假数据</span></li>
           <li><b>本机优先</b><span>收藏与浏览历史只存在本机；后端暂无同步接口</span></li>
         </ul>
         ${isNative ? '<p class="intro-sheet__note">当前为原生容器。登录/发帖若失败，请优先检查服务端跨域与 Cookie 配置。</p>' : ''}

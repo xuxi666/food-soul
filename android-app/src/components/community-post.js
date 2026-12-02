@@ -12,7 +12,7 @@ export function postCommentCount(post) {
   return Array.isArray(post?.comments) ? post.comments.length : Number(post?.commentCount) || 0;
 }
 
-function postTags(post) {
+export function postTags(post) {
   const tags = [];
   const add = (label) => {
     const value = String(label || '').trim();
@@ -110,8 +110,8 @@ export function likeButtonContent(liked, likes) {
 }
 
 /**
- * 统一尺寸的社区卡片：头部、三行摘要、固定图片区、两行标签、底部操作
- * 都由社区网格的固定行高控制，不因正文或图片数量改变卡片高度。
+ * 统一尺寸的广场卡片：头部、三行摘要、固定图片区、两行标签、底部操作
+ * 都由广场网格的固定行高控制，不因正文或图片数量改变卡片高度。
  */
 export function communityPostCard(post, { currentUserId = '' } = {}) {
   if (!post?.id) return raw('');

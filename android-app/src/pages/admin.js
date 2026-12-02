@@ -174,7 +174,7 @@ export default {
 
       root.querySelectorAll('[data-delete-post]').forEach((button) => {
         button.addEventListener('click', async () => {
-          const ok = await openConfirm({ title: '隐藏这条帖子', message: '内容会从社区列表移除，可在“已隐藏”里恢复。', confirmText: '隐藏', danger: true });
+          const ok = await openConfirm({ title: '隐藏这条帖子', message: '内容会从广场列表移除，可在“已隐藏”里恢复。', confirmText: '隐藏', danger: true });
           if (!ok) return;
           try {
             await api.admin.deletePost(button.dataset.deletePost, 'APP 管理端隐藏');

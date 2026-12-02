@@ -6,6 +6,8 @@
  * - 页面模块默认导出 { title, tab, mount(root, ctx), onLeave?, onShow?, onAuth? }。
  */
 
+import { requestMapHubView } from './lib/map-hub-view.js';
+
 const ROUTES = [
   { pattern: '/', load: () => import('./pages/home.js'), tab: 'home', title: '食有灵 FOOD SOUL' },
   { pattern: '/discover', load: () => import('./pages/discover.js'), tab: 'home', title: '探索 · 食有灵' },
@@ -34,13 +36,18 @@ const ROUTES = [
       return `/workshop?${query.toString()}`;
     } },
   { pattern: '/workshop', load: () => import('./pages/workshop.js'), tab: 'workshop', title: '美食工坊 · 食有灵' },
-  { pattern: '/map', load: () => import('./pages/map.js'), tab: 'map', title: '美食地图 · 食有灵' },
+  { pattern: '/map', load: () => import('./pages/map-hub.js'), tab: 'map', title: '美食地图 · 食有灵' },
   { pattern: '/checkins/new', load: () => import('./pages/checkin.js'), tab: 'map', title: '新建打卡 · 食有灵' },
   { pattern: '/checkins/:id/edit', load: () => import('./pages/checkin.js'), tab: 'map', title: '编辑打卡 · 食有灵' },
   { pattern: '/checkins/:id', load: () => import('./pages/checkin-detail.js'), tab: 'map', title: '美食打卡 · 食有灵' },
-  { pattern: '/community', load: () => import('./pages/community.js'), tab: 'community', title: '食客社区 · 食有灵' },
-  { pattern: '/community/new', load: () => import('./pages/community-new.js'), tab: 'community', title: '发布 · 食有灵' },
-  { pattern: '/community/:id', load: () => import('./pages/post.js'), tab: 'community', title: '食客帖子 · 食有灵' },
+  // 旧广场路由只做兼容：广场已经是 /map 内的第二视图，不再单独挂载页面。
+  { pattern: '/community', load: () => import('./pages/map-hub.js'), tab: 'map', title: '广场 · 食有灵',
+    redirect: (hit) => {
+      requestMapHubView('plaza', { sort: hit.query.sort || '' });
+      return '/map';
+    } },
+  { pattern: '/community/new', load: () => import('./pages/community-new.js'), tab: 'map', title: '发布 · 食有灵' },
+  { pattern: '/community/:id', load: () => import('./pages/post.js'), tab: 'map', title: '广场帖子 · 食有灵' },
   { pattern: '/profile', load: () => import('./pages/profile.js'), tab: 'profile', title: '我的 · 食有灵' },
   { pattern: '/profile/ai', load: () => import('./pages/ai-settings.js'), tab: 'profile', title: 'AI 设置 · 食有灵' },
   { pattern: '/profile/favorites', load: () => import('./pages/profile-list.js'), tab: 'profile', title: '本机收藏 · 食有灵' },
@@ -57,7 +64,6 @@ const TABS = {
   home: '/',
   workshop: '/workshop',
   map: '/map',
-  community: '/community',
   profile: '/profile'
 };
 
@@ -68,7 +74,7 @@ let currentRoute = null;
 let sequence = 0;
 const cache = new Map();
 const scrollPositions = new Map();
-const tabLast = { home: '/', workshop: '/workshop', map: '/map', community: '/community', profile: '/profile' };
+const tabLast = { home: '/', workshop: '/workshop', map: '/map', profile: '/profile' };
 
 export const TAB_ROOTS = TABS;
 
@@ -136,8 +142,7 @@ export function tabForPath(path) {
   if (hit?.tab) return hit.tab;
   if (path.startsWith('/discover') || path.startsWith('/cuisines') || path.startsWith('/tastes') || path.startsWith('/dishes') || path.startsWith('/atlas') || path.startsWith('/search')) return 'home';
   if (path.startsWith('/chat') || path.startsWith('/recommend') || path.startsWith('/kitchen') || path.startsWith('/recipe') || path.startsWith('/workshop')) return 'workshop';
-  if (path.startsWith('/map') || path.startsWith('/checkins')) return 'map';
-  if (path.startsWith('/community')) return 'community';
+  if (path.startsWith('/map') || path.startsWith('/checkins') || path.startsWith('/community')) return 'map';
   if (path.startsWith('/profile') || path.startsWith('/admin') || path.startsWith('/about') || path.startsWith('/settings')) return 'profile';
   return 'home';
 }
@@ -295,9 +300,10 @@ export function navigate(target, { replace = false, silent = false } = {}) {
     history.pushState({ ...(history.state || {}), fs: true }, '', full);
   }
   const tab = tabForPath(full);
-  // /chat 属于工坊的 AI 对话详情，不是工坊工作台本身；不能把它记成
-  // 底部“美食工坊”的落点，否则从对话回首页后再点工坊会直接掉进聊天。
-  if (tab && !full.startsWith('/community/new') && !(tab === 'workshop' && full.startsWith('/chat'))) {
+  // 帖子、打卡详情都不是底部「美食地图」的落点；否则从其他 tab 点地图会掉进详情。
+  // 地图/广场共用 /map，内部视图切换不写 URL，因此只记录地图根地址。
+  const isTabRoot = tab !== 'map' || full === '/map';
+  if (tab && isTabRoot && !full.startsWith('/community/new') && !(tab === 'workshop' && full.startsWith('/chat'))) {
     tabLast[tab] = full;
   }
   if (!silent) render(full);
@@ -315,6 +321,12 @@ export function back(fallback = '/') {
 
 export function switchTab(tab) {
   if (!TABS[tab]) return;
+  if (tab === 'map') {
+    // 底部「美食地图」是地图模式入口；广场通过页内胶囊切换。
+    // 意图用于离开地图页后从其他 tab 回来；事件用于当前页面的即时切换。
+    requestMapHubView('map');
+    window.dispatchEvent(new CustomEvent('foodsoul:map-tab'));
+  }
   if (tabForPath(currentPath) === tab) {
     const root = TABS[tab];
     // 美食工坊内部标签是 replaceState 的工作状态，不另建路由历史；
