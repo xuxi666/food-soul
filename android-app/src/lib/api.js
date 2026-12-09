@@ -3,9 +3,27 @@
  * 复用现有 Node /api/ 与账号体系；不引入第二套用户库；不在前端保存模型密钥。
  */
 import { AI_TIMEOUT, API_TIMEOUT, apiUrl, IS_NATIVE } from '../config.js';
-import { clearSessionToken, guestId, sessionToken, setSessionToken } from './store.js';
+import { clearAuth, clearSessionToken, currentUser, guestId, sessionToken, setSessionToken } from './store.js';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
+const AUTH_ENDPOINTS = new Set([
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/me',
+  '/api/auth/logout'
+]);
+
+/**
+ * 只有服务端明确返回 401 才清会话；网络错误、5xx、空数据都不动登录态。
+ * 登录/注册/me/logout 自己处理 401，避免“密码错误”被广播成掉登录。
+ */
+function expireSession(path) {
+  const endpoint = String(path || '').split('?')[0];
+  if (AUTH_ENDPOINTS.has(endpoint)) return;
+  if (!currentUser() && !sessionToken()) return;
+  clearSessionToken();
+  clearAuth();
+}
 
 export class ApiError extends Error {
   constructor(message, { status = 0, code = '', data = null } = {}) {
@@ -65,6 +83,7 @@ async function nativeFetch(path, { method = 'GET', body, headers = {}, timeout =
     else clearSessionToken();
   }
   const status = Number(res.status) || 0;
+  if (status === 401) expireSession(path);
   const text = () => (typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? ''));
   return {
     ok: status >= 200 && status < 300,
@@ -94,6 +113,7 @@ async function request(path, options = {}) {
           body: body === undefined ? undefined : rawBody ? body : JSON.stringify(body),
           signal
         });
+    if (res.status === 401) expireSession(path);
     const type = res.headers.get('content-type') || '';
     let data = null;
     if (type.includes('application/json') || IS_NATIVE) {
@@ -191,6 +211,7 @@ export const api = {
 
   recommendations: {
     generate: (payload) => request('/api/recommendations/generate', { method: 'POST', body: payload, timeout: AI_TIMEOUT }),
+    stream: (payload, handlers) => generationStream('/api/recommendations/stream', payload, handlers),
     refresh: (payload) => request('/api/recommendations/refresh', { method: 'POST', body: payload, timeout: AI_TIMEOUT }),
     feedback: (payload) => request('/api/recommendations/feedback', { method: 'POST', body: payload, timeout: 25_000 }),
     image: (dish, { signal } = {}) =>
@@ -203,7 +224,7 @@ export const api = {
   },
 
   recipeLookup: (payload) => request('/api/recipe/lookup', { method: 'POST', body: payload, timeout: 45_000 }),
-  recipe: (payload) => request('/api/recipe', { method: 'POST', body: payload, timeout: AI_TIMEOUT }),
+  recipe: (payload, { signal } = {}) => request('/api/recipe', { method: 'POST', body: payload, timeout: AI_TIMEOUT, signal }),
 
   nutrition: {
     status: () => request('/api/nutrition/status'),
@@ -220,6 +241,7 @@ export const api = {
     autoadd: (payload) => request('/api/epicure/autoadd', { method: 'POST', body: payload, timeout: 40_000 }),
     analyze: (payload) => request('/api/epicure/analyze', { method: 'POST', body: payload, timeout: 45_000 }),
     create: (payload) => request('/api/epicure/create', { method: 'POST', body: payload, timeout: 130_000 }),
+    stream: (payload, handlers) => generationStream('/api/epicure/stream', payload, handlers),
     pair: (payload) => request('/api/epicure/pair', { method: 'POST', body: payload, timeout: 30_000 })
   },
 
@@ -317,6 +339,200 @@ export const api = {
 };
 
 /**
+ * 生成结果的真实流式通道。
+ *
+ * 原生 WebView 的 CapacitorHttp 会缓冲整个响应，不能用于渐进式生成；
+ * 因此原生端走 StreamClient 插件（OkHttp/HttpURLConnection 逐行读 SSE），
+ * 浏览器调试环境走 fetch ReadableStream。两条路径都不伪造进度。
+ */
+export async function generationStream(path, payload = {}, handlers = {}) {
+  const { onEvent, onMode, signal } = handlers;
+  if (IS_NATIVE) return nativeGenerationStream(path, payload, { onEvent, onMode, signal });
+  return webGenerationStream(path, payload, { onEvent, onMode, signal });
+}
+
+function parseStreamBlock(block) {
+  const lines = String(block || '').split(/\r?\n/);
+  const data = [];
+  for (const line of lines) {
+    if (!line.startsWith('data:')) continue;
+    const value = line.slice(5).trim();
+    if (value) data.push(value);
+  }
+  if (!data.length) return null;
+  try {
+    return JSON.parse(data.join('\n'));
+  } catch {
+    return null;
+  }
+}
+
+function streamAbortError() {
+  return new ApiError('生成已取消', { code: 'aborted' });
+}
+
+async function nativeGenerationStream(path, payload, { onEvent, onMode, signal } = {}) {
+  const { Capacitor, registerPlugin } = await import('@capacitor/core');
+  if (!Capacitor.isPluginAvailable('StreamClient')) {
+    onMode?.('buffered');
+    return bufferedGenerationStream(path, payload, { onEvent, signal });
+  }
+  const StreamClient = registerPlugin('StreamClient');
+  const id = `gen-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const token = sessionToken();
+  let settled = false;
+  let completeSeen = false;
+  let dataHandle = null;
+  let endHandle = null;
+  let errorHandle = null;
+  let timer = 0;
+
+  return new Promise((resolve, reject) => {
+    const cleanup = async () => {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', abort);
+      try { await dataHandle?.remove(); } catch { /* ignore */ }
+      try { await endHandle?.remove(); } catch { /* ignore */ }
+      try { await errorHandle?.remove(); } catch { /* ignore */ }
+      try { await StreamClient.close({ id }); } catch { /* ignore */ }
+    };
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      cleanup().finally(() => (error ? reject(error) : resolve(value)));
+    };
+    const abort = () => finish(streamAbortError());
+    if (signal) {
+      if (signal.aborted) return finish(streamAbortError());
+      signal.addEventListener('abort', abort, { once: true });
+    }
+    timer = setTimeout(() => finish(new ApiError('生成超时，已保留已生成内容', { code: 'timeout' })), 180_000);
+
+    Promise.resolve()
+      .then(async () => {
+        dataHandle = await StreamClient.addListener('streamData', (event) => {
+          if (settled || event?.id !== id) return;
+          const parsed = typeof event.data === 'string' ? (() => {
+            try { return JSON.parse(event.data); } catch { return null; }
+          })() : event.data;
+          if (!parsed || typeof parsed !== 'object') return;
+          if (parsed.type === 'complete') completeSeen = true;
+          try {
+            onEvent?.(parsed);
+          } catch {
+            /* 页面更新异常不能反过来打断流 */
+          }
+          if (parsed.type === 'complete') finish(null, true);
+          if (parsed.type === 'error') {
+            finish(new ApiError(parsed.message || '生成失败', { code: parsed.code || 'generation_failed', data: parsed }));
+          }
+        });
+        endHandle = await StreamClient.addListener('streamEnd', (event) => {
+          if (settled || event?.id !== id) return;
+          if (completeSeen) finish(null, true);
+          else finish(new ApiError('连接已结束，生成没有完成；已保留已生成内容。', { code: 'stream_incomplete' }));
+        });
+        errorHandle = await StreamClient.addListener('streamError', (event) => {
+          if (settled || event?.id !== id) return;
+          finish(new ApiError(event?.message || '生成连接中断，已保留已生成内容。', { code: 'network' }));
+        });
+        onMode?.('sse');
+        await StreamClient.open({
+          id,
+          url: apiUrl(path),
+          method: 'POST',
+          headers: {
+            ...(payload ? JSON_HEADERS : {}),
+            ...guestHeaders(),
+            ...(token ? { Cookie: `fs_session=${token}` } : {}),
+            Accept: 'text/event-stream'
+          },
+          body: JSON.stringify(payload || {})
+        });
+      })
+      .catch((error) => {
+        if (!settled) finish(new ApiError(String(error?.message || '无法建立生成连接'), { code: 'network' }));
+      });
+  });
+}
+
+async function bufferedGenerationStream(path, payload, { onEvent, signal } = {}) {
+  // 兼容旧安装包/插件不可用：一次拿到完整 SSE 文本后再按事件回放。
+  // 调用方会收到 mode=buffered，必须如实显示"当前为兼容模式"，不能伪装逐字输出。
+  const res = await nativeFetch(path, { method: 'POST', body: payload, timeout: 180_000 });
+  if (!res.ok) throw new ApiError(`生成请求失败 (${res.status})`, { status: res.status, code: 'network' });
+  const text = await res.text();
+  let complete = false;
+  for (const block of text.split(/\r?\n\r?\n/)) {
+    if (signal?.aborted) throw streamAbortError();
+    const event = parseStreamBlock(block);
+    if (!event) continue;
+    if (event.type === 'complete') complete = true;
+    onEvent?.(event);
+    if (event.type === 'error') throw new ApiError(event.message || '生成失败', { code: event.code || 'generation_failed' });
+  }
+  if (!complete) throw new ApiError('生成没有完成；已保留已生成内容。', { code: 'stream_incomplete' });
+  return true;
+}
+
+async function webGenerationStream(path, payload, { onEvent, onMode, signal } = {}) {
+  const { signal: timeout, clear } = timeoutSignal(180_000, signal);
+  try {
+    const res = await fetch(apiUrl(path), {
+      method: 'POST',
+      credentials: 'include',
+      mode: 'cors',
+      cache: 'no-store',
+      headers: { ...JSON_HEADERS, ...guestHeaders(), Accept: 'text/event-stream' },
+      body: JSON.stringify(payload || {}),
+      signal: timeout
+    });
+    if (res.status === 401) expireSession(path);
+    if (!res.ok) {
+      let data = null;
+      try { data = await res.json(); } catch { /* ignore */ }
+      throw new ApiError(data?.error || `生成请求失败 (${res.status})`, {
+        status: res.status,
+        code: data?.code || 'network',
+        data
+      });
+    }
+    if (!res.body) throw new ApiError('当前环境不支持流式响应', { code: 'stream_unsupported' });
+    onMode?.('sse');
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let complete = false;
+    const consume = (block) => {
+      const event = parseStreamBlock(block);
+      if (!event) return;
+      if (event.type === 'complete') complete = true;
+      onEvent?.(event);
+      if (event.type === 'error') {
+        throw new ApiError(event.message || '生成失败', { code: event.code || 'generation_failed', data: event });
+      }
+    };
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() || '';
+      for (const part of parts) consume(part);
+    }
+    if (buffer.trim()) consume(buffer);
+    if (!complete) throw new ApiError('生成没有完成；已保留已生成内容。', { code: 'stream_incomplete' });
+    return true;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    if (error?.name === 'AbortError') throw streamAbortError();
+    throw new ApiError(String(error?.message || '生成连接中断'), { code: 'network' });
+  } finally {
+    clear();
+  }
+}
+
+/**
  * 流式对话。
  * 服务端 SSE 事件：meta / delta / done / error。
  * 兼容文本块跨 reader 边界的情况，不把半截 JSON 当事件。
@@ -384,6 +600,7 @@ export async function chatStream(payload, handlers = {}) {
       body: JSON.stringify(payload),
       signal: timeout
     });
+    if (res.status === 401) expireSession('/api/chat');
     if (!res.ok) {
       let data = null;
       try {

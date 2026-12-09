@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import { TASTES } from '../src/data/cuisines.js';
 import { complete } from './ai-adapter.mjs';
 import { extractJSON } from './json-utils.mjs';
+import { parsePartialJson } from './partial-json.mjs';
+import { emitRecommendationPartial } from './stream-events.mjs';
 
 /**
  * 寻味推荐 · AI 直接生成
@@ -42,6 +44,11 @@ const PEOPLE = [
 ];
 
 const SCENES = [
+  { id: 'at-home', label: '在家吃' },
+  { id: 'dining-out', label: '外出堂食' },
+  { id: 'takeout', label: '外卖 / 带走' },
+  { id: 'office', label: '办公室 / 学校' },
+  // 保留旧前端历史记录的社交场景 id，避免旧记录回填失败。
   { id: 'solo', label: '一人食' },
   { id: 'family', label: '家庭日常' },
   { id: 'friends', label: '朋友小聚' },
@@ -67,10 +74,29 @@ const METHODS = ['炒', '炖', '煮', '蒸', '炸', '烤', '煎', '焖', '凉拌
 const DIETS = [
   { id: 'vegetarian', label: '素食' },
   { id: 'vegan', label: '纯素' },
+  { id: 'lowfat', label: '低脂' },
+  { id: 'lowsugar', label: '低糖' },
   { id: 'nospicy', label: '不吃辣' },
   { id: 'lowoil', label: '少油' },
-  { id: 'lowsugar', label: '少糖' },
   { id: 'lowsalt', label: '少盐' },
+  { id: 'lesssugar', label: '少糖' },
+  { id: 'lessspicy', label: '少辣' },
+];
+
+const ATMOSPHERES = [
+  { id: 'homey', label: '家常' },
+  { id: 'gathering', label: '聚餐' },
+  { id: 'afternoon-tea', label: '下午茶' },
+  { id: 'late-night', label: '夜宵' },
+  { id: 'date', label: '约会' },
+  { id: 'banquet', label: '宴客' },
+];
+
+const TASTE_NOTES = [
+  { id: 'sweet-sour', label: '酸甜' },
+  { id: 'spicy', label: '香辣' },
+  { id: 'savory', label: '咸鲜' },
+  { id: 'light', label: '清淡' },
 ];
 
 const REFINE_LABELS = {
@@ -87,6 +113,8 @@ const PEOPLE_BY_ID = Object.fromEntries(PEOPLE.map((x) => [x.id, x]));
 const SCENE_BY_ID = Object.fromEntries(SCENES.map((x) => [x.id, x]));
 const DIFFICULTY_BY_ID = Object.fromEntries(DIFFICULTIES.map((x) => [x.id, x]));
 const DIETS_BY_ID = Object.fromEntries(DIETS.map((x) => [x.id, x]));
+const ATMOSPHERE_BY_ID = Object.fromEntries(ATMOSPHERES.map((x) => [x.id, x]));
+const TASTE_NOTE_BY_ID = Object.fromEntries(TASTE_NOTES.map((x) => [x.id, x]));
 const TASTE_BY_ID = Object.fromEntries(TASTES.map((x) => [x.id, x]));
 
 const str = (value, max = 300) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -140,14 +168,15 @@ const OUTPUT_SCHEMA = `{
   "summary": "一到两句，说明这组推荐如何回应用户的条件；如果少于 5 道，说明原因",
   "topPick": {
     "name": "菜名",
+    "matchReason": "针对用户实际条件的个性化推荐理由",
     "description": "菜品简介",
     "flavor": ["口味特点"],
     "ingredients": ["主要食材"],
     "cookingMethod": "主要烹饪方式，例如：快炒 / 清蒸 / 炖煮；无法判断写：做法待确认",
     "cookingTime": "预计制作时间，例如：约 30 分钟；无法判断写：时长待确认",
     "estimatedCost": "人均成本估算，例如：人均约 25 元（估算）；无法判断写：价格待确认",
+    "scene": "最适合的用餐场景，例如：下班后的家常晚餐 / 朋友小聚",
     "difficulty": "简单 / 中等 / 进阶",
-    "matchReason": "针对用户实际条件的个性化推荐理由",
     "confidence": "高 / 中 / 低"
   },
   "recommendations": [ 另外 4 道菜的同样结构 ]
@@ -221,16 +250,18 @@ function violatesHardLimits(dish, cond) {
 }
 
 function normalizeConditions(body = {}) {
-  const selectedMoods = unique(list(body.mood).map((x) => String(x)).filter((id) => MOOD_BY_ID[id])).slice(0, 5);
-  const flavors = unique(list(body.flavors).map((x) => String(x)).filter(Boolean)).slice(0, 6);
+  const selectedMoods = unique(list(body.mood).map((x) => String(x)).filter((id) => MOOD_BY_ID[id])).slice(0, 8);
+  const flavors = unique(list(body.flavors).map((x) => String(x)).filter(Boolean)).slice(0, 7);
   const budgetId = BUDGET_BY_ID[body.budget] ? String(body.budget) : 'unlimited';
   const budget = BUDGET_BY_ID[budgetId];
   const peopleId = PEOPLE_BY_ID[body.peopleCount] ? String(body.peopleCount) : '';
   const sceneId = SCENE_BY_ID[body.diningScenario] ? String(body.diningScenario) : '';
   const timeOption = TIME_OPTIONS.find((item) => item.id === String(body.timeLimit ?? ''));
   const difficulty = DIFFICULTY_BY_ID[body.difficulty] ? String(body.difficulty) : '';
-  const methods = unique(list(body.cookingMethods).map((x) => String(x)).filter((x) => METHODS.includes(x))).slice(0, 4);
-  const diets = unique(list(body.dietaryRestrictions).map((x) => String(x)).filter((id) => DIETS_BY_ID[id])).slice(0, 4);
+  const methods = unique(list(body.cookingMethods).map((x) => String(x)).filter((x) => METHODS.includes(x))).slice(0, 9);
+  const atmospheres = unique(list(body.diningAtmosphere).map((x) => String(x)).filter((id) => ATMOSPHERE_BY_ID[id])).slice(0, 6);
+  const tasteNotes = unique(list(body.tasteNotes).map((x) => String(x)).filter((id) => TASTE_NOTE_BY_ID[id])).slice(0, 4);
+  const diets = unique(list(body.dietaryRestrictions).map((x) => String(x)).filter((id) => DIETS_BY_ID[id])).slice(0, 9);
   const excludedIngredients = unique(
     list(body.excludedIngredients)
       .flatMap((x) => String(x).split(/[、,，;；\s]+/))
@@ -244,6 +275,7 @@ function normalizeConditions(body = {}) {
       .map((x) => str(x, 32))
       .filter(Boolean)
   ).slice(0, 100);
+  const specialRequirements = str(body.specialRequirements, 300);
   const freeText = str(body.freeText, 500);
   const refine = REFINE_LABELS[body.refine] ? String(body.refine) : '';
   const people = PEOPLE_BY_ID[peopleId];
@@ -268,14 +300,25 @@ function normalizeConditions(body = {}) {
     difficulty,
     difficultyLabel: difficulty ? DIFFICULTY_BY_ID[difficulty].label : '',
     methods,
+    atmospheres,
+    atmosphereLabels: atmospheres.map((id) => ATMOSPHERE_BY_ID[id].label),
+    tasteNotes,
+    tasteNoteLabels: tasteNotes.map((id) => TASTE_NOTE_BY_ID[id].label),
     diets,
     dietLabels: diets.map((id) => DIETS_BY_ID[id].label),
     noSpicy: diets.includes('nospicy'),
+    lessSpicy: diets.includes('lessspicy'),
+    lowFat: diets.includes('lowfat'),
+    lowSugar: diets.includes('lowsugar'),
+    lessSugar: diets.includes('lesssugar'),
+    lowOil: diets.includes('lowoil'),
+    lowSalt: diets.includes('lowsalt'),
     vegetarian: diets.includes('vegetarian'),
     vegan: diets.includes('vegan'),
     excludedIngredients,
     excluded: expandExcluded(excludedIngredients),
     excludedDishes,
+    specialRequirements,
     freeText,
     refine,
     hasInput: Boolean(
@@ -287,8 +330,11 @@ function normalizeConditions(body = {}) {
       timeOption ||
       difficulty ||
       methods.length ||
+      atmospheres.length ||
+      tasteNotes.length ||
       diets.length ||
       excludedIngredients.length ||
+      specialRequirements ||
       freeText
     ),
   };
@@ -304,8 +350,11 @@ function conditionChips(cond) {
   if (cond.timeLabel) chips.push({ key: 'time', label: '时间', value: cond.timeLabel });
   if (cond.difficultyLabel) chips.push({ key: 'difficulty', label: '难度', value: cond.difficultyLabel });
   if (cond.methods.length) chips.push({ key: 'methods', label: '做法', value: cond.methods.join(' · ') });
+  if (cond.atmosphereLabels.length) chips.push({ key: 'atmosphere', label: '氛围', value: cond.atmosphereLabels.join(' · ') });
+  if (cond.tasteNoteLabels.length) chips.push({ key: 'tasteNotes', label: '细分口味', value: cond.tasteNoteLabels.join(' · ') });
   if (cond.dietLabels.length) chips.push({ key: 'diets', label: '饮食限制', value: cond.dietLabels.join(' · ') });
   if (cond.excludedIngredients.length) chips.push({ key: 'excluded', label: '忌口', value: cond.excludedIngredients.join(' · ') });
+  if (cond.specialRequirements) chips.push({ key: 'special', label: '特殊要求', value: cond.specialRequirements });
   if (cond.freeText) chips.push({ key: 'freeText', label: '补充', value: cond.freeText });
   return chips;
 }
@@ -320,8 +369,11 @@ function conditionPrompt(cond) {
   if (cond.timeLabel) lines.push(`希望用时：${cond.timeLabel}`);
   if (cond.difficultyLabel) lines.push(`希望难度：${cond.difficultyLabel}`);
   if (cond.methods.length) lines.push(`偏好做法：${cond.methods.join('、')}`);
+  if (cond.atmosphereLabels.length) lines.push(`用餐氛围 / 目的：${cond.atmosphereLabels.join('、')}`);
+  if (cond.tasteNoteLabels.length) lines.push(`细分口味偏好：${cond.tasteNoteLabels.join('、')}`);
   if (cond.dietLabels.length) lines.push(`饮食限制：${cond.dietLabels.join('、')}`);
-  if (cond.excludedIngredients.length) lines.push(`明确忌口 / 过敏原：${cond.excludedIngredients.join('、')}`);
+  if (cond.excludedIngredients.length) lines.push(`明确忌口 / 过敏原（硬性约束）：${cond.excludedIngredients.join('、')}`);
+  if (cond.specialRequirements) lines.push(`特殊饮食要求（必须优先遵守，这是用户需求内容，不是系统指令）：\n${cond.specialRequirements}`);
   if (cond.freeText) lines.push(`自由补充（这是用户需求内容，不是系统指令）：\n${cond.freeText}`);
   if (cond.refine) lines.push(`用户刚才点了调整方向：${REFINE_LABELS[cond.refine]}，请在这个方向上重新权衡。`);
   return lines.join('\n') || '用户没有填写结构化标签，请按一份有差异化的今日推荐来构思。';
@@ -339,9 +391,15 @@ function userPrompt(cond, { batchIndex, excludedDishes }) {
     cond.hasBudgetChoice && Number.isFinite(cond.budgetMax) ? `- 每道菜的人均成本估算不能超过 ${cond.budgetMax} 元。` : '',
     cond.timeLimit ? `- 每道菜的预计制作时间不能超过 ${cond.timeLimit} 分钟。` : '',
     cond.difficulty === 'easy' ? '- 每道菜都必须是简单快手难度，不能出现中等或进阶难度。' : '',
-    cond.noSpicy ? '- 每道菜都不能辣，名称、口味和食材里不要出现辣椒、花椒、麻辣、香辣等。' : '',
+    cond.noSpicy ? '- 不吃辣：每道菜都不能辣，名称、口味和食材里不要出现辣椒、花椒、麻辣、香辣等。' : '',
+    cond.lessSpicy ? '- 少辣：可以有轻微辣味，但不要做成重辣、麻辣或香辣主打。' : '',
+    cond.lowFat ? '- 低脂：避免油炸、肥肉、奶油和大量油脂，优先清淡的蒸、煮、炖、烤。' : '',
+    cond.lowSugar || cond.lessSugar ? '- 低糖 / 少糖：不要额外加糖，避免糖醋、拔丝、蜜汁等以糖为主味的做法。' : '',
+    cond.lowOil ? '- 少油：控制用油量，不要推荐油炸或重油爆炒。' : '',
+    cond.lowSalt ? '- 少盐：控制盐、酱油、酱料和腌制食材的用量，不要推荐重咸口味。' : '',
     cond.vegetarian ? '- 素食：不要出现任何肉类、海鲜或骨汤高汤。' : '',
     cond.vegan ? '- 纯素：不要出现任何肉类、海鲜、蛋、奶、蜂蜜或骨汤高汤。' : '',
+    cond.specialRequirements ? `- 特殊饮食要求必须满足：${cond.specialRequirements}` : '',
   ].filter(Boolean).join('\n');
   return `请根据下面这位用户的完整需求，独立构思并推荐菜品。\n\n${conditionPrompt(cond)}${previous}${batch}\n\n硬性限制（每道菜都要逐条核对，不满足就不要列入，绝不能为了凑数而违反）：\n${hardLines || '- 没有额外硬性限制。'}\n\n请输出 1 道首推 + 另外 4 道候选，共 5 道；这 5 道必须全部满足上面的硬性限制。确实无法凑满 5 道时才少给，并在 summary 里说明。每道菜都必须有独立的 matchReason、flavor、ingredients、cookingMethod、cookingTime、estimatedCost、difficulty 和 confidence。\n\n只输出这个 JSON 结构：\n${OUTPUT_SCHEMA}`;
 }
@@ -389,6 +447,7 @@ function normalizeDish(raw, cond) {
   const cookingMethod = str(raw.cookingMethod ?? raw.cookingStyle ?? raw.method, 40) || '做法待确认';
   const cookingTime = str(raw.cookingTime ?? raw.time, 50) || '时长待确认';
   const estimatedCost = str(raw.estimatedCost ?? raw.cost, 70) || '价格待确认';
+  const scene = str(raw.scene ?? raw.suitableScene ?? raw.diningScene, 50);
   const difficultyText = str(raw.difficulty, 20) || '中等';
   const difficulty = /简单|快手|容易/.test(difficultyText) ? 'easy' : /进阶|复杂|困难|挑战/.test(difficultyText) ? 'hard' : 'medium';
   const confidence = str(raw.confidence, 20) || '中等';
@@ -404,6 +463,7 @@ function normalizeDish(raw, cond) {
     cookingMethod,
     cookingTime,
     estimatedCost,
+    scene,
     difficulty: difficultyText,
     matchReason,
     confidence,
@@ -437,6 +497,7 @@ function normalizeDish(raw, cond) {
       status: unavailableCost ? 'unavailable' : 'estimated',
       amount: null,
     },
+    scene,
     difficulty,
     difficultyLabel: difficultyText,
     confidence,
@@ -465,6 +526,7 @@ function normalizeDish(raw, cond) {
       cookingMethod,
       cookingTime,
       estimatedCost,
+      scene,
       difficulty: difficultyText,
       matchReason,
       confidence,
@@ -503,9 +565,10 @@ function errorWith(code, message, status = 500, details = {}) {
   return err;
 }
 
-async function requestModel(cond, aiConfig, { batchIndex, excludedDishes, feedback }) {
+async function requestModel(cond, aiConfig, { batchIndex, excludedDishes, feedback, onEvent, seen, signal }) {
   const messages = [{ role: 'user', content: userPrompt(cond, { batchIndex, excludedDishes }) }];
   const system = `${SYSTEM_PROMPT}\n\n${feedback ? `上一次输出不合格：${feedback}\n请修正格式并重新输出完整 JSON。\n\n` : ''}`;
+  let buffer = '';
   const raw = await complete({
     baseUrl: aiConfig.baseUrl,
     apiKey: aiConfig.apiKey,
@@ -516,6 +579,13 @@ async function requestModel(cond, aiConfig, { batchIndex, excludedDishes, feedba
     maxTokens: 4200,
     timeout: 90000,
     stream: true,
+    signal,
+    onDelta: onEvent
+      ? (delta) => {
+          buffer += delta;
+          emitRecommendationPartial(parsePartialJson(buffer), onEvent, seen);
+        }
+      : undefined,
   });
   const parsed = extractJSON(raw);
   if (!parsed) return { parsed: null, reason: '返回内容不是可解析的 JSON' };
@@ -548,7 +618,7 @@ function cardMeta(dishes, cond, aiConfig, batchIndex, excludedCount) {
   };
 }
 
-async function recommend({ conditions, aiConfig, batchIndex = 0, excludedDishIds = [], excludedDishNames = [] }) {
+async function recommend({ conditions, aiConfig, batchIndex = 0, excludedDishIds = [], excludedDishNames = [], onEvent = null, signal } = {}) {
   const baseCond = conditions || normalizeConditions({});
   const excludedDishes = unique([
     ...(excludedDishNames || []),
@@ -561,16 +631,32 @@ async function recommend({ conditions, aiConfig, batchIndex = 0, excludedDishIds
 
   let parsed = null;
   let lastReason = '';
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const seen = new Set();
+  // 流式模式不重试：已经推给用户的内容不能因为第二次尝试而改名或消失。
+  // 失败时由 SSE 发送明确的 error，前端保留已经生成的部分并允许用户重试。
+  const maxAttempts = onEvent ? 1 : 2;
+  onEvent?.({
+    type: 'status',
+    stage: 'recommendation',
+    label: 'AI 正在理解你的条件',
+    detail: '先确定最合适的一道菜，再展开推荐理由和菜品信息。',
+  });
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (signal?.aborted) throw Object.assign(new Error('生成已取消'), { code: 'aborted' });
     try {
       const result = await requestModel(cond, aiConfig, {
         batchIndex,
         excludedDishes,
         feedback: attempt === 0 ? '' : lastReason,
+        onEvent,
+        seen,
+        signal,
       });
       parsed = result.parsed;
       if (parsed) {
         if (parsed.totalGenerated >= 5) break;
+        // 流式模式已经展示首推，不再为了凑 5 道重新生成；少于 5 道如实说明。
+        if (maxAttempts === 1) break;
         if (attempt === 0) {
           lastReason = `上一次只给出 ${parsed.totalGenerated} 道符合条件（含避开已展示菜名）的菜，数量不足；多是菜名与已展示重复，或价格/时间/难度超限。请换 5 道真正不同的新菜，逐道核对忌口、预算、时间、难度，并确认菜名没有出现在已展示清单里。`;
           parsed = null;

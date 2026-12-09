@@ -147,10 +147,6 @@ body.azao-open .bottom-nav .nav-item.is-active .icon {
   padding-bottom: calc(var(--nav-height) + var(--safe-bottom) + 20px);
 }
 
-.chat-composer {
-  bottom: calc(var(--nav-height) + var(--safe-bottom) + 24px);
-}
-
 /* ---------- 常驻主视图：只占导航栏上方，不遮挡五栏导航 ---------- */
 .azao-layer {
   position: fixed;
@@ -202,13 +198,17 @@ body.azao-open .bottom-nav .nav-item.is-active .icon {
 }
 
 /* ---------- 头部 ---------- */
+/* 固定在滚动主体之外：只有 .azao-body 滚动，头部不参与滚动；
+   状态/模型信息和右上角菜单始终保留，不被推荐示例或输入区挤走。 */
 .azao-head {
   position: relative;
   z-index: 8;
   display: flex;
   flex: 0 0 auto;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   min-height: 56px;
   max-width: 820px;
   width: 100%;
@@ -222,6 +222,7 @@ body.azao-open .bottom-nav .nav-item.is-active .icon {
 
 .azao-status {
   display: inline-flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 6px;
   max-width: calc(100% - 46px);
@@ -1646,10 +1647,6 @@ body.azao-open .bottom-nav .nav-item.is-active .icon {
     padding-bottom: calc(var(--nav-height) + var(--safe-bottom) + 18px);
   }
 
-  .chat-composer {
-    bottom: calc(var(--nav-height) + var(--safe-bottom) + 20px);
-  }
-
   :root {
     --azao-size: 74px;
     --azao-protrude: 17px;
@@ -1737,4 +1734,237 @@ body.azao-open .bottom-nav .nav-item.is-active .icon {
   .azao-body {
     scroll-behavior: auto;
   }
+}
+
+/* ---------- 语音聆听状态 ---------- */
+.azao-listening {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 8px;
+  margin: 0 3px 7px;
+  padding: 6px 10px;
+  border: 1px solid rgba(185, 65, 50, 0.16);
+  border-radius: 12px;
+  background: rgba(185, 65, 50, 0.07);
+  color: var(--brand);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.azao-listening[hidden] {
+  display: none;
+}
+
+.azao-listening__wave {
+  display: flex;
+  flex: 0 0 auto;
+  height: 14px;
+  align-items: center;
+  gap: 2px;
+}
+
+.azao-listening__wave i {
+  display: block;
+  width: 2px;
+  height: 5px;
+  border-radius: 2px;
+  background: currentColor;
+  animation: azao-voice-wave 0.75s ease-in-out infinite;
+}
+
+.azao-listening__wave i:nth-child(2) {
+  height: 11px;
+  animation-delay: 0.12s;
+}
+
+.azao-listening__wave i:nth-child(3) {
+  height: 8px;
+  animation-delay: 0.24s;
+}
+
+.azao-listening__wave i:nth-child(4) {
+  height: 4px;
+  animation-delay: 0.36s;
+}
+
+.azao-listening__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.azao-inputbar__voice.is-recording {
+  color: var(--brand);
+  background: var(--brand-wash);
+}
+
+@keyframes azao-voice-wave {
+  0%,
+  100% {
+    transform: scaleY(0.65);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleY(1.35);
+    opacity: 1;
+  }
+}
+
+/* ---------- 动态示例：固定最小高度，避免切换时抖动 ---------- */
+.azao-prompt {
+  min-height: 51px;
+  align-items: flex-start;
+}
+
+.azao-prompt > span:nth-child(2) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* ---------- 智能菜谱结构化卡片 ---------- */
+.azao-generated__hero {
+  overflow: hidden;
+  margin: 2px 0 9px;
+  border-radius: 12px;
+  background: var(--surface-3);
+  aspect-ratio: 16 / 9;
+}
+
+.azao-generated__image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.azao-generated__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 7px 0 9px;
+}
+
+.azao-generated__meta span {
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: var(--brand-wash);
+  color: var(--brand);
+  font-size: 10px;
+}
+
+.azao-generated__fold {
+  margin-top: 8px;
+  border-top: 1px dashed rgba(64, 48, 34, 0.12);
+  padding-top: 7px;
+}
+
+.azao-generated__fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  list-style: none;
+}
+
+.azao-generated__fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.azao-generated__fold > summary span {
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.azao-generated__columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 7px;
+}
+
+.azao-generated__columns h5 {
+  margin: 0 0 4px;
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.azao-generated__columns ul,
+.azao-generated__steps {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.azao-generated__columns li,
+.azao-generated__steps li {
+  display: flex;
+  justify-content: space-between;
+  gap: 7px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.azao-generated__columns li b {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.azao-generated__steps {
+  margin-top: 8px;
+  gap: 8px;
+}
+
+.azao-generated__steps li {
+  justify-content: flex-start;
+}
+
+.azao-generated__step-no {
+  display: grid;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--brand-wash);
+  color: var(--brand);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.azao-generated__steps li div {
+  min-width: 0;
+}
+
+.azao-generated__steps strong {
+  display: block;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.azao-generated__steps p {
+  margin: 2px 0 0;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.azao-generated__steps em {
+  display: block;
+  margin-top: 2px;
+  color: var(--faint);
+  font-size: 10px;
+  font-style: normal;
 }

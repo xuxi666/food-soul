@@ -1,7 +1,8 @@
 import { dishCard } from '../components/dish-card.js';
 import { CUISINES, TASTES } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
-import { debounce, errorState, html, icon, loadingBlock, notice, pageHeader, qs, skeletonCards } from '../lib/ui.js';
+import { loadAtlasDishes } from '../lib/atlas-data.js';
+import { errorState, html, icon, notice, pageHeader, qs, skeletonCards } from '../lib/ui.js';
 
 const PAGE_SIZE = 24;
 
@@ -18,25 +19,20 @@ export default {
       hasMore: true,
       loading: false,
       aiLoading: false,
-      query: '',
       error: '',
       note: ''
     };
     let seq = 0;
 
     root.innerHTML = html`
-      ${pageHeader({ title: '美食图鉴', sub: '按地域与味型慢慢翻', back: true, actions: html`<a class="icon-button" href="/search" data-nav aria-label="搜索">${icon('search')}</a>` })}
-      <div class="atlas-toolbar">
-        <div class="atlas-search">
-          ${icon('search')}
-          <input class="input" type="search" placeholder="在本分类里找菜名、食材" data-atlas-search autocomplete="off" />
-        </div>
-        <div class="segmented segmented--full">
+      ${pageHeader({ title: '美食图鉴', sub: '按地域与味型慢慢翻', back: true, actions: html`<a class="icon-button" href="/?focus=search" data-nav aria-label="回到首页搜索">${icon('search')}</a>` })}
+      <div class="atlas-filters">
+        <div class="segmented segmented--full atlas-modes">
           <button class="segmented__btn is-on" type="button" data-mode="">全部</button>
           <button class="segmented__btn" type="button" data-mode="cuisine">菜系</button>
           <button class="segmented__btn" type="button" data-mode="taste">味型</button>
         </div>
-        <div class="chip-row" data-atlas-filters hidden></div>
+        <div class="chip-row atlas-chips" data-atlas-filters hidden></div>
       </div>
       <div data-atlas-summary class="atlas-summary"></div>
       <div data-atlas-list></div>
@@ -49,42 +45,43 @@ export default {
     const summary = qs('[data-atlas-summary]', root);
     const moreHost = qs('[data-atlas-more]', root);
 
-    function filtered() {
-      const q = state.query.trim().toLowerCase();
-      if (!q) return state.items;
-      return state.items.filter((dish) => {
-        const hay = [
-          dish.name,
-          dish.nameEn,
-          dish.intro,
-          dish.oneLiner,
-          ...(dish.aliases || []),
-          ...(dish.ingredients || []).map((x) => (typeof x === 'string' ? x : x.name || x.cn || ''))
-        ]
-          .join(' ')
-          .toLowerCase();
-        return hay.includes(q);
-      });
+    function centerActiveFilter(behavior = 'smooth') {
+      if (filters.hidden) return;
+      const active = filters.querySelector('.chip.is-on');
+      if (!active) return;
+      const rowRect = filters.getBoundingClientRect();
+      const activeRect = active.getBoundingClientRect();
+      const delta = activeRect.left + activeRect.width / 2 - (rowRect.left + rowRect.width / 2);
+      filters.scrollTo({ left: filters.scrollLeft + delta, behavior });
     }
 
     function paintFilters() {
       if (!state.mode) {
         filters.hidden = true;
         filters.innerHTML = '';
+        filters.scrollLeft = 0;
         return;
       }
       filters.hidden = false;
       const list = state.mode === 'cuisine' ? CUISINES : TASTES;
       filters.innerHTML = html`
-        <button class="chip ${!state.id ? 'is-on' : ''}" type="button" data-filter="">全部${state.mode === 'cuisine' ? '菜系' : '味型'}</button>
-        ${list.map((item) => html`<button class="chip ${state.id === item.id ? 'is-on' : ''}" type="button" data-filter="${item.id}">${item.name}</button>`)}
+        ${list.map((item) => html`<button class="chip atlas-chip ${state.id === item.id ? 'is-on' : ''}" type="button" data-filter="${item.id}" aria-pressed="${state.id === item.id ? 'true' : 'false'}">${item.name}</button>`)}
       `.toString();
+      requestAnimationFrame(() => centerActiveFilter('auto'));
+    }
+
+    function markActiveFilter(id) {
+      filters.querySelectorAll('[data-filter]').forEach((button) => {
+        const active = button.dataset.filter === id;
+        button.classList.toggle('is-on', active);
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
     }
 
     function paintList() {
-      const hits = filtered();
+      const hits = state.items;
       summary.innerHTML = html`
-        <span><b>${hits.length}</b> 道${state.query ? '匹配' : '已展示'}</span>
+        <span><b>${hits.length}</b> 道已展示</span>
         <span>${state.total ? `站内共 ${state.total} 道` : ''}</span>
       `.toString();
       if (state.loading) {
@@ -102,8 +99,8 @@ export default {
         listHost.innerHTML = html`
           <div class="state-block">
             <div class="state-block__icon">${icon('leaf')}</div>
-            <h3>${state.query ? '这个分类里没有匹配的菜' : '这个分类还没有菜'}</h3>
-            <p>${state.query ? '可以清空搜索，或让 AI 联网再找几道。' : '可以尝试让 AI 联网检索，或切换其它分类。'}</p>
+            <h3>这个分类还没有菜</h3>
+            <p>可以尝试让 AI 联网检索，或切换其它分类。</p>
           </div>
         `.toString();
       } else {
@@ -133,20 +130,8 @@ export default {
       try {
         let res;
         if (!state.mode) {
-          // 服务端无分类时只返回 AI 补全菜（保留旧网页语义）。
-          // APP 图鉴的「全部」按八大菜系并发取全量，再按 id 去重，不新增后端接口。
-          const pages = await Promise.all(
-            CUISINES.map((cuisine) => api.dishes({ kind: 'cuisine', id: cuisine.id, limit: 120 }))
-          );
-          const seen = new Set();
-          const items = [];
-          for (const page of pages) {
-            for (const dish of page.items || []) {
-              if (!dish?.id || seen.has(dish.id)) continue;
-              seen.add(dish.id);
-              items.push(dish);
-            }
-          }
+          // 与首页搜索共用同一条「数字画册全量」读取路径，避免两处数据口径不一致。
+          const items = await loadAtlasDishes();
           res = { items, total: items.length, hasMore: false };
         } else {
           res = await api.dishes({
@@ -205,9 +190,12 @@ export default {
     root.querySelectorAll('[data-mode]').forEach((button) => {
       button.addEventListener('click', () => {
         state.mode = button.dataset.mode;
-        state.id = '';
-        state.query = '';
-        root.querySelector('[data-atlas-search]').value = '';
+        state.id =
+          state.mode === 'cuisine'
+            ? CUISINES[0]?.id || ''
+            : state.mode === 'taste'
+              ? TASTES[0]?.id || ''
+              : '';
         root.querySelectorAll('[data-mode]').forEach((x) => x.classList.toggle('is-on', x === button));
         paintFilters();
         load(true);
@@ -218,17 +206,10 @@ export default {
       const button = event.target.closest('[data-filter]');
       if (!button) return;
       state.id = button.dataset.filter;
-      state.query = '';
-      root.querySelector('[data-atlas-search]').value = '';
-      paintFilters();
+      markActiveFilter(state.id);
+      centerActiveFilter();
       load(true);
     });
-
-    const onSearch = debounce(() => {
-      state.query = root.querySelector('[data-atlas-search]').value;
-      paintList();
-    }, 180);
-    root.querySelector('[data-atlas-search]').addEventListener('input', onSearch);
 
     paintFilters();
     await load(true);

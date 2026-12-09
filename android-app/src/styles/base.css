@@ -30,7 +30,9 @@ body {
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  /* 不能用 hidden：它会让 body 变成独立滚动容器，WebView 的原生触摸滚动会被吞掉。 */
   overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body::before {
@@ -127,6 +129,12 @@ mark {
 .page {
   padding: 0 18px 34px;
   animation: page-in 0.34s var(--ease);
+}
+
+/* 缓存恢复的页面不再播放进入动画：动画从透明/位移开始，会与
+   “返回时立刻看到原位置”的目标冲突。 */
+.page.page--restored {
+  animation: none;
 }
 
 @keyframes page-in {

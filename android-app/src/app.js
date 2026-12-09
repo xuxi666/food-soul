@@ -2,12 +2,11 @@ import { App } from '@capacitor/app';
 import { refreshAuth } from './components/auth.js';
 import { mountAzaoAssistant } from './components/azao-assistant.js';
 import { closeSheet, icon, installImageFallback, installNativeImageLoader, openSheet, toast } from './lib/ui.js';
-import { addBackInterceptor, back, handleSystemBack, installRouter, refreshCurrent, switchTab } from './router.js';
-import { ensureAutoLocation } from './lib/map-auto-location.js';
+import { addBackInterceptor, back, handleSystemBack, installRouter, switchTab } from './router.js';
 
 const NAV = [
   { tab: 'home', href: '/', label: '首页', icon: 'home' },
-  { tab: 'workshop', href: '/workshop', label: '美食工坊', icon: 'sparkles' },
+  { tab: 'workshop', href: '/workshop', label: 'AI味想', icon: 'sparkles' },
   { tab: 'map', href: '/map', label: '食遇', icon: 'globe' },
   { tab: 'profile', href: '/profile', label: '我的', icon: 'user' }
 ];
@@ -184,12 +183,12 @@ function showFirstRunNote() {
         <div class="intro-sheet__mark">食</div>
         <p>APP 与网页共用同一套菜品、菜谱、广场和 AI 服务，但导航、画册阅读和交互是重新设计的移动端，不是网页套壳。</p>
         <ul class="intro-list">
-          <li><b>底部五栏</b><span>首页、美食工坊、AI 助手、食遇、我的</span></li>
+          <li><b>底部五栏</b><span>首页、AI味想、AI 助手、食遇、我的</span></li>
           <li><b>AI 助手</b><span>底部居中的小厨灵，寻味、菜谱、营养和风味都能问</span></li>
-          <li><b>美食工坊</b><span>AI推荐、食材厨房、菜谱制作在同一个工作台里完成</span></li>
+          <li><b>AI味想</b><span>AI推荐、食材厨房、菜谱制作在同一个工作台里完成</span></li>
           <li><b>真实地图</b><span>省份、城市、菜系分布与打卡足迹，来自真实菜品数据</span></li>
           <li><b>数据同源</b><span>菜品与广场内容来自线上 API，不使用假数据</span></li>
-          <li><b>本机优先</b><span>收藏与浏览历史只存在本机；后端暂无同步接口</span></li>
+          <li><b>本机优先</b><span>收藏与搜索记录只存在本机；后端暂无同步接口</span></li>
         </ul>
         ${isNative ? '<p class="intro-sheet__note">当前为原生容器。登录/发帖若失败，请优先检查服务端跨域与 Cookie 配置。</p>' : ''}
       </div>
@@ -219,32 +218,17 @@ export async function startApp() {
   requestAnimationFrame(() => {
     document.getElementById('boot')?.classList.add('is-off');
   });
-  refreshAuth()
-    .then(() => refreshCurrent())
-    .catch(() => {});
+  refreshAuth().catch(() => {});
+  // 从后台回到前台时再确认一次会话；断网或服务端故障不会清登录态，
+  // 只有 /api/auth/me 明确返回游客或 401 才会同步到所有页面。
+  App.addListener('appStateChange', ({ isActive }) => {
+    if (isActive) refreshAuth().catch(() => {});
+  });
   setTimeout(showFirstRunNote, 850);
 
-  // 只在本次 APP 进程首次进入时请求一次前台定位；地图页读取同一份结果，
-  // 切换底部导航不会再次请求，也不会在用户拖动后抢回视角。
-  // 已经存在有效地图视图时连权限都不再打扰，只有首次或没有视图才请求。
-  const hasSavedMapView = () => {
-    try {
-      const saved = JSON.parse(sessionStorage.getItem('foodsoul.map.view.v2') || 'null');
-      return Boolean(
-        saved &&
-          Number.isFinite(Number(saved.lon)) &&
-          Number.isFinite(Number(saved.lat)) &&
-          Number.isFinite(Number(saved.zoom))
-      );
-    } catch {
-      return false;
-    }
-  };
-  if (!hasSavedMapView()) {
-    setTimeout(() => {
-      ensureAutoLocation().catch(() => {});
-    }, 650);
-  }
+  // 定位请求延迟到地图页首次需要时再发起（map.js 的 consumeAutoLocation）。
+  // 启动即请求会和用户刚打开 APP 就点“使用当前位置/打卡”的请求重叠，原生插件
+  // 只保留最后一个请求，旧请求会立刻报“已被替换”，表现为“定位又失败了”。
 
   // 启动后静默检查一次；首次使用的引导弹层还开着时跳过，避免两个弹层打架。
   setTimeout(() => {

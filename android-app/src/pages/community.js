@@ -2,7 +2,7 @@ import { openAuthSheet } from '../components/auth.js';
 import { communityPostCard, likeButtonContent, openPostGallery, postTags } from '../components/community-post.js';
 import { POST_SORTS } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
-import { navigate } from '../router.js';
+import { addBackInterceptor, navigate, removeBackInterceptor } from '../router.js';
 import { currentUser, isPostFavorite, recordInteraction } from '../lib/store.js';
 import { html, icon, qs, skeletonCards, toast } from '../lib/ui.js';
 
@@ -332,6 +332,14 @@ export default {
       feed.classList.remove('community-feed--search');
       paintFeed();
     }
+
+    // 广场搜索是页面内部的子状态，物理返回键应先收起搜索，而不是直接弹栈。
+    const searchBackInterceptor = () => {
+      if (!state.searchActive) return false;
+      closeSearch();
+      return true;
+    };
+    addBackInterceptor(searchBackInterceptor);
 
     function syncCardFavorites() {
       root.querySelectorAll('[data-post-fav]').forEach((button) => {
@@ -664,6 +672,7 @@ export default {
 
     return {
       onShow() {
+        addBackInterceptor(searchBackInterceptor);
         const userId = currentUser()?.id || '';
         if (userId !== state.userId) {
           // 换账号后必须重新拉取，卡片上的 likedBy 不能沿用上一个账号。
@@ -674,6 +683,9 @@ export default {
         }
         fitCardTags(feed);
         syncCardFavorites();
+      },
+      onLeave() {
+        removeBackInterceptor(searchBackInterceptor);
       }
     };
   }

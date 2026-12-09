@@ -10,6 +10,13 @@
       "image": "/dishes/mapo-tofu.jpg"
     },
     {
+      "name": "红烧肉",
+      "aliases": [
+        "家常红烧肉"
+      ],
+      "image": "/dishes/hongshaorou.jpg"
+    },
+    {
       "name": "水煮鱼",
       "aliases": [
         "水煮鱼片"

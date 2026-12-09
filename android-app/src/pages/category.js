@@ -23,7 +23,7 @@ export default {
     let seq = 0;
 
     root.innerHTML = html`
-      ${pageHeader({ title: meta.name, sub: isTaste ? '味型图鉴' : meta.en, back: true, actions: html`<a class="icon-button" href="/search" data-nav aria-label="搜索">${icon('search')}</a>` })}
+      ${pageHeader({ title: meta.name, sub: isTaste ? '味型图鉴' : meta.en, back: true, actions: html`<a class="icon-button" href="/?focus=search" data-nav aria-label="回到首页搜索">${icon('search')}</a>` })}
       <section class="category-hero" style="--accent:${meta.accent || meta.color || '#b94132'}">
         <div class="category-hero__seal">${meta.name.slice(0, 1)}</div>
         <span class="eyebrow">${isTaste ? 'Taste Profile' : 'Regional Cuisine'}</span>

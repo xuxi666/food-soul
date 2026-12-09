@@ -1,16 +1,23 @@
 /**
  * 单次前台定位。用于「附近美食」与打卡位置，不做后台追踪。
- * 原生走 @capacitor/geolocation；浏览器开发态走 navigator.geolocation。
+ * Android 原生走系统 LocationManager（不依赖 Google Play 服务）；
+ * 浏览器开发态走 navigator.geolocation。
  */
-import { Capacitor } from '@capacitor/core';
-import { Geolocation } from '@capacitor/geolocation';
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { App } from '@capacitor/app';
 import { sameAdminName } from './geo.js';
 import { api } from './api.js';
+
+const NativeGeolocation = registerPlugin('NativeGeolocation');
 
 const DEFAULT_TIMEOUT = 12_000;
 const COARSE_TIMEOUT = 15_000;
 const DEFAULT_MAX_AGE = 30_000;
 const COARSE_MAX_AGE = 5 * 60_000;
+// 最后一次兜底：只读系统缓存位置，绝不再等 GPS。是否使用由页面明确询问用户。
+const CACHED_MAX_AGE = 7 * 24 * 60 * 60_000;
+const CACHED_RECENT_MAX_AGE = 24 * 60 * 60_000;
+const CACHED_TIMEOUT = 1_500;
 
 const ERROR_MESSAGES = {
   PERMISSION_DENIED: '定位权限未开启，请在系统设置中允许定位，或手动选择城市',
@@ -62,16 +69,95 @@ function readPosition(pos) {
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
     throw locationError('UNAVAILABLE');
   }
+  const ageMs = Number(pos?.ageMs);
   return {
     latitude,
     longitude,
     accuracy: Number(pos?.coords?.accuracy),
-    timestamp: pos?.timestamp
+    timestamp: pos?.timestamp,
+    ageMs: Number.isFinite(ageMs) ? ageMs : null,
+    // 原生插件在返回系统缓存位置时会标记 stale；网页端没有这个标记。
+    stale: Boolean(pos?.stale)
   };
 }
 
 function canFallback(error) {
   return error?.code === 'TIMEOUT' || error?.code === 'UNAVAILABLE';
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * APP 从后台被拉起、息屏后刚点亮时，WebView 可能已经执行 JS，但 Activity
+ * 还没真正回到前台。Android 14+ 对前台定位有更严格的判定，过早请求会
+ * 直接抛 UNAVAILABLE；先等页面可见再取位置，避免把“还没准备好”误报成定位失败。
+ */
+async function waitForVisible(timeout = 4000) {
+  if (typeof document === 'undefined' || document.visibilityState === 'visible') return;
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      document.removeEventListener('visibilitychange', onChange);
+      clearTimeout(timer);
+      resolve();
+    };
+    const onChange = () => {
+      if (document.visibilityState === 'visible') finish();
+    };
+    const timer = setTimeout(finish, timeout);
+    document.addEventListener('visibilitychange', onChange);
+  });
+}
+
+/**
+ * 部分 Android WebView 在 Activity 暂停时仍报告 visibilityState=visible；
+ * 以前台状态为准再确认一次，避免从通知栏/后台唤起瞬间请求定位被系统拒绝。
+ */
+async function waitForActive(timeout = 4000) {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    const state = await App.getState();
+    if (state?.isActive) return;
+  } catch {
+    return;
+  }
+  await new Promise((resolve) => {
+    let settled = false;
+    let handle = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (handle) {
+        handle.then((listener) => listener?.remove()).catch(() => {});
+      }
+      resolve();
+    };
+    const timer = setTimeout(finish, timeout);
+    handle = App.addListener('appStateChange', (state) => {
+      if (state?.isActive) finish();
+    }).catch(() => null);
+  });
+}
+
+/**
+ * 原生调用一次 UNAVAILABLE 时不要立刻判失败：部分机型在刚唤醒、定位服务
+ * 刚初始化时会瞬时返回“暂时无法获取位置”，稍等后重试通常就能拿到首点。
+ * 只重试 UNAVAILABLE；权限拒绝、定位关闭和超时都直接交给上层处理。
+ */
+async function nativePosition(options) {
+  try {
+    return readPosition(await NativeGeolocation.getCurrentPosition(options));
+  } catch (rawError) {
+    const error = normalizeLocationError(rawError);
+    if (error.code !== 'UNAVAILABLE') throw error;
+    await wait(900);
+    return readPosition(await NativeGeolocation.getCurrentPosition(options));
+  }
 }
 
 /**
@@ -80,42 +166,77 @@ function canFallback(error) {
  * 第二次使用低精度并接受 5 分钟内的缓存位置，通常能立即返回可用坐标。
  */
 async function withCoarseFallback(invoke, attempts) {
-  let firstError = null;
+  let firstTimeout = null;
+  let lastError = null;
   for (let index = 0; index < attempts.length; index += 1) {
     try {
       return await invoke(attempts[index]);
     } catch (rawError) {
       const error = normalizeLocationError(rawError);
-      if (!firstError) {
-        firstError = error;
-        if (!canFallback(error)) throw error;
-        continue;
-      }
+      lastError = error;
+      if (error.code === 'TIMEOUT' && !firstTimeout) firstTimeout = error;
       if (!canFallback(error)) throw error;
-      // 两次都失败时优先保留“超时”，它比泛化的“不可用”更有指导意义。
-      throw firstError.code === 'TIMEOUT' ? firstError : error;
+      // 还有下一次尝试就继续。以前的实现固定两次后直接抛错，导致新加的
+      // “读取系统缓存位置”第三步永远不会执行。
+      if (index === attempts.length - 1) {
+        throw firstTimeout || error;
+      }
     }
   }
-  throw firstError || locationError('UNAVAILABLE');
+  throw firstTimeout || lastError || locationError('UNAVAILABLE');
 }
 
-export async function getCurrentPosition({
+let activePositionRequest = null;
+
+/**
+ * 同一时间只允许一个原生定位请求。原生插件为了防悬挂会“新请求取消旧请求”，
+ * 如果启动定位和用户主动定位重叠，两边会互相取消并快速报失败；这里合并成
+ * 同一个 Promise，谁先发起谁的超时参数生效，但所有调用方共享结果。
+ */
+export function getCurrentPosition(options = {}) {
+  if (activePositionRequest) return activePositionRequest;
+  const request = requestCurrentPosition(options);
+  activePositionRequest = request;
+  const clear = () => {
+    if (activePositionRequest === request) activePositionRequest = null;
+  };
+  request.then(clear, clear);
+  return request;
+}
+
+async function requestCurrentPosition({
   timeout = DEFAULT_TIMEOUT,
   maximumAge = DEFAULT_MAX_AGE
 } = {}) {
   const attempts = [
     { enableHighAccuracy: true, timeout, maximumAge },
     {
+      // 先快速看一眼 24 小时内的系统缓存；有就立即交给界面确认，
+      // 不再让用户为了一个已知的旧位置再等 15 秒网络定位。
+      enableHighAccuracy: false,
+      timeout: CACHED_TIMEOUT,
+      maximumAge: CACHED_RECENT_MAX_AGE
+    },
+    {
       enableHighAccuracy: false,
       timeout: Math.max(timeout, COARSE_TIMEOUT),
       maximumAge: Math.max(maximumAge, COARSE_MAX_AGE)
+    },
+    {
+      // 最后兜底：室内/地下等完全没有新定位时，7 天内的 last known 也能用，
+      // 但界面必须提示“上次位置”，不能冒充实时定位。
+      enableHighAccuracy: false,
+      timeout: CACHED_TIMEOUT,
+      maximumAge: CACHED_MAX_AGE
     }
   ];
 
   if (Capacitor.isNativePlatform()) {
+    await waitForActive();
+    await waitForVisible();
     let permission;
     try {
-      permission = await Geolocation.requestPermissions();
+      permission = await NativeGeolocation.requestPermissions();
     } catch (error) {
       throw normalizeLocationError(error);
     }
@@ -127,7 +248,7 @@ export async function getCurrentPosition({
     // Android 12+ 允许用户只给“大致位置”。这时再请求高精度会被系统直接拒绝，
     // 不应把这种情况误报成定位失败；直接从网络定位开始。
     return withCoarseFallback(
-      (options) => Geolocation.getCurrentPosition(options).then(readPosition),
+      (options) => nativePosition(options),
       fineGranted ? attempts : attempts.slice(1)
     );
   }
@@ -215,4 +336,14 @@ export function formatAccuracy(meters) {
   if (!Number.isFinite(meters)) return '';
   if (meters < 100) return `约 ${Math.round(meters)} 米`;
   return `约 ${(meters / 1000).toFixed(1)} 公里`;
+}
+
+/** 给“上次定位”提示用，避免把很久以前的坐标说成刚刚定位。 */
+export function formatLocationAge(ageMs) {
+  const value = Number(ageMs);
+  if (!Number.isFinite(value) || value < 0) return '时间未知';
+  if (value < 60_000) return '刚刚';
+  if (value < 60 * 60_000) return `${Math.round(value / 60_000)} 分钟前`;
+  if (value < 24 * 60 * 60_000) return `${Math.round(value / (60 * 60_000))} 小时前`;
+  return `${Math.round(value / (24 * 60 * 60_000))} 天前`;
 }

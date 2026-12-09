@@ -13,7 +13,7 @@
 
 const MODULE_DEFS = Object.freeze({
   home: { label: '首页', rootView: 'home-root', rootPath: '/', aux: false },
-  workshop: { label: '美食工坊', rootView: 'workshop-root', rootPath: '/workshop', aux: false },
+  workshop: { label: 'AI味想', rootView: 'workshop-root', rootPath: '/workshop', aux: false },
   map: { label: '食遇', rootView: 'map-root', rootPath: '/map', aux: false },
   profile: { label: '我的', rootView: 'profile-root', rootPath: '/profile', aux: false },
   ai: { label: 'AI 助手', rootView: 'ai-root', rootPath: '', aux: true }

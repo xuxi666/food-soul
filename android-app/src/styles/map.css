@@ -1443,6 +1443,22 @@
   background: #f0ebe1;
 }
 
+.checkin-detail__dish > .checkin-detail__dish-mark {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  place-items: center;
+  border-radius: 11px;
+  color: var(--brand);
+  background: var(--brand-wash);
+}
+
+.checkin-detail__dish-mark .icon {
+  width: 18px;
+  height: 18px;
+}
+
 .checkin-detail__dish > span {
   display: flex;
   min-width: 0;

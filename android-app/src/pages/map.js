@@ -14,6 +14,7 @@ import {
   toast
 } from '../lib/ui.js';
 import { ChinaMap } from '../lib/map-engine.js';
+import { addBackInterceptor, removeBackInterceptor } from '../router.js';
 import { CUISINES, TASTES } from '../data/taxonomy.js';
 import {
   MAP_CUISINE_COLORS,
@@ -24,6 +25,7 @@ import {
 import {
   findCatalogCity,
   formatAccuracy,
+  formatLocationAge,
   getCurrentPosition,
   reverseGeocode
 } from '../lib/location.js';
@@ -157,6 +159,7 @@ export default {
       location: null,
       autoApplied: false,
       autoErrorShown: false,
+      autoStaleShown: false,
       savedView: false,
       userInteracted: false,
       queryFocus: false,
@@ -210,6 +213,19 @@ export default {
       if (!map || state.autoApplied || !location) return false;
       if (location.error) {
         if (!state.savedView && !state.queryFocus) showAutoLocationError(location);
+        return false;
+      }
+      // 缓存位置可能是几天前的，不能一进地图就当成“当前位置”把视角抢过去。
+      // 用户主动点定位按钮时再明确询问是否使用上次位置。
+      if (location.stale) {
+        if (!state.autoStaleShown && !state.savedView && !state.queryFocus) {
+          state.autoStaleShown = true;
+          toast(
+            `没有拿到新定位；可点定位按钮使用上次位置（${formatLocationAge(location.ageMs)}），或手动选择城市`,
+            'info',
+            4200
+          );
+        }
         return false;
       }
       if (state.savedView || state.queryFocus || state.userInteracted) return false;
@@ -376,6 +392,13 @@ export default {
       panel.innerHTML = '';
     }
 
+    // 城市面板是一层临时菜单：返回键先收起它，再考虑离开地图/模块。
+    const cityPanelBackInterceptor = () => {
+      if (!panel || panel.hidden) return false;
+      closeCityPanel();
+      return true;
+    };
+
     async function selectCity(cityId, { focus = true, open = true } = {}) {
       const city = state.catalog?.cities?.find((x) => x.id === cityId);
       if (!city) return;
@@ -503,7 +526,10 @@ export default {
         zoom: view.zoom,
         selectedCityId: view.selectedCityId || state.selectedCity?.id || '',
         mode: state.mode,
-        activeId: state.activeId
+        activeId: state.activeId,
+        // 来源筛选也是地图状态的一部分；只存视角会让用户返回后看到
+        // “位置正确、筛选却被重置成全部”。
+        sourceFilter: state.sourceFilter
       });
     }
 
@@ -563,6 +589,9 @@ export default {
         if (saved) {
           state.mode = saved.mode === 'taste' ? 'taste' : 'cuisine';
           state.activeId = saved.activeId || '';
+          state.sourceFilter = ['all', 'dish', 'checkin'].includes(saved.sourceFilter)
+            ? saved.sourceFilter
+            : 'all';
           state.selectedCity = catalog.cities.find((city) => city.id === saved.selectedCityId) || null;
           qsa('[data-map-mode]', root).forEach((button) => {
             button.classList.toggle('is-active', button.dataset.mapMode === state.mode);
@@ -606,7 +635,7 @@ export default {
           }
         }
         await refreshCheckins();
-        map.setSourceFilter(state.sourceFilter);
+        setSourceFilter(state.sourceFilter);
         if (focusCheckin) {
           // 广场帖子 → 地图：优先定位到打卡保存的坐标；城市级打卡则定位到城市中心，
           // 并在详情里明确标注“大致位置”，不把城市中心伪装成门店地址。
@@ -732,7 +761,7 @@ export default {
       );
       const approx = checkin.locationPrecision !== 'exact';
       const postActive = Boolean(checkin.postId && !checkin.postDeleted);
-      const dishName = checkin.dish?.name || '';
+      const dishName = checkin.dishName || checkin.dish?.name || '';
       const title = dishName || checkin.cityName || '美食打卡';
       const sheet = openSheet({
         title: '用户打卡',
@@ -761,7 +790,7 @@ export default {
                             ${item.photo
                               ? image(item.photo, '打卡照片', { name: '打卡照片', className: 'map-checkin-list__img' })
                               : html`<span class="map-checkin-list__img map-checkin-list__img--empty">${icon('camera')}</span>`}
-                            <span><strong>${item.checkin.author?.name || '食客'}${item.checkin.dish?.name ? ` · ${item.checkin.dish.name}` : ''}</strong><small>${formatTime(item.checkin.createdAt)} · ${item.checkin.locationPrecision === 'exact' ? '精确位置' : '大致位置'}</small></span>
+                            <span><strong>${item.checkin.author?.name || '食客'}${item.checkin.dishName || item.checkin.dish?.name ? ` · ${item.checkin.dishName || item.checkin.dish.name}` : ''}</strong><small>${formatTime(item.checkin.createdAt)} · ${item.checkin.locationPrecision === 'exact' ? '精确位置' : '大致位置'}</small></span>
                             ${icon('chevronRight')}
                           </button>
                         `
@@ -829,7 +858,7 @@ export default {
                 `;
               }
               const checkin = item.entry?.checkin;
-              const title = checkin?.dish?.name || checkin?.cityName || '美食打卡';
+              const title = checkin?.dishName || checkin?.dish?.name || checkin?.cityName || '美食打卡';
               return html`
                 <button type="button" class="map-dish-list__item" data-cluster-photo="${index}">
                   ${image(item.entry?.photo, title, { name: title, className: 'map-dish-list__img' })}
@@ -1065,6 +1094,17 @@ export default {
       let pos = null;
       try {
         pos = await getCurrentPosition();
+        if (pos.stale) {
+          const useCached = await openConfirm({
+            title: '当前没有新定位',
+            message: `系统只返回了${formatLocationAge(pos.ageMs)}的缓存位置。如果已经移动，它可能不是你现在所在的位置；仍要使用它吗？`,
+            confirmText: '使用上次位置'
+          });
+          if (!useCached) {
+            toast('已取消使用上次位置；可手动选择省、市、区县', 'info', 2800);
+            return;
+          }
+        }
         let address;
         try {
           address = await reverseGeocode(pos.latitude, pos.longitude);
@@ -1076,7 +1116,12 @@ export default {
             accuracy: pos.accuracy,
             degraded: true
           };
-          map?.setUserLocation(pos.latitude, pos.longitude, pos.accuracy, '当前位置（地址待确认）');
+          map?.setUserLocation(
+            pos.latitude,
+            pos.longitude,
+            pos.accuracy,
+            pos.stale ? '上次位置（地址待确认）' : '当前位置（地址待确认）'
+          );
           map?.focusUser(pos.latitude, pos.longitude, 13);
           renderLocationCard();
           throw reverseError;
@@ -1091,7 +1136,9 @@ export default {
           pos.latitude,
           pos.longitude,
           pos.accuracy,
-          address.city ? `${address.city}${address.district ? ` · ${address.district}` : ''}` : '当前位置'
+          `${pos.stale ? '上次位置' : '当前位置'}${
+            address.city ? ` · ${address.city}${address.district ? `·${address.district}` : ''}` : ''
+          }`
         );
         map?.focusUser(pos.latitude, pos.longitude, 13);
         const city = findCatalogCity(state.catalog?.cities || [], address);
@@ -1194,10 +1241,12 @@ export default {
 
     renderChips();
     renderLegend();
+    addBackInterceptor(cityPanelBackInterceptor);
     await loadAll();
 
     return {
       onShow({ reopenQuery = false } = {}) {
+        addBackInterceptor(cityPanelBackInterceptor);
         map?.resize();
         state.user = currentUser();
         if (!state.savedView && !state.autoApplied) consumeAutoLocation();
@@ -1209,6 +1258,7 @@ export default {
         }
       },
       onLeave() {
+        removeBackInterceptor(cityPanelBackInterceptor);
         persistView();
         closeSheet();
       }

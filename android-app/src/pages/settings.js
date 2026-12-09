@@ -1,10 +1,8 @@
 import { APP_NAME, APP_VERSION } from '../config.js';
 import {
-  clearHistory,
   clearSearchHistory,
   currentUser,
   listFavorites,
-  listHistory,
   listInteractions,
   listPostFavorites,
   listSearchHistory
@@ -19,7 +17,6 @@ export default {
       const user = currentUser();
       const counts = {
         favorites: listFavorites().length + listPostFavorites().length,
-        history: listHistory().length,
         interactions: listInteractions().length,
         searches: listSearchHistory().length
       };
@@ -37,29 +34,21 @@ export default {
         <section class="section">
           <div class="section-title"><div><h2>本机数据</h2><p>只存在这台设备，不随后台账号同步</p></div></div>
           <div class="settings-list">
-            <button class="settings-row" type="button" data-clear-history><span>${icon('trash')} 清空浏览历史</span><em>${counts.history} 条</em></button>
             <button class="settings-row" type="button" data-clear-search><span>${icon('search')} 清空搜索记录</span><em>${counts.searches} 条</em></button>
           </div>
-          <p class="profile-foot">收藏 ${counts.favorites} · 浏览 ${counts.history} · 互动 ${counts.interactions} · 搜索 ${counts.searches}</p>
+          <p class="profile-foot">收藏 ${counts.favorites} · 互动 ${counts.interactions} · 搜索 ${counts.searches}</p>
         </section>
 
         <section class="section">
           <div class="section-title"><div><h2>边界说明</h2><p>不把“本机”写成“云端”</p></div></div>
           <div class="notice">
-            <p>收藏、浏览历史、搜索记录和互动记录保存在本机 localStorage；换设备不会同步。账号、帖子与菜谱数据由服务端保存。</p>
+            <p>收藏、搜索记录和互动记录保存在本机 localStorage；换设备不会同步。账号、帖子与菜谱数据由服务端保存。</p>
           </div>
         </section>
 
         <p class="profile-foot">${APP_NAME} · v${APP_VERSION} · 与网页端共用后端、数据库和账号；前端代码与路由独立。</p>
       `;
 
-      qs('[data-clear-history]', root)?.addEventListener('click', async () => {
-        const ok = await openConfirm({ title: '清空浏览历史', message: '只清除这台设备上的浏览记录，不影响账号。', confirmText: '清空', danger: true });
-        if (!ok) return;
-        clearHistory();
-        toast('已清空本机历史', 'ok');
-        paint();
-      });
       qs('[data-clear-search]', root)?.addEventListener('click', async () => {
         const ok = await openConfirm({ title: '清空搜索记录', message: '只清除这台设备上的搜索词，不影响账号。', confirmText: '清空', danger: true });
         if (!ok) return;

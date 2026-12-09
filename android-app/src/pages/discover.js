@@ -6,16 +6,16 @@ export default {
   tab: 'home',
   mount(root) {
     root.innerHTML = html`
-      ${pageHeader({ title: '探索', sub: '从菜系、味型与场景进入', back: true, actions: html`<a class="icon-button" href="/search" data-nav aria-label="搜索">${icon('search')}</a>` })}
+      ${pageHeader({ title: '探索', sub: '从菜系、味型与场景进入', back: true, actions: html`<a class="icon-button" href="/?focus=search" data-nav aria-label="回到首页搜索">${icon('search')}</a>` })}
       <section class="discover-hero">
         <div>
           <span class="eyebrow">Atlas & Flavor</span>
           <h1>中国菜，不止<br /><em>一张菜单。</em></h1>
           <p>按地域看脾气，按味道找共鸣。也可以让场景替你决定这一顿。</p>
         </div>
-        <a class="discover-search" href="/search" data-nav>
+        <a class="discover-search" href="/?focus=search" data-nav>
           ${icon('search')}
-          <span>搜菜名、食材、菜系</span>
+          <span>回首页搜菜名、食材、菜系</span>
           <kbd>检索</kbd>
         </a>
       </section>

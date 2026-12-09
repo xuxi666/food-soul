@@ -20,6 +20,7 @@ import { wgs84ToGcj02 } from '../lib/geo.js';
 import {
   findCatalogCity,
   formatAccuracy,
+  formatLocationAge,
   getCurrentPosition,
   reverseGeocode
 } from '../lib/location.js';
@@ -27,10 +28,6 @@ import {
 function newClientId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID().replace(/-/g, '');
   return `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function dishOptionLabel(dish) {
-  return `${dish.name}${dish.cityName ? ` · ${dish.cityName}` : ''}${dish.cuisineName ? ` · ${dish.cuisineName}` : ''}`;
 }
 
 export default {
@@ -44,7 +41,7 @@ export default {
       catalog: null,
       current: null,
       cityId: ctx.query?.city || '',
-      dishId: ctx.query?.dish || '',
+      dishName: '',
       content: '',
       tastes: new Set(),
       photos: [],
@@ -74,6 +71,9 @@ export default {
           <button class="btn btn--primary btn--wide" type="button" data-open-auth>登录 / 注册</button>
         </section>
       `;
+      qs('[data-open-auth]', root)?.addEventListener('click', () => {
+        openAuthSheet({ message: '登录后才能留下打卡。' });
+      });
     }
 
     async function boot() {
@@ -81,7 +81,7 @@ export default {
         gate();
         return;
       }
-      root.innerHTML = html`${pageHeader({ title: isEdit ? '编辑打卡' : '新建打卡', sub: '选择城市、写下这一口', back: true })}<div class="checkin-loading">${icon('compass')} 正在读取城市与菜品…</div>`;
+      root.innerHTML = html`${pageHeader({ title: isEdit ? '编辑打卡' : '新建打卡', sub: '选择城市、写下这一口', back: true })}<div class="checkin-loading">${icon('compass')} 正在读取城市信息…</div>`;
       try {
         const catalog = await api.map.catalog();
         state.catalog = catalog;
@@ -96,7 +96,8 @@ export default {
           }
           state.current = checkin;
           state.cityId = checkin.cityId || '';
-          state.dishId = checkin.dishId || '';
+          // 新记录读 dishName；旧记录回退到关联图鉴菜名，编辑时直接变成可改的文本。
+          state.dishName = checkin.dishName || checkin.dish?.name || '';
           state.content = checkin.content || '';
           state.tastes = new Set(checkin.tasteTags || []);
           state.photos = (checkin.photos || []).map((url, index) => ({ id: `old-${index}`, url, status: 'done' }));
@@ -123,7 +124,7 @@ export default {
           ${pageHeader({ title: isEdit ? '编辑打卡' : '新建打卡', back: true })}
           <div class="card checkin-error">
             <h2>暂时打不开打卡</h2>
-            <p>${error?.message || '城市或菜品数据加载失败'}</p>
+            <p>${error?.message || '城市数据加载失败'}</p>
             <button class="btn btn--primary" type="button" data-retry>重新加载</button>
           </div>
         `;
@@ -136,15 +137,6 @@ export default {
         .map(
           (city) =>
             `<option value="${city.id}" ${state.cityId === city.id ? 'selected' : ''}>${city.name} · ${city.provinceName}</option>`
-        )
-        .join('');
-    }
-
-    function dishOptions() {
-      return (state.catalog?.dishes || [])
-        .map(
-          (dish) =>
-            `<option value="${dish.id}" ${state.dishId === dish.id ? 'selected' : ''}>${dishOptionLabel(dish)}</option>`
         )
         .join('');
     }
@@ -272,13 +264,18 @@ export default {
               <span class="checkin-optional">可选</span>
             </div>
             <label class="field">
-              <span>关联菜品 <small>从站内 81 道有地域归属的菜里选</small></span>
-              <select name="dishId" data-dish-select>
-                <option value="">不关联具体菜品</option>
-                ${raw(dishOptions())}
-              </select>
+              <span>吃了什么 <small>手动填写，可以写多道菜</small></span>
+              <input
+                type="text"
+                name="dishName"
+                maxlength="120"
+                value="${state.dishName}"
+                placeholder="记录今天吃了什么，例如：麻辣小龙虾、家常红烧肉……"
+                autocomplete="off"
+                data-dish-name
+              />
             </label>
-            <p class="checkin-field-note">只关联菜品本身，不会因为菜品把打卡城市改掉；你可以在任何城市吃任何菜。</p>
+            <p class="checkin-field-note">按你实际吃的写，可以写多道菜；不填也可以。发布后这段描述会出现在广场和地图里。</p>
           </section>
 
           <section class="card checkin-section">
@@ -358,9 +355,8 @@ export default {
         }
         renderLocation();
       });
-      const dishSelect = qs('[data-dish-select]', root);
-      dishSelect?.addEventListener('change', () => {
-        state.dishId = dishSelect.value;
+      qs('[data-dish-name]', root)?.addEventListener('input', (event) => {
+        state.dishName = event.target.value;
       });
       const content = qs('[data-content]', root);
       content?.addEventListener('input', () => {
@@ -552,6 +548,17 @@ export default {
       if (!approved) return;
       try {
         const pos = await getCurrentPosition();
+        if (pos.stale) {
+          const approved = await openConfirm({
+            title: '当前没有新定位',
+            message: `系统只返回了${formatLocationAge(pos.ageMs)}的缓存位置。如果你已经移动，它可能不是你现在所在的城市；仍要使用它吗？`,
+            confirmText: '使用上次位置'
+          });
+          if (!approved) {
+            toast('已取消使用上次位置；可手动选择城市', 'info', 2800);
+            return;
+          }
+        }
         const address = await reverseGeocode(pos.latitude, pos.longitude);
         const city = findCatalogCity(state.catalog?.cities || [], address);
         if (!city) {
@@ -571,7 +578,7 @@ export default {
         if (citySelect) citySelect.value = city.id;
         renderLocation();
         toast(
-          `已定位到${[address.city, address.district, address.street].filter(Boolean).join('·')}；默认按城市展示`,
+          `已定位到${[address.city, address.district, address.street].filter(Boolean).join('·')}${pos.stale ? `（系统上次位置，${formatLocationAge(pos.ageMs)}）` : ''}；默认按城市展示`,
           'success',
           3600
         );
@@ -588,6 +595,7 @@ export default {
         return;
       }
       state.content = String(qs('[data-content]', root)?.value || state.content).trim();
+      state.dishName = String(qs('[data-dish-name]', root)?.value || state.dishName).trim().slice(0, 120);
       if (state.content.length < 2) {
         toast('写两句吧，至少 2 个字', 'err');
         qs('[data-content]', root)?.focus();
@@ -635,7 +643,7 @@ export default {
       });
       const payload = {
         cityId: state.cityId,
-        dishId: state.dishId || '',
+        dishName: state.dishName || '',
         locationLabel: state.locationLabel.trim(),
         latitude: state.location.latitude,
         longitude: state.location.longitude,
@@ -662,6 +670,7 @@ export default {
           toast(isEdit ? '打卡已更新' : '已留下美食足迹', 'ok', 2200);
         }
         state.busy = false;
+        window.dispatchEvent(new CustomEvent('fs:checkins-changed', { detail: { id: checkin?.id || '' } }));
         if (checkin?.id) ctx.navigate(`/checkins/${encodeURIComponent(checkin.id)}`, { replace: true });
       } catch (error) {
         state.busy = false;

@@ -17,6 +17,7 @@ import {
 import { ChinaMap } from '../lib/map-engine.js';
 import { colorForCategory } from '../data/map-taxonomy.js';
 import { CUISINES, TASTES } from '../data/taxonomy.js';
+import { scrollWindowTo } from '../lib/view-state.js';
 
 function monthLabel(month) {
   return `${String(month).padStart(2, '0')} 月`;
@@ -37,12 +38,25 @@ export default {
       data: null,
       filters: { year: '', month: '', cityId: '', cuisine: '', taste: '' },
       busy: false,
+      loading: false,
+      bootSeq: 0,
+      userId: '',
       map: null,
       pinLayer: null,
-      disposed: false
+      disposed: false,
+      pendingRefresh: false
     };
 
+    function teardown() {
+      state.map?.destroy();
+      state.map = null;
+      state.pinLayer = null;
+      state.data = null;
+      state.catalog = null;
+    }
+
     function gate() {
+      teardown();
       root.innerHTML = html`
         ${pageHeader({ title: '我的美食足迹', sub: '地图、日记与隐私', back: true })}
         <section class="card checkin-gate">
@@ -52,23 +66,32 @@ export default {
           <button class="btn btn--primary btn--wide" type="button" data-open-auth>登录 / 注册</button>
         </section>
       `;
+      qs('[data-open-auth]', root)?.addEventListener('click', () => {
+        openAuthSheet({ message: '登录后查看你的美食足迹。' });
+      });
     }
 
     async function boot() {
-      if (!currentUser()) {
+      const user = currentUser();
+      if (!user) {
         gate();
         return;
       }
+      if (state.loading && state.userId === user.id) return;
+      const seq = ++state.bootSeq;
+      state.loading = true;
+      state.userId = user.id;
+      teardown();
       root.innerHTML = html`${pageHeader({ title: '我的美食足迹', sub: '地图、日记与隐私', back: true })}<div class="checkin-loading">${icon('compass')} 正在整理你的足迹…</div>`;
       try {
         const [catalog, data] = await Promise.all([api.map.catalog(), api.map.footprints({ pageSize: 100 })]);
-        if (state.disposed) return;
+        if (state.disposed || seq !== state.bootSeq) return;
         state.catalog = catalog;
         state.data = data;
         render();
         await mountPersonalMap();
       } catch (error) {
-        if (state.disposed) return;
+        if (state.disposed || seq !== state.bootSeq) return;
         root.innerHTML = html`
           ${pageHeader({ title: '我的美食足迹', back: true })}
           <div class="card checkin-error">
@@ -78,6 +101,8 @@ export default {
           </div>
         `;
         qs('[data-retry]', root)?.addEventListener('click', boot);
+      } finally {
+        if (seq === state.bootSeq) state.loading = false;
       }
     }
 
@@ -169,12 +194,12 @@ export default {
           <a class="footprint-item__main" href="/checkins/${encodeURIComponent(item.id)}" data-nav>
             <div class="footprint-item__thumb">
               ${item.photos?.[0]
-                ? image(item.photos[0], item.dish?.name || item.cityName, { className: 'footprint-item__img' })
+                ? image(item.photos[0], item.dishName || item.dish?.name || item.cityName, { className: 'footprint-item__img' })
                 : html`<span class="footprint-item__placeholder">${icon('mapPin')}</span>`}
             </div>
             <div class="footprint-item__body">
               <div class="footprint-item__top">
-                <strong>${item.dish?.name || `在${item.cityName}的打卡`}</strong>
+                <strong>${item.dishName || item.dish?.name || `在${item.cityName}的打卡`}</strong>
                 <span class="footprint-privacy ${item.visibility === 'private' ? 'is-private' : ''}">${item.visibility === 'private' ? icon('lock') : icon('globe')}${publicLabel}</span>
               </div>
               <p class="footprint-item__meta">${item.cityName}${item.locationLabel ? ` · ${item.locationLabel}` : ''} · ${formatTime(item.createdAt)}</p>
@@ -214,18 +239,31 @@ export default {
       });
     }
 
-    async function refresh() {
-      if (state.busy) return;
+    async function refresh({ preserveScroll = false } = {}) {
+      // 正在刷新时收到新的打卡变更，不能把这次刷新直接吞掉；挂起标记，
+      // 等当前请求结束后由 onShow/下一次刷新补上。
+      if (state.busy) {
+        if (preserveScroll) state.pendingRefresh = true;
+        return;
+      }
       state.busy = true;
+      const scrollY = preserveScroll ? window.scrollY || window.pageYOffset || 0 : 0;
       try {
         const data = await api.map.footprints({ ...state.filters, pageSize: 100 });
         state.data = data;
         render();
+        // 数据变化后如果必须重绘，在同一个任务内恢复原窗口位置；
+        // 不做 rAF 延迟，也不让筛选/详情返回出现顶部闪现。
+        if (preserveScroll) scrollWindowTo(scrollY);
         await mountPersonalMap();
       } catch (error) {
         toast(error?.message || '筛选失败，请稍后重试', 'err', 3600);
       } finally {
         state.busy = false;
+        if (state.pendingRefresh && root.isConnected) {
+          state.pendingRefresh = false;
+          void refresh({ preserveScroll: true });
+        }
       }
     }
 
@@ -330,22 +368,36 @@ export default {
         pin.className = `footprint-pin ${item.visibility === 'private' ? 'is-private' : ''}`;
         pin.style.left = `${point.x}px`;
         pin.style.top = `${point.y}px`;
-        pin.title = `${item.dish?.name || item.cityName} · ${item.visibility === 'private' ? '私密' : '公开'}`;
+        pin.title = `${item.dishName || item.dish?.name || item.cityName} · ${item.visibility === 'private' ? '私密' : '公开'}`;
         pin.innerHTML = '<span></span>';
         pin.addEventListener('click', () => ctx.navigate(`/checkins/${encodeURIComponent(item.id)}`));
         layer.append(pin);
       }
     }
 
+    const onCheckinsChanged = () => {
+      // 缓存中的足迹页先记账，回到前台时再刷新；当前可见时立即刷新。
+      if (!root.isConnected) state.pendingRefresh = true;
+      else if (state.data) void refresh({ preserveScroll: true });
+    };
+    window.addEventListener('fs:checkins-changed', onCheckinsChanged);
+
     await boot();
     return {
       onAuth() {
-        if (currentUser() && !state.data) void boot();
+        const user = currentUser();
+        if (!user) {
+          gate();
+          return;
+        }
+        if (user.id !== state.userId || !state.data) void boot();
       },
       onShow() {
-        if (state.data) {
-          state.map?.resize();
-          void refresh();
+        if (!state.data) return;
+        state.map?.resize();
+        if (state.pendingRefresh) {
+          state.pendingRefresh = false;
+          void refresh({ preserveScroll: true });
         }
       }
     };

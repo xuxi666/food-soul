@@ -45,6 +45,121 @@ function itemOf(item) {
   };
 }
 
+/**
+ * Epicure 只给搭配对和分数，不给坐标；这里把真实结果排成可读的环形图。
+ * 位置只影响呈现，不改变任何分数或关系。
+ */
+function flavorGraphHtml(pairs, names = []) {
+  const cleanPairs = (Array.isArray(pairs) ? pairs : [])
+    .map((pair) => ({
+      a: String(pair?.a || '').trim(),
+      b: String(pair?.b || '').trim(),
+      score: Math.max(0, Math.min(1, Number(pair?.score) || 0)),
+      label: String(pair?.label || '')
+    }))
+    .filter((pair) => pair.a && pair.b && pair.a !== pair.b);
+  const nodeNames = [
+    ...new Set(
+      [...(Array.isArray(names) ? names : []), ...cleanPairs.flatMap((pair) => [pair.a, pair.b])]
+        .map((name) => String(name || '').trim())
+        .filter(Boolean)
+    )
+  ].slice(0, 10);
+  if (nodeNames.length < 2 || !cleanPairs.length) return null;
+
+  const W = 340;
+  const H = 252;
+  const cx = W / 2;
+  const cy = 112;
+  const positions = new Map();
+  if (nodeNames.length === 2) {
+    positions.set(nodeNames[0], { x: cx - 64, y: cy });
+    positions.set(nodeNames[1], { x: cx + 64, y: cy });
+  } else {
+    const radius = nodeNames.length === 3 ? 76 : nodeNames.length === 4 ? 82 : 92;
+    nodeNames.forEach((name, index) => {
+      const angle = -Math.PI / 2 + (index * Math.PI * 2) / nodeNames.length;
+      positions.set(name, { x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius });
+    });
+  }
+
+  const degree = new Map(nodeNames.map((name) => [name, 0]));
+  cleanPairs.forEach((pair) => {
+    if (degree.has(pair.a)) degree.set(pair.a, degree.get(pair.a) + 1);
+    if (degree.has(pair.b)) degree.set(pair.b, degree.get(pair.b) + 1);
+  });
+  const radiusOf = (name) => 16 + Math.min(6, (degree.get(name) || 0) * 2);
+  const edges = cleanPairs
+    .filter((pair) => positions.has(pair.a) && positions.has(pair.b))
+    .map((pair) => {
+      const a = positions.get(pair.a);
+      const b = positions.get(pair.b);
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const length = Math.max(1, Math.hypot(dx, dy));
+      const ux = dx / length;
+      const uy = dy / length;
+      const ra = radiusOf(pair.a);
+      const rb = radiusOf(pair.b);
+      return {
+        ...pair,
+        x1: a.x + ux * (ra + 2),
+        y1: a.y + uy * (ra + 2),
+        x2: b.x - ux * (rb + 2),
+        y2: b.y - uy * (rb + 2)
+      };
+    });
+
+  return html`
+    <div class="flavor-graph" data-flavor-graph-wrap>
+      <div class="flavor-graph__head">
+        <div><strong>${nodeNames.length} 种食材</strong><span>${edges.length} 条真实关联</span></div>
+        <div class="flavor-graph__tools" aria-label="图谱缩放">
+          <button type="button" data-graph-zoom="out" aria-label="缩小">−</button>
+          <span data-graph-zoom-label>1.0×</span>
+          <button type="button" data-graph-zoom="in" aria-label="放大">+</button>
+          <button type="button" data-graph-reset aria-label="复位">复位</button>
+        </div>
+      </div>
+      <svg class="flavor-graph__canvas" data-flavor-graph viewBox="0 0 ${W} ${H}" role="img"
+        aria-label="Epicure 食材风味关联图谱，共 ${nodeNames.length} 种食材、${edges.length} 条关联">
+        <g data-graph-view>
+          ${edges.map(
+            (edge) => html`
+              <line
+                x1="${edge.x1.toFixed(1)}" y1="${edge.y1.toFixed(1)}"
+                x2="${edge.x2.toFixed(1)}" y2="${edge.y2.toFixed(1)}"
+                stroke="${edge.score >= 0.5 ? '#b94132' : '#b89a63'}"
+                stroke-width="${(1.1 + edge.score * 2.2).toFixed(2)}"
+                stroke-opacity="${(0.24 + edge.score * 0.56).toFixed(2)}"
+                stroke-linecap="round">
+                <title>${edge.a} × ${edge.b}：${edge.score.toFixed(2)}</title>
+              </line>
+            `
+          )}
+          ${nodeNames.map((name) => {
+            const point = positions.get(name);
+            const radius = radiusOf(name);
+            const count = degree.get(name) || 0;
+            return html`
+              <g class="flavor-node" data-node="${name}">
+                <title>${name}：${count} 条关联</title>
+                <circle cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="${radius}"
+                  fill="${count ? '#fffefa' : '#f3eee4'}"
+                  stroke="${count ? '#b94132' : '#b89a63'}"
+                  stroke-width="${count > 2 ? 2 : 1.4}" />
+                <text x="${point.x.toFixed(1)}" y="${(point.y + radius + 13).toFixed(1)}"
+                  text-anchor="middle" class="flavor-node__label">${String(name).slice(0, 6)}</text>
+              </g>
+            `;
+          })}
+        </g>
+      </svg>
+      <p class="flavor-graph__hint">拖动图谱查看局部，使用 + / − 缩放。线越粗、颜色越深，Epicure 搭配分越高。</p>
+    </div>
+  `;
+}
+
 export default {
   title: '厨房 · 食有灵',
   tab: 'kitchen',
@@ -77,8 +192,7 @@ export default {
     root.innerHTML = html`
       ${ctx.embedded
         ? html`
-            <div class="kitchen-embedded-intro">
-              <p>从手边食材出发，用 Epicure 的真实风味数据看搭配，再让 AI 写出一道能做的菜。</p>
+            <div class="kitchen-embedded-status">
               <div class="kitchen-status" data-kitchen-status>${icon('refresh')} 正在检查风味服务…</div>
             </div>
           `
@@ -151,6 +265,12 @@ export default {
     const selected = () => getKitchenSelection();
     const selectedNames = () => selected().map((x) => x.cn).filter(Boolean);
 
+    function invalidateAnalysis() {
+      if (!state.analysis) return;
+      state.analysis = null;
+      analysisHost.innerHTML = html`<p class="kitchen-hint">食材已变化，请重新分析风味。</p>`.toString();
+    }
+
     function paintSelected() {
       const list = selected();
       qs('[data-selected-count]', root).textContent = `${list.length} / 8`;
@@ -166,6 +286,7 @@ export default {
       selectedHost.querySelectorAll('[data-remove]').forEach((button) => {
         button.addEventListener('click', () => {
           toggleKitchenIngredient({ id: button.dataset.remove });
+          invalidateAnalysis();
           paintSelected();
           paintCatalog();
         });
@@ -204,6 +325,7 @@ export default {
         onMount(body, close) {
           body.querySelector('[data-detail-remove]')?.addEventListener('click', () => {
             toggleKitchenIngredient({ id: saved.id });
+            invalidateAnalysis();
             paintSelected();
             paintCatalog();
             close();
@@ -248,6 +370,7 @@ export default {
             return;
           }
           toggleKitchenIngredient(itemOf(found));
+          invalidateAnalysis();
           paintSelected();
           paintCatalog();
         });
@@ -316,6 +439,7 @@ export default {
         const data = await api.epicure.analyze({ mode: 'multi', ingredients: names });
         state.analysis = data;
         analysisHost.innerHTML = renderAnalysis(data).toString();
+        bindFlavorGraph();
       } catch (error) {
         analysisHost.innerHTML = html`<div class="notice notice--warn">${icon('alert')}<span>${error.message || '风味分析失败'}</span></div>`.toString();
       } finally {
@@ -323,13 +447,95 @@ export default {
       }
     }
 
+    function bindFlavorGraph() {
+      const wrap = qs('[data-flavor-graph-wrap]', analysisHost);
+      const svg = qs('[data-flavor-graph]', wrap || analysisHost);
+      const view = qs('[data-graph-view]', svg || analysisHost);
+      if (!wrap || !svg || !view) return;
+      let zoom = 1;
+      let offsetX = 0;
+      let offsetY = 0;
+      let drag = null;
+      const centerX = 170;
+      const centerY = 112;
+      const apply = () => {
+        view.setAttribute(
+          'transform',
+          `translate(${offsetX.toFixed(1)} ${offsetY.toFixed(1)}) translate(${centerX} ${centerY}) scale(${zoom.toFixed(2)}) translate(${-centerX} ${-centerY})`
+        );
+        const label = qs('[data-graph-zoom-label]', wrap);
+        if (label) label.textContent = `${zoom.toFixed(1)}×`;
+      };
+      const setZoom = (next) => {
+        zoom = Math.max(0.8, Math.min(2.2, next));
+        if (zoom === 1) {
+          offsetX = 0;
+          offsetY = 0;
+        }
+        apply();
+      };
+      wrap.querySelectorAll('[data-graph-zoom]').forEach((button) => {
+        button.addEventListener('click', () => setZoom(zoom + (button.dataset.graphZoom === 'in' ? 0.2 : -0.2)));
+      });
+      qs('[data-graph-reset]', wrap)?.addEventListener('click', () => {
+        zoom = 1;
+        offsetX = 0;
+        offsetY = 0;
+        apply();
+      });
+      svg.addEventListener('pointerdown', (event) => {
+        if (event.target.closest('.flavor-node') || event.button !== 0) return;
+        drag = { x: event.clientX, y: event.clientY, offsetX, offsetY };
+        svg.setPointerCapture?.(event.pointerId);
+        svg.classList.add('is-dragging');
+      });
+      svg.addEventListener('pointermove', (event) => {
+        if (!drag) return;
+        const width = svg.getBoundingClientRect().width || 340;
+        const unit = 340 / width;
+        offsetX = drag.offsetX + (event.clientX - drag.x) * unit;
+        offsetY = drag.offsetY + (event.clientY - drag.y) * unit;
+        apply();
+      });
+      const endDrag = (event) => {
+        if (!drag) return;
+        drag = null;
+        svg.classList.remove('is-dragging');
+        if (event?.pointerId != null) {
+          try {
+            svg.releasePointerCapture?.(event.pointerId);
+          } catch {
+            /* 指针已经释放 */
+          }
+        }
+      };
+      svg.addEventListener('pointerup', endDrag);
+      svg.addEventListener('pointercancel', endDrag);
+      apply();
+    }
+
     function renderAnalysis(data) {
-      const pairs = data?.results?.pairs || [];
+      const pairs = data?.results?.pairs || data?.pairs || [];
       const notes = data?.notes || [];
+      const nodeNames = selectedNames();
+      const graph = flavorGraphHtml(pairs, nodeNames);
       return html`
         ${!data?.ok ? html`<div class="notice notice--warn">${icon('alert')}<span>${data?.error || 'Epicure 没有返回有效结果'}。这次不做风味结论。</span></div>` : ''}
+        ${graph}
         ${pairs.length
-          ? html`<div class="pair-grid">${pairs.map((pair) => html`<div class="pair-card"><span>${pair.a} × ${pair.b}</span><strong>${Number(pair.score).toFixed(2)}</strong><em>${pairLabel(pair.label)}</em></div>`)}</div>`
+          ? html`
+              <div class="flavor-pair-list" aria-label="Epicure 搭配明细">
+                ${pairs.map(
+                  (pair) => html`
+                    <div class="flavor-pair-row">
+                      <span>${pair.a} × ${pair.b}</span>
+                      <b>${Number(pair.score).toFixed(2)}</b>
+                      <em>${pairLabel(pair.label)}</em>
+                    </div>
+                  `
+                )}
+              </div>
+            `
           : ''}
         ${notes.map((note) => notice(note, 'soft'))}
         ${data?.unresolved?.length ? html`<p class="page-footnote">未收录、未参与计算：${data.unresolved.join('、')}</p>` : ''}
@@ -462,20 +668,6 @@ export default {
         if (ctx.workshop?.openRecipe) ctx.workshop.openRecipe(context);
         else window.dispatchEvent(new CustomEvent('foodsoul:workshop-recipe', { detail: context }));
       });
-      resultHost.querySelector('[data-ask-created]')?.addEventListener('click', () => {
-        const recipe = data?.recipe || {};
-        const context = {
-          name: String(recipe.dish_name || state.dishName || '').slice(0, 32),
-          description: String(recipe.intro || '').slice(0, 300),
-          flavor: Array.isArray(recipe.flavor_profile) ? recipe.flavor_profile.slice(0, 8) : [],
-          ingredients: (recipe.ingredients || []).map((x) => x.name).filter(Boolean).slice(0, 12),
-          cookingMethod: state.style || '',
-          cookingTime: '',
-          difficulty: recipe.difficulty || state.difficulty,
-          matchReason: '从食材厨房的 Epicure 搭配结果创作'
-        };
-        navigate(`/chat?aiDish=${encodeURIComponent(JSON.stringify(context))}&prompt=${encodeURIComponent(`我想进一步调整「${context.name}」，请帮我优化食材、步骤和火候。`)}`);
-      });
       resultHost.querySelector('[data-modify-created]')?.addEventListener('click', () => {
         const field = qs('[data-option="extra"]', root);
         qs('[data-kitchen-create]', root)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -523,20 +715,20 @@ export default {
             <div class="kitchen-recipe__meta">
               <span>${icon('flame')} ${recipe.difficulty || data.difficulty || '中等'}</span>
               <span>${icon('users')} ${recipe.servings || optionPayload().servings} 人份</span>
-              ${(recipe.flavor_profile || []).length ? html`<span>${icon('leaf')} ${recipe.flavor_profile.join(' · ')}</span>` : ''}
+              ${(recipe.flavor_profile || recipe.flavor_design?.key_flavors || []).length ? html`<span>${icon('leaf')} ${(recipe.flavor_profile || recipe.flavor_design?.key_flavors || []).join(' · ')}</span>` : ''}
             </div>
           </header>
           <div class="kitchen-recipe__body">
             <section><h3>食材</h3><ul class="recipe-ingredients">${(recipe.ingredients || []).map((i) => html`<li><span>${i.name}</span><b>${i.amount || ''}${i.unit || ''}</b></li>`)}</ul></section>
+            ${recipe.creation_notes ? html`<section><h3>推荐理由</h3><p>${recipe.creation_notes}</p></section>` : ''}
             <section><h3>做法</h3><ol class="kitchen-steps">${steps.map((step) => html`<li><span>${step.step}</span><div><strong>${step.action || step.title || ''}</strong>${step.note || step.tips ? html`<p>${step.note || step.tips}</p>` : ''}<em>${[step.heat, step.minutes ? `${step.minutes} 分钟` : ''].filter(Boolean).join(' · ')}</em></div></li>`)}</ol></section>
-            ${recipe.flavor_design ? html`<section><h3>风味设计</h3><p>${recipe.flavor_design.pairing_notes || recipe.flavor_design.summary || ''}</p></section>` : ''}
+            ${recipe.flavor_design ? html`<section><h3>风味设计</h3><p>${recipe.flavor_design.pairing_notes || recipe.flavor_design.summary || ''}</p>${recipe.flavor_design.risk ? html`<p class="kitchen-hint">失败点与补救：${recipe.flavor_design.risk}</p>` : ''}</section>` : ''}
             ${pairs.length ? html`<section><h3>真实搭配依据</h3><div class="chip-row">${pairs.map((p) => html`<span class="tag">${p.a} × ${p.b} · ${Number(p.score).toFixed(2)}</span>`)}</div>${analysisNotes.length ? html`<p class="kitchen-hint">${analysisNotes.join(' · ')}</p>` : ''}</section>` : ''}
           </div>
           <footer class="kitchen-recipe__foot">
             <span>${data.model ? `模型：${data.model}` : ''}${data.ms ? ` · ${Math.round(data.ms / 1000)} 秒` : ''}</span>
             <div class="kitchen-recipe__actions">
               <button class="btn btn--primary btn--sm" type="button" data-create-full-recipe>${icon('book')} 制作完整菜谱</button>
-              <button class="btn btn--soft btn--sm" type="button" data-ask-created>${icon('chat')} 继续问 AI</button>
               <button class="btn btn--ghost btn--sm" type="button" data-modify-created>${icon('edit')} 修改要求</button>
               <button class="btn btn--ghost btn--sm" type="button" data-regenerate-created>${icon('refresh')} 重新生成</button>
               <button class="btn btn--ghost btn--sm" type="button" data-favorite-created>${icon('heart')} 收藏创作</button>
@@ -545,7 +737,10 @@ export default {
             </div>
           </footer>
         </article>
-        <div class="kitchen-nutrition" data-kitchen-nutrition></div>
+        <div class="kitchen-nutrition">
+          <h3 class="kitchen-nutrition__title">营养建议</h3>
+          <div data-kitchen-nutrition></div>
+        </div>
       `;
     }
 
@@ -618,7 +813,10 @@ export default {
         });
       }
       paintSelected();
-      if (state.analysis) analysisHost.innerHTML = renderAnalysis(state.analysis).toString();
+      if (state.analysis) {
+        analysisHost.innerHTML = renderAnalysis(state.analysis).toString();
+        bindFlavorGraph();
+      }
       if (state.created) {
         resultHost.innerHTML = renderCreated(state.created).toString();
         bindCreatedActions(state.created);

@@ -163,26 +163,19 @@ function timeLabel(item) {
   return raw && !/待确认|不确定|无法/.test(raw) ? raw : '时长待确认';
 }
 
-function recChatHref(item) {
-  // AI 推荐菜不在图鉴库，用 ai_dish 话题模式；只带对话需要的字段，
-  // 不伪造 dishId，也不把推荐结果写进菜品库。
-  const context = {
-    name: String(item.name || '').slice(0, 32),
-    description: String(item.description || '').slice(0, 300),
-    flavor: Array.isArray(item.flavor) ? item.flavor.slice(0, 8) : [],
-    ingredients: ingredientNames(item).slice(0, 12),
-    cookingMethod: Array.isArray(item.cookingMethod) ? item.cookingMethod.join(' / ') : String(item.cookingMethod || '').slice(0, 40),
-    cookingTime: timeLabel(item),
-    difficulty: DIFFICULTY_LABEL[item.difficulty] || item.difficulty || '',
-    matchReason: String(item.matchReason || '').slice(0, 300)
-  };
-  const prompt = `我想做「${item.name}」，请告诉我需要哪些食材、具体步骤和关键火候。`;
-  return `/chat?aiDish=${encodeURIComponent(JSON.stringify(context))}&prompt=${encodeURIComponent(prompt)}`;
+function sceneLabel(item) {
+  const raw = item?.suitableScene || item?.diningScenarioLabel || item?.diningScenario || item?.scene;
+  if (Array.isArray(raw)) return raw.filter(Boolean).join(' / ');
+  if (raw && typeof raw === 'object') return raw.label || raw.name || raw.id || '';
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  return SCENES.find((x) => x.id === value)?.label || value;
 }
 
-function recCard(item, index, { top = false } = {}) {
+function recCard(item, index, { top = false, fallbackScene = '' } = {}) {
   const flavors = item?.flavor || item?.tasteNames || [];
   const costs = costLabel(item);
+  const scene = sceneLabel(item) || fallbackScene;
   return html`
     <article class="rec-result-card ${top ? 'rec-result-card--top' : ''}" data-rec="${item.aiDishId || item.dishId || item.name}" data-rec-name="${item.name || ''}">
       <div class="rec-result-card__media" data-rec-media>
@@ -202,13 +195,13 @@ function recCard(item, index, { top = false } = {}) {
         <span>${icon('clock')}${timeLabel(item)}</span>
         ${item.cookingMethod ? html`<span>${icon('chef')}${Array.isArray(item.cookingMethod) ? item.cookingMethod.join(' / ') : item.cookingMethod}</span>` : ''}
         ${costs ? html`<span>${icon('utensils')}${costs}</span>` : ''}
+        ${scene ? html`<span>${icon('users')}适合${scene}</span>` : ''}
         ${item.difficulty ? html`<span>${icon('flame')}${DIFFICULTY_LABEL[item.difficulty] || item.difficulty}</span>` : ''}
       </div>
       <footer class="rec-result-card__foot">
         <button type="button" class="rec-dislike" data-dislike>不喜欢</button>
         <button type="button" class="rec-detail" data-rec-detail>${icon('info')} 详情</button>
-        <button type="button" class="btn btn--ghost btn--xs" data-rec-wishlist data-wishlist-name="${item.name}">${icon('plus')} 加入清单</button>
-        <a class="btn btn--soft btn--xs" href="${recChatHref(item)}" data-nav>${icon('chat')} 问 AI</a>
+        <button type="button" class="btn btn--ghost btn--xs" data-rec-wishlist data-wishlist-name="${item.name}">${icon('plus')} 加入创作清单</button>
         <button class="btn btn--primary btn--xs" type="button" data-rec-recipe data-recipe-name="${item.name}">${icon('book')} 制作菜谱</button>
       </footer>
     </article>
@@ -220,12 +213,13 @@ function resultHtml(data) {
   const list = Array.isArray(data?.recommendations) ? data.recommendations : [];
   const all = [top, ...list].filter(Boolean);
   if (!all.length) return '';
+  const scene = data?.usedConditions?.find((chip) => chip.key === 'scene')?.value || '';
   return html`
     <section class="rec-result" data-rec-result>
       <div class="rec-result__head">
         <div>
-          <span class="eyebrow">CURATED FOR YOU</span>
-          <h2>这一桌，<em>先从这里看。</em></h2>
+          <span class="eyebrow">AI RECOMMENDED FOR YOU</span>
+          <h2>AI 推荐给你的，<em>先从这里看。</em></h2>
           <p>${data.summary || 'AI 按你的条件独立构思了这些菜。'}</p>
         </div>
         <button class="icon-button" type="button" data-rec-refresh aria-label="换一批">${icon('refresh')}</button>
@@ -234,8 +228,8 @@ function resultHtml(data) {
         ? html`<div class="rec-conditions">${data.usedConditions.map((chip) => html`<span><small>${chip.label}</small>${chip.value}</span>`)}</div>`
         : ''}
       <div class="rec-result__list">
-        ${top ? recCard(top, 1, { top: true }) : ''}
-        ${list.map((item, index) => recCard(item, index + 2))}
+        ${top ? recCard(top, 1, { top: true, fallbackScene: scene }) : ''}
+        ${list.map((item, index) => recCard(item, index + 2, { fallbackScene: scene }))}
       </div>
       <div class="rec-tune">
         <span>想调整方向？</span>
@@ -533,7 +527,6 @@ export default {
             ${ingredientNames(item).length ? html`<div class="rec-dish-detail__block"><h4>主要食材</h4><div class="chip-row">${ingredientNames(item).map((name) => html`<span class="tag">${name}</span>`)}</div></div>` : ''}
             <p class="rec-footnote">${icon('info')} 价格、时间、难度为估算；菜名和做法由当前模型生成，可能不在站内图鉴中。</p>
             <div class="rec-dish-detail__actions">
-              <a class="btn btn--soft btn--sm" href="${recChatHref(item)}" data-nav>${icon('chat')} 问 AI</a>
               <button class="btn btn--primary btn--sm" type="button" data-detail-recipe>${icon('book')} 制作菜谱</button>
             </div>
           </div>

@@ -1214,7 +1214,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin: 4px 0 12px;
+  margin: 2px 0 10px;
   color: var(--muted);
   font-size: 11px;
 }
@@ -1225,7 +1225,6 @@
   font-size: 16px;
 }
 
-.atlas-toolbar,
 .category-toolbar {
   display: flex;
   gap: 8px;
@@ -1233,9 +1232,70 @@
   margin: 0 0 12px;
 }
 
-.atlas-toolbar .segmented,
 .category-toolbar .segmented {
   flex: 1;
+}
+
+/* 一级分段与二级胶囊上下分层，避免标签被挤成竖排。 */
+.atlas-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 2px 0 8px;
+}
+
+.atlas-modes {
+  width: 100%;
+}
+
+.atlas-modes .segmented__btn {
+  min-height: 34px;
+}
+
+/* 单行横向滚动；隐藏滚动条，标签不换行。 */
+.atlas-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 7px;
+  width: 100%;
+  max-width: 100%;
+  padding: 1px 1px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.atlas-chips[hidden] {
+  display: none;
+}
+
+.atlas-chips::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+.atlas-chips .chip {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 0 12px;
+  border-color: rgba(108, 83, 56, 0.18);
+  background: rgba(255, 253, 246, 0.64);
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.atlas-chips .chip.is-on {
+  color: var(--brand-deep);
+  border-color: rgba(185, 65, 50, 0.48);
+  background: var(--brand-wash);
+  box-shadow: inset 0 0 0 1px rgba(185, 65, 50, 0.05), 0 2px 8px rgba(143, 47, 36, 0.08);
 }
 
 .atlas-search {
@@ -1268,9 +1328,7 @@
   box-shadow: none;
 }
 
-.atlas-toolbar .atlas-search {
-  flex: 1;
-}
+
 
 .category-hero {
   position: relative;
@@ -1366,50 +1424,6 @@
 
 .category-rail .chip {
   flex: 0 0 auto;
-}
-
-.search-form {
-  margin: 4px 0 14px;
-}
-
-.search-form__row {
-  display: flex;
-  gap: 8px;
-  margin: 4px 0 14px;
-}
-
-.search-form__input {
-  flex: 1;
-}
-
-.search-summary {
-  margin: 2px 0 14px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.search-summary b {
-  color: var(--brand);
-}
-
-.search-history {
-  display: grid;
-  gap: 8px;
-  margin: 0 0 18px;
-}
-
-.search-history__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.search-hot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
 }
 
 /* ---------- 菜品详情 ---------- */
@@ -1728,6 +1742,34 @@
 
 .rec-quick::-webkit-scrollbar {
   display: none;
+}
+
+/* 嵌入工作台时，外层的 rec-quick 只做区块容器，横向滚动交给内部的起点卡列表。 */
+.rec-quick--embedded {
+  display: block;
+  overflow: visible;
+  margin: 0 0 2px;
+  padding: 0;
+}
+
+.rec-quick__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 0 0 7px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.rec-quick__head > span:last-child {
+  color: var(--faint);
+}
+
+.rec-quick--embedded > .rec-quick {
+  margin: 0 -16px;
+  padding: 2px 16px 0;
 }
 
 .quick-inline {
@@ -2294,259 +2336,6 @@
   margin-bottom: 0;
 }
 
-/* ---------- 对话 ---------- */
-.chat-picker-intro {
-  position: relative;
-  margin: 10px 0 20px;
-  padding: 22px 18px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: linear-gradient(150deg, var(--surface), var(--surface-2));
-}
-
-.chat-picker-intro h1 {
-  margin: 8px 0;
-  font-family: var(--font-display);
-  font-size: 29px;
-  line-height: 1.3;
-}
-
-.chat-picker-intro p {
-  margin-bottom: 13px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.8;
-}
-
-.chat-topic {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 6px 0 16px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-
-.chat-topic__photo {
-  width: 62px;
-  height: 62px;
-  flex: 0 0 auto;
-  overflow: hidden;
-  border-radius: 12px;
-  background: var(--surface-3);
-}
-
-.chat-topic__photo img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.chat-topic__copy {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.chat-topic__copy h1 {
-  overflow: hidden;
-  font-family: var(--font-display);
-  font-size: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-topic__copy p {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 10.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-thread {
-  display: grid;
-  gap: 14px;
-  min-height: 200px;
-  padding: 2px 0 8px;
-}
-
-.chat-empty {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 26px 20px;
-  text-align: center;
-}
-
-.chat-empty h2 {
-  font-family: var(--font-display);
-  font-size: 19px;
-}
-
-.chat-empty p {
-  max-width: 320px;
-  color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1.8;
-}
-
-.chat-msg {
-  display: grid;
-  gap: 4px;
-  max-width: 92%;
-}
-
-.chat-msg--user {
-  justify-self: end;
-}
-
-.chat-msg__who {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 10px;
-}
-
-.chat-msg__who .avatar {
-  width: 22px;
-  height: 22px;
-}
-
-.chat-msg__bubble {
-  position: relative;
-  padding: 11px 13px;
-  border: 1px solid var(--line);
-  border-radius: 4px 16px 16px 16px;
-  background: var(--surface);
-  color: var(--ink-soft);
-  font-size: 13.5px;
-  line-height: 1.85;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.chat-msg--user .chat-msg__bubble {
-  border-color: transparent;
-  border-radius: 16px 4px 16px 16px;
-  background: var(--brand);
-  color: #fff;
-}
-
-.chat-msg.is-error .chat-msg__bubble {
-  border-color: rgba(169, 58, 45, 0.28);
-  background: var(--brand-wash);
-  color: var(--brand-deep);
-}
-
-.chat-msg__typing {
-  color: var(--faint);
-  font-size: 9.5px;
-  font-style: normal;
-}
-
-.chat-cursor {
-  display: inline-block;
-  width: 2px;
-  height: 13px;
-  margin-left: 2px;
-  background: var(--brand);
-  vertical-align: -2px;
-  animation: cursor-blink 0.95s steps(2) infinite;
-}
-
-@keyframes cursor-blink {
-  50% {
-    opacity: 0;
-  }
-}
-
-.chat-suggest {
-  padding: 7px 0 0;
-}
-
-.chat-suggest__row {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding-bottom: 6px;
-  scrollbar-width: none;
-}
-
-.chat-suggest__row::-webkit-scrollbar {
-  display: none;
-}
-
-.chat-suggest .chip {
-  flex: 0 0 auto;
-}
-
-.chat-composer {
-  position: sticky;
-  bottom: calc(var(--nav-height) + var(--safe-bottom) + 8px);
-  z-index: 12;
-  display: grid;
-  grid-template-columns: 1fr auto auto;
-  gap: 6px;
-  align-items: end;
-  margin-top: 8px;
-  padding: 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 18px;
-  background: rgba(255, 254, 250, 0.95);
-  box-shadow: var(--shadow-md);
-  backdrop-filter: blur(14px);
-}
-
-.chat-composer__input {
-  width: 100%;
-  min-height: 38px;
-  max-height: 120px;
-  padding: 9px 4px;
-  resize: none;
-  border: 0;
-  background: transparent;
-  font-size: 13.5px;
-  line-height: 1.5;
-  outline: 0;
-}
-
-.chat-composer__send,
-.chat-composer__stop {
-  display: grid;
-  width: 38px;
-  height: 38px;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--brand);
-  color: #fff;
-}
-
-.chat-composer__stop {
-  background: var(--ink);
-}
-
-.chat-composer__send .icon,
-.chat-composer__stop .icon {
-  width: 17px;
-  height: 17px;
-}
-
-.chat-composer__note {
-  grid-column: 1 / -1;
-  padding: 0 3px 2px;
-  color: var(--faint);
-  font-size: 9px;
-  line-height: 1.5;
-}
-
-.chat-loading {
-  padding: 8px 0;
-}
-
 /* ---------- 菜谱 ---------- */
 .recipe-hero {
   position: relative;
@@ -2792,6 +2581,20 @@
   list-style: disc;
 }
 
+.recipe-progress-label {
+  margin-left: 4px;
+  color: var(--faint);
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.recipe-progress-label b {
+  color: var(--brand);
+  font-weight: 600;
+}
+
 .recipe-progress {
   height: 3px;
   overflow: hidden;
@@ -2821,13 +2624,23 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface);
+  scroll-margin-top: 78px;
+  transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
+}
+
+.recipe-step.is-current {
+  border-color: rgba(185, 65, 50, 0.36);
+  background: linear-gradient(135deg, rgba(185, 65, 50, 0.075), rgba(255, 254, 250, 0.94) 58%);
+  box-shadow: inset 3px 0 0 var(--brand), 0 5px 16px rgba(64, 48, 34, 0.055);
+  opacity: 1;
 }
 
 .recipe-step.is-done {
   opacity: 0.58;
 }
 
-.recipe-step.is-done .recipe-step__body strong {
+.recipe-step.is-done .recipe-step__body strong,
+.recipe-step.is-done .recipe-step__body h4 {
   text-decoration: line-through;
 }
 
@@ -2846,9 +2659,22 @@
 }
 
 .recipe-step__check span {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
   color: var(--faint);
   font-family: var(--font-display);
   font-size: 10px;
+  line-height: 1;
+  transition: color 160ms ease, background 160ms ease;
+}
+
+.recipe-step.is-current .recipe-step__check span {
+  background: var(--brand);
+  color: #fff;
 }
 
 .recipe-step__body {
@@ -2857,10 +2683,29 @@
   min-width: 0;
 }
 
-.recipe-step__body strong {
+.recipe-step__body strong,
+.recipe-step__body h4 {
+  margin: 0;
+  color: var(--ink);
   font-family: var(--font-display);
   font-size: 14.5px;
   font-weight: 600;
+  line-height: 1.4;
+}
+
+.recipe-step.is-current .recipe-step__body h4::after {
+  content: "当前";
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--brand);
+  color: #fff;
+  font-family: var(--font-body);
+  font-size: 8.5px;
+  font-weight: 600;
+  line-height: 1.55;
+  vertical-align: 1px;
 }
 
 .recipe-step__body p {
@@ -2894,6 +2739,56 @@
   width: 11px;
   height: 11px;
   margin-top: 2px;
+}
+
+.recipe-step-nav {
+  position: sticky;
+  top: calc(var(--safe-top) + 56px);
+  z-index: 12;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 10px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 254, 250, 0.96);
+  box-shadow: 0 6px 18px rgba(64, 48, 34, 0.07);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.recipe-step-nav .btn {
+  min-width: 0;
+  padding-right: 9px;
+  padding-left: 9px;
+  white-space: nowrap;
+}
+
+.recipe-step-nav [data-step-prev] {
+  justify-self: start;
+}
+
+.recipe-step-nav [data-step-prev] .icon {
+  transform: rotate(180deg);
+}
+
+.recipe-step-nav [data-step-next] {
+  justify-self: end;
+}
+
+.recipe-step-nav__now {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.recipe-step-nav .btn:disabled {
+  opacity: 0.38;
+  pointer-events: none;
 }
 
 .recipe-tips {
@@ -3129,6 +3024,158 @@
   font-style: normal;
 }
 
+/* Epicure 真实搭配：节点/连线图谱 + 可展开的分数明细 */
+.flavor-graph {
+  margin: 4px 0 10px;
+  padding: 11px 11px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background:
+    radial-gradient(80% 65% at 50% 45%, rgba(185, 65, 50, 0.045), transparent 70%),
+    var(--surface);
+  overflow: hidden;
+}
+
+.flavor-graph__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.flavor-graph__head > div:first-child {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+
+.flavor-graph__head strong {
+  color: var(--ink);
+  font-size: 11.5px;
+}
+
+.flavor-graph__head span {
+  color: var(--faint);
+  font-size: 9px;
+}
+
+.flavor-graph__tools {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.flavor-graph__tools button {
+  display: inline-grid;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.flavor-graph__tools button[data-graph-reset] {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.flavor-graph__tools [data-graph-zoom-label] {
+  min-width: 27px;
+  color: var(--faint);
+  font-size: 8.5px;
+  text-align: center;
+}
+
+.flavor-graph__canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 2px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.flavor-graph__canvas.is-dragging {
+  cursor: grabbing;
+}
+
+.flavor-node circle {
+  transition: fill 160ms ease, stroke 160ms ease;
+}
+
+.flavor-node__label {
+  fill: var(--ink-soft);
+  font-family: var(--font-body);
+  font-size: 10.5px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: rgba(255, 254, 250, 0.92);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.flavor-graph__hint {
+  margin: 0;
+  padding: 0 2px;
+  color: var(--faint);
+  font-size: 9px;
+  line-height: 1.55;
+}
+
+.flavor-pair-list {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 4px;
+}
+
+.flavor-pair-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid rgba(64, 48, 34, 0.07);
+  border-radius: 8px;
+  background: rgba(255, 254, 250, 0.64);
+}
+
+.flavor-pair-row span {
+  overflow: hidden;
+  flex: 1;
+  color: var(--ink-soft);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flavor-pair-row b {
+  flex: 0 0 auto;
+  color: var(--brand);
+  font-family: var(--font-display);
+  font-size: 13px;
+}
+
+.flavor-pair-row em {
+  overflow: hidden;
+  flex: 0 1 auto;
+  max-width: 42%;
+  color: var(--faint);
+  font-size: 9px;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .kitchen-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3267,6 +3314,14 @@
 
 .kitchen-nutrition {
   margin-top: 12px;
+}
+
+.kitchen-nutrition__title {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .kitchen-recipe__foot .btn {
@@ -3491,6 +3546,21 @@
   border: 1px solid rgba(185, 65, 50, 0.18);
   border-radius: var(--radius-sm);
   background: linear-gradient(150deg, var(--brand-wash), transparent 80%);
+}
+
+.share-recipe__media {
+  overflow: hidden;
+  margin: 7px 0 9px;
+  border-radius: 9px;
+  aspect-ratio: 16 / 9;
+  background: var(--surface-2);
+}
+
+.share-recipe__media img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .share-recipe h3 {
@@ -4112,7 +4182,7 @@
 
 .profile-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 1px;
   overflow: hidden;
   margin-bottom: 20px;
@@ -4545,71 +4615,6 @@
   font-size: 9px;
   line-height: 1.8;
   text-align: center;
-}
-
-.history-list {
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-
-.history-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 13px;
-  border-bottom: 1px solid var(--line);
-}
-
-.history-row:last-child {
-  border-bottom: 0;
-}
-
-.history-row__dot {
-  display: grid;
-  width: 26px;
-  height: 26px;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--surface-2);
-  color: var(--faint);
-}
-
-.history-row__dot .icon {
-  width: 13px;
-  height: 13px;
-}
-
-.history-row__body {
-  display: grid;
-  flex: 1;
-  gap: 1px;
-  min-width: 0;
-}
-
-.history-row__body strong {
-  overflow: hidden;
-  font-family: var(--font-display);
-  font-size: 14px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.history-row__body em {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 9.5px;
-  font-style: normal;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.history-row__time {
-  color: var(--faint);
-  font-size: 9px;
-  white-space: nowrap;
 }
 
 /* ---------- AI 设置 / 管理 ---------- */

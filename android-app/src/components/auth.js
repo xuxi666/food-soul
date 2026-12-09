@@ -42,9 +42,9 @@ export async function logout() {
   } catch {
     /* 本地也清除；服务端会话可能已过期 */
   }
+  clearSessionToken();
   clearAuth();
   toast('已退出登录', 'ok');
-  window.dispatchEvent(new CustomEvent('fs:auth-changed', { detail: null }));
 }
 
 export function authMessage(error) {
@@ -141,7 +141,6 @@ export function openAuthSheet({ message = '', initialMode = 'login', onSuccess }
           setAuth(payload);
           toast(mode === 'login' ? '欢迎回来' : '账号已创建', 'ok');
           close();
-          window.dispatchEvent(new CustomEvent('fs:auth-changed', { detail: payload }));
           onSuccess?.(payload);
         } catch (error) {
           errorBox.textContent = authMessage(error);

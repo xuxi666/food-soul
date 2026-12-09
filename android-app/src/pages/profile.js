@@ -1,7 +1,7 @@
 import { logout, openAuthSheet, refreshAuth } from '../components/auth.js';
 import { APP_NAME, APP_VERSION } from '../config.js';
 import { api } from '../lib/api.js';
-import { clearHistory, currentUser, isAdmin, listFavorites, listHistory, listPostFavorites } from '../lib/store.js';
+import { currentUser, isAdmin, listFavorites, listPostFavorites } from '../lib/store.js';
 import { avatar, formatDate, html, icon, openConfirm, openSheet, qs, toast } from '../lib/ui.js';
 
 const AVATAR_INPUT_MAX = 12 * 1024 * 1024;
@@ -39,9 +39,8 @@ async function avatarDataUrl(file) {
 const MENU = [
   { href: '/profile/footprints', icon: 'globe', title: '我的美食足迹', sub: '地图足迹、打卡日记与隐私' },
   { href: '/profile/favorites', icon: 'heart', title: '我的收藏', sub: '菜品与帖子，换设备不同步' },
-  { href: '/profile/history', icon: 'clock', title: '浏览历史', sub: '只保存在这台设备' },
   { href: '/profile/content?view=posts', icon: 'edit', title: '我的帖子', sub: '当前账号发布的广场内容' },
-  { href: '/profile/content?view=recipes', icon: 'book', title: '我的菜谱', sub: '从 AI厨房分享的原创菜谱' },
+  { href: '/profile/content?view=recipes', icon: 'book', title: '我的菜谱', sub: '从食材厨房分享的原创菜谱' },
   { href: '/profile/content?view=interactions', icon: 'chat', title: '互动记录', sub: '本机点赞、收藏与评论动作' },
   { href: '/profile/ai', icon: 'sparkles', title: '我的模型', sub: '接入自己的 AI' },
   { href: '/settings', icon: 'settings', title: '设置', sub: '模型与本机数据' },
@@ -59,7 +58,6 @@ export default {
       const user = currentUser();
       const favorites = listFavorites();
       const postFavorites = listPostFavorites();
-      const history = listHistory();
       root.innerHTML = html`
         <section class="profile-head">
           ${user
@@ -85,7 +83,7 @@ export default {
               <div class="profile-head__guest">
                 <span class="eyebrow">GUEST</span>
                 <h1>先坐一会儿，<br /><em>也可以登录。</em></h1>
-                <p>登录账号与网页端共用。收藏、历史和搜索记录在本机上独立保存，不冒充账号云同步。</p>
+                <p>登录账号与网页端共用。收藏与搜索记录在本机上独立保存，不冒充账号云同步。</p>
                 <button class="btn btn--primary" type="button" data-login>${icon('user')} 登录 / 注册</button>
               </div>
             `}
@@ -93,7 +91,6 @@ export default {
 
         <section class="profile-stats">
           <a href="/profile/favorites" data-nav><strong>${favorites.length + postFavorites.length}</strong><span>我的收藏</span></a>
-          <a href="/profile/history" data-nav><strong>${history.length}</strong><span>浏览记录</span></a>
           <a href="/profile/content?view=recipes" data-nav><strong>${icon('book')}</strong><span>我的菜谱</span></a>
         </section>
 
@@ -129,7 +126,6 @@ export default {
         <section class="section">
           <div class="section-title"><div><h2>本机数据</h2><p>这些数据存在本机 localStorage，不随账号同步</p></div></div>
           <div class="settings-list">
-            <button class="settings-row" type="button" data-clear-history><span>${icon('trash')} 清空浏览历史</span><em>${history.length} 条</em></button>
             <a class="settings-row" href="/about" data-nav><span>${icon('info')} 关于与来源说明</span>${icon('chevronRight')}</a>
           </div>
         </section>
@@ -250,15 +246,8 @@ export default {
       };
       root.querySelectorAll('[data-edit-profile]').forEach((button) => button.addEventListener('click', openEditor));
       qs('[data-logout]', root)?.addEventListener('click', async () => {
-        const ok = await openConfirm({ title: '退出登录', message: '退出后仍可浏览公开内容；本机收藏和历史不会被删除。', confirmText: '退出' });
+        const ok = await openConfirm({ title: '退出登录', message: '退出后仍可浏览公开内容；本机收藏与搜索记录不会被删除。', confirmText: '退出' });
         if (ok) await logout();
-      });
-      qs('[data-clear-history]', root)?.addEventListener('click', async () => {
-        const ok = await openConfirm({ title: '清空浏览历史', message: '只清除这台设备上的浏览记录，不影响账号。', confirmText: '清空', danger: true });
-        if (!ok) return;
-        clearHistory();
-        toast('已清空本机历史', 'ok');
-        paint();
       });
     };
 

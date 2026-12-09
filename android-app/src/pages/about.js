@@ -20,7 +20,7 @@ export default {
         <div class="explain-list">
           <div><strong>独立前端</strong><p>APP 有自己的入口、路由、导航、样式、组件和构建目录；网页端的翻书、书签和桌面双页交互不被改动。</p></div>
           <div><strong>共用后端</strong><p>账号、菜品、菜系、味型、广场、评论、AI、Epicure 与上传都调用同一套服务端接口；不建立第二份用户数据库。</p></div>
-          <div><strong>本机能力</strong><p>收藏、浏览历史和搜索记录保存在本机，界面明确标注未云同步。需要跨设备时应由后端补接口，而不是在客户端伪装。</p></div>
+          <div><strong>本机能力</strong><p>收藏与搜索记录保存在本机，界面明确标注未云同步。需要跨设备时应由后端补接口，而不是在客户端伪装。</p></div>
         </div>
       </section>
 
@@ -28,7 +28,7 @@ export default {
         <div class="section-title"><div><h2>内容与来源</h2><p>哪些是资料，哪些是生成</p></div></div>
         <div class="explain-list">
           <div><strong>菜品图鉴</strong><p>来自站内数据库，包含菜系、味型、食材、技法、历史与风味档案。</p></div>
-          <div><strong>AI 推荐 / 菜谱 / 厨房</strong><p>使用账号自己配置的 OpenAI 兼容模型生成；页面会标注生成性质，不把估算当成确定事实。</p></div>
+          <div><strong>AI味想（AI推荐 / 食材厨房 / 菜谱）</strong><p>使用账号自己配置的 OpenAI 兼容模型生成；页面会标注生成性质，不把估算当成确定事实。</p></div>
           <div><strong>Epicure 风味数据</strong><p>来自服务端连接的风味工具；不可用时明确报错，不用随机分数代替。</p></div>
         </div>
       </section>
@@ -37,7 +37,7 @@ export default {
         <div class="section-title"><div><h2>边界说明</h2><p>这些能力目前没有，就不写“有”</p></div></div>
         <div class="explain-list">
           <div><strong>账号资料编辑</strong><p>昵称与头像可保存到共用账号；个人简介暂无接口，APP 不提供假保存。</p></div>
-          <div><strong>收藏 / 历史云同步</strong><p>后端没有对应数据表，APP 先做本机版本。</p></div>
+          <div><strong>收藏云同步</strong><p>后端没有对应数据表，APP 先做本机版本。</p></div>
           <div><strong>全局用户搜索</strong><p>暂无服务端接口。</p></div>
           <div><strong>正式发布</strong><p>当前是调试包；正式包需要 HTTPS 接口与签名证书，不使用明文 HTTP。</p></div>
         </div>

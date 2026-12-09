@@ -23,7 +23,10 @@ import { recommend, normalizeConditions, normalizeFeedbackPayload } from './reco
 import { lookupDish, lookupLibrary, rememberLookup, takeLookup, attachSourceSupport } from './recipe-lookup.mjs';
 import { personaForCategory, dishesForCategory } from '../src/data/categories.js';
 import { extractJSON } from './json-utils.mjs';
+import { parsePartialJson } from './partial-json.mjs';
+import { emitKitchenPartial } from './stream-events.mjs';
 import { chatStream, complete } from './ai-adapter.mjs';
+import { checkDomainConversation, checkDomainText, domainRefusal, guardDomainRequest, isDomainRefusal } from './ai-domain.mjs';
 import { getCurrentUser, setSessionCookie, clearSessionCookie, requireUser, requireAdmin, sameOrigin, syncRole } from './auth.mjs';
 import { createUser, findUserByEmail, findUserById, insertRecommendationFeedback, updateUserName, updateUserAvatar } from './db.mjs';
 import { getAppRelease, publicAppRelease } from './app-release.mjs';
@@ -410,6 +413,7 @@ async function handleChat(req, res) {
 
   const lastUser = [...messages].reverse().find((m) => m.role === 'user');
   if (!lastUser) return send(res, 400, { error: '缺少用户消息' });
+  const domain = checkDomainConversation(messages, lastUser.content);
 
   let meta = null;
   let persona = null;
@@ -447,6 +451,14 @@ async function handleChat(req, res) {
     personaId: persona?.id || null,
     dishName: aiDish?.name || null,
   });
+
+  // 明显无关的请求不进入模型，直接用同一套自然拒绝话术回流。
+  if (!domain.ok) {
+    sse(res, { type: 'delta', text: domainRefusal(lastUser.content) });
+    sse(res, { type: 'done' });
+    res.end();
+    return;
+  }
 
   try {
     const system =
@@ -599,6 +611,10 @@ async function handleSuggest(req, res) {
   const lastAssistant = String(body.lastAssistant || '').trim().slice(0, 1200);
   if (!lastUser || !lastAssistant) return send(res, 400, { error: '缺少对话内容' });
   if (lastAssistant.length < 12) return send(res, 200, { suggestions: [] });
+  // 领域拒绝、错误提示和明显无关问题都不再生成“下一步美食建议”。
+  if (!checkDomainText(lastUser).ok || isDomainRefusal(lastAssistant)) {
+    return send(res, 200, { suggestions: [] });
+  }
   if (/^(抱歉|对不起|很抱歉|我无法|我不能|生成失败)/.test(lastAssistant)) {
     return send(res, 200, { suggestions: [] });
   }
@@ -682,7 +698,7 @@ async function handleSuggest(req, res) {
  * 主流程不读取图鉴、菜谱库或推荐候选库。
  * ------------------------------------------------------------------ */
 
-async function handleRecommendation(req, res, { refresh = false } = {}) {
+async function handleRecommendation(req, res, { refresh = false, stream = false } = {}) {
   if (!sameOrigin(req)) return send(res, 403, { error: '非法请求来源' });
   const ctx = resolveAIForRequest(req, res, 'recommendation');
   if (!ctx) return;
@@ -696,6 +712,16 @@ async function handleRecommendation(req, res, { refresh = false } = {}) {
   if (!conditions.hasInput) {
     return send(res, 400, { error: '先告诉食灵一点线索：心情、口味、预算或一句描述都可以。', code: 'empty_conditions' });
   }
+  const freeTextForDomain = [conditions.specialRequirements, conditions.freeText]
+    .map((x) => String(x || '').trim())
+    .filter(Boolean)
+    .join('\n');
+  if (freeTextForDomain) {
+    const domain = guardDomainRequest(freeTextForDomain, { scope: 'recommendation' });
+    if (!domain.ok) {
+      return send(res, 400, { error: domain.message, code: domain.code, category: domain.category });
+    }
+  }
 
   const excludedDishIds = Array.isArray(body.excludedDishIds)
     ? body.excludedDishIds.map((id) => String(id || '').trim()).filter(Boolean).slice(0, 120)
@@ -705,6 +731,34 @@ async function handleRecommendation(req, res, { refresh = false } = {}) {
     : [];
   const batchIndex = refresh ? Math.max(1, Math.min(50, Number(body.batchIndex) || 1)) : 0;
 
+  const requestId = String(body.requestId || '').slice(0, 80);
+  let streamOpen = false;
+  let heartbeat = 0;
+  let abort = null;
+  if (stream) {
+    openSSE(res);
+    streamOpen = true;
+    abort = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) abort.abort();
+    });
+    heartbeat = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        /* 连接已经关闭 */
+      }
+    }, 15000);
+  }
+  const emit = (event) => {
+    if (!streamOpen) return;
+    try {
+      sse(res, { ...event, requestId });
+    } catch {
+      /* 客户端断开后继续生成没有意义，由 abort 结束 */
+    }
+  };
+
   try {
     const payload = await recommend({
       conditions,
@@ -712,8 +766,18 @@ async function handleRecommendation(req, res, { refresh = false } = {}) {
       batchIndex,
       excludedDishIds,
       excludedDishNames,
+      onEvent: stream ? emit : null,
+      signal: abort?.signal,
     });
     noteAIStatus(user, 'ok', null);
+    if (stream) {
+      emit({
+        type: 'complete',
+        data: { ...payload, model: ai.config.model || '', provider: ai.config.provider || '' },
+      });
+      res.end();
+      return;
+    }
     return send(res, 200, { ...payload, model: ai.config.model || '', provider: ai.config.provider || '' });
   } catch (err) {
     const code = err?.code || 'recommendation_failed';
@@ -722,11 +786,23 @@ async function handleRecommendation(req, res, { refresh = false } = {}) {
     }
     const status = Number(err?.status) || 500;
     if (status >= 500) console.warn(`[recommendation] ${code}: ${String(err.message || err).slice(0, 200)}`);
+    if (stream) {
+      emit({
+        type: 'error',
+        code,
+        message: String(err?.message || '推荐生成失败，请稍后重试').slice(0, 220),
+        details: err?.details || {},
+      });
+      res.end();
+      return;
+    }
     return send(res, status, {
       error: String(err?.message || '推荐生成失败，请稍后重试').slice(0, 220),
       code,
       ...(err?.details || {}),
     });
+  } finally {
+    clearInterval(heartbeat);
   }
 }
 
@@ -784,7 +860,9 @@ async function handleRecommendationImage(req, res) {
     } catch (err) {
       return send(res, Number(err?.status) || 400, { error: '配图参数格式不正确', code: 'invalid_image_payload' });
     }
-    const source = body?.dish && typeof body.dish === 'object' ? body.dish : body;
+    const wrapped = body?.dish && typeof body.dish === 'object' ? body.dish : body;
+    // 兼容旧版 APP 曾多包一层 { dish: { dish: {...} } }，避免升级间隔期配图 400。
+    const source = wrapped?.dish && typeof wrapped.dish === 'object' ? wrapped.dish : wrapped;
     const list = (v, max, len) =>
       (Array.isArray(v) ? v : [])
         .map((x) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, len))
@@ -888,7 +966,7 @@ async function handleRecipeLookup(req, res) {
  * Epicure 创意厨房：真实风味分析 + 中国菜创作。
  * 流程：词表映射 → Epicure 搭配/文化分析 → 拼提示词 → 模型生成 → 结构校验
  */
-async function handleEpicureCreate(req, res) {
+async function handleEpicureCreate(req, res, { stream = false } = {}) {
   if (!sameOrigin(req)) return send(res, 403, { error: '非法请求来源' });
   const ctx = resolveAIForRequest(req, res, 'epicure');
   if (!ctx) return;
@@ -947,9 +1025,68 @@ async function handleEpicureCreate(req, res) {
     },
   };
 
+  const epicureFreeText = [
+    input.dishName,
+    input.extra,
+    input.specialRequests,
+    input.cuisine,
+    input.taste,
+    input.technique,
+    input.scene,
+    input.dishType,
+    input.complexity,
+    input.flavorProfile,
+    input.advanced.avoidIngredients,
+    input.advanced.highlightFlavor,
+    input.advanced.avoidFlavor,
+  ]
+    .map((x) => String(x || '').trim())
+    .filter(Boolean)
+    .join('\n');
+  if (epicureFreeText) {
+    const domain = guardDomainRequest(epicureFreeText, { scope: 'epicure' });
+    if (!domain.ok) {
+      return send(res, 400, { error: domain.message, code: domain.code, category: domain.category });
+    }
+  }
+
   if (!picked.length && !input.allowAdd) {
     return send(res, 400, { error: '请至少选择一种食材，或允许系统自行搭配' });
   }
+
+  /* ---- 流式输出：先打开 SSE，再开始 Epicure 与模型 ---- */
+  const requestId = String(body.requestId || '').slice(0, 80);
+  const streamOpen = Boolean(stream);
+  let heartbeat = 0;
+  let abort = null;
+  if (streamOpen) {
+    openSSE(res);
+    abort = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) abort.abort();
+    });
+    heartbeat = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        /* 连接已经关闭 */
+      }
+    }, 15000);
+  }
+  const emit = (event) => {
+    if (!streamOpen) return;
+    try {
+      sse(res, { ...event, requestId });
+    } catch {
+      /* 客户端断开后由 abort 结束 */
+    }
+  };
+  emit({
+    type: 'status',
+    stage: 'epicure',
+    label: '正在核对真实风味搭配',
+    detail: 'Epicure 会先检查食材之间的搭配关系，未返回前不会展示推测数据。',
+  });
 
   /* ---- 第一步：Epicure 真实分析 ---- */
   const startedAt = Date.now();
@@ -983,14 +1120,37 @@ async function handleEpicureCreate(req, res) {
     if (cultural.ok && cultural.text) analysis.cultural = cultural.text;
     analysis.used = analysis.pairs.length > 0 || Boolean(analysis.pairingText);
   }
+  emit({
+    type: 'analysis',
+    used: analysis.used,
+    pairs: analysis.pairs,
+    pairingText: analysis.pairingText ? analysis.pairingText.slice(0, 1200) : '',
+    unresolved,
+    calls: analysis.calls,
+  });
+  emit({
+    type: 'status',
+    stage: 'design',
+    label: '正在确定菜品与配方',
+    detail: analysis.used ? '真实搭配已返回，AI 正在设计一道中国菜。' : '本次未取得 Epicure 搭配结果，页面会如实标注，不会编造分数。',
+  });
 
   /* ---- 第二步：模型生成 ---- */
   const system = buildCreativePrompt(input, analysis);
   const temperature = input.innovation === 'high' ? 0.95 : input.innovation === 'low' ? 0.55 : 0.75;
   let lastIssues = [];
   let recipe = null;
+  const seen = new Set();
+  // 流式模式不重试：已经到达前端的菜名、食材和步骤必须保持稳定。
+  // 失败时发送 error，让用户保留已经看到的内容并显式重试。
+  const maxAttempts = streamOpen ? 1 : 2;
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (abort?.signal.aborted) {
+      lastIssues = ['生成已取消'];
+      break;
+    }
+    let buffer = '';
     try {
       const raw = await complete({
         baseUrl: ai.config.baseUrl,
@@ -1010,6 +1170,13 @@ async function handleEpicureCreate(req, res) {
         maxTokens: 2200,
         stream: true,
         timeout: 90000,
+        signal: abort?.signal,
+        onDelta: streamOpen
+          ? (delta) => {
+              buffer += delta;
+              emitKitchenPartial(parsePartialJson(buffer), emit, seen);
+            }
+          : undefined,
       });
       const parsed = extractJSON(raw);
       const check = validateCreative(parsed, input.servings);
@@ -1027,6 +1194,19 @@ async function handleEpicureCreate(req, res) {
   }
 
   if (!recipe) {
+    clearInterval(heartbeat);
+    if (streamOpen) {
+      if (!abort?.signal.aborted) {
+        emit({
+          type: 'error',
+          code: 'epicure_incomplete',
+          message: '配方没有通过结构校验，已经生成的内容会保留，可以重试。',
+          issues: lastIssues,
+        });
+      }
+      res.end();
+      return;
+    }
     return send(res, 200, {
       ok: false,
       error: '生成未通过结构校验，请重试或调整要求',
@@ -1035,7 +1215,7 @@ async function handleEpicureCreate(req, res) {
     });
   }
 
-  return send(res, 200, {
+  const payload = {
     ok: true,
     recipe,
     analysis: {
@@ -1049,7 +1229,14 @@ async function handleEpicureCreate(req, res) {
     model: ai.config.model,
     provider: ai.config.provider,
     ms: Date.now() - startedAt,
-  });
+  };
+  clearInterval(heartbeat);
+  if (streamOpen) {
+    if (!abort?.signal.aborted) emit({ type: 'complete', data: payload });
+    res.end();
+    return;
+  }
+  return send(res, 200, payload);
 }
 
 async function handleRecipe(req, res) {
@@ -1072,6 +1259,17 @@ async function handleRecipe(req, res) {
   };
   if (!input.dishName && !input.dishId) return send(res, 400, { error: '请填写菜品名称' });
 
+  const recipeFreeText = [input.dishName, input.ingredients, input.taste, input.notes]
+    .map((x) => String(x || '').trim())
+    .filter(Boolean)
+    .join('\n');
+  if (recipeFreeText) {
+    const domain = guardDomainRequest(recipeFreeText, { scope: 'recipe' });
+    if (!domain.ok) {
+      return send(res, 400, { error: domain.message, code: domain.code, category: domain.category });
+    }
+  }
+
   // 第一阶段：站内图鉴（含 AI 补全库）
   let dish = input.dishId ? findDish(input.dishId) : null;
   if (!dish && input.dishName) {
@@ -1084,7 +1282,14 @@ async function handleRecipe(req, res) {
   let knowledgeOnly = false;
   if (!dish) {
     lookup = input.lookupId ? takeLookup(input.lookupId, actorKey(req, user)) : null;
-    if (!lookup) lookup = await lookupDish({ dishName: input.dishName });
+    if (!lookup) {
+      // 联网检索可能拖到一两分钟；菜谱生成不能一直等它。超时后走下面已有的
+      // knowledgeOnly 降级路径，用模型知识先出完整做法，绝不编造检索来源。
+      lookup = await Promise.race([
+        lookupDish({ dishName: input.dishName }),
+        new Promise((resolve) => setTimeout(() => resolve(null), 30_000)),
+      ]);
+    }
     if (!lookup || lookup.status !== 'ok') {
       // 检索失败（配额不足 / 鉴权失败 / 超时 / 无可靠结果）不再阻断生成：
       // 降级为「基于模型已有知识」，并在响应里如实标注未联网核实。
@@ -1421,7 +1626,9 @@ async function handlePosts(req, res, url) {
     if (body.kind && !KINDS.includes(body.kind)) return send(res, 400, { error: '分类不合法' });
 
     const UPLOAD_RE = /^\/uploads\/[a-f0-9-]+\.(jpg|jpeg|png|webp|gif)$/i;
-    // 图片统一落盘：dataURL 由服务端保存；已是站内 /uploads/ 路径则白名单放行
+    // 菜谱成品图与图鉴图已在站内落盘；分享时保留同一张，不再要求用户重复上传。
+    const STOCK_IMAGE_RE = /^\/(?:dishes|uploads)\/(?!.*\.\.)[a-z0-9._\-\/]+\.(jpg|jpeg|png|webp|gif)$/i;
+    // 图片统一落盘：dataURL 由服务端保存；已是站内白名单路径则放行
     const resolveImage = (raw) => {
       if (!raw) return '';
       if (typeof raw !== 'string') return null;
@@ -1430,7 +1637,7 @@ async function handlePosts(req, res, url) {
         if (!saved.ok) return { error: saved.error };
         return saved.url;
       }
-      if (UPLOAD_RE.test(raw)) return raw;
+      if (UPLOAD_RE.test(raw) || STOCK_IMAGE_RE.test(raw)) return raw;
       return { error: '图片路径不合法' };
     };
     const imageList = [];
@@ -1681,6 +1888,7 @@ export async function handleApi(req, res) {
     if (req.method === 'POST' && path === '/api/chat') return await handleChat(req, res);
     if (req.method === 'POST' && path === '/api/suggest') return await handleSuggest(req, res);
     if (req.method === 'POST' && path === '/api/recommendations/generate') return await handleRecommendation(req, res);
+    if (req.method === 'POST' && path === '/api/recommendations/stream') return await handleRecommendation(req, res, { stream: true });
     if (req.method === 'POST' && path === '/api/recommendations/refresh') return await handleRecommendation(req, res, { refresh: true });
     if (req.method === 'POST' && path === '/api/recommendations/feedback') return await handleRecommendationFeedback(req, res);
     if ((req.method === 'GET' || req.method === 'POST') && path === '/api/recommendations/image') {
@@ -1821,6 +2029,7 @@ export async function handleApi(req, res) {
       return send(res, 200, net);
     }
     if (req.method === 'POST' && path === '/api/epicure/create') return await handleEpicureCreate(req, res);
+    if (req.method === 'POST' && path === '/api/epicure/stream') return await handleEpicureCreate(req, res, { stream: true });
     if (req.method === 'POST' && path === '/api/epicure/pair') {
       if (!sameOrigin(req)) return send(res, 403, { error: '非法请求来源' });
       const rl = rateLimit(req, `epicure-pair:${actorKey(req, getCurrentUser(req))}`, 40, 60_000);

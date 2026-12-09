@@ -163,7 +163,7 @@ function contextHtml(context) {
 }
 
 export default {
-  title: '菜谱制作 · 美食工坊',
+  title: '菜谱制作 · AI味想',
   tab: 'workshop',
   async mount(root, ctx) {
     const initialContext = normalizeRecipeContext({
@@ -177,6 +177,7 @@ export default {
       factor: 1,
       baseServings: 2,
       currentServings: initialContext.servings || 2,
+      currentStep: 0,
       done: new Set(),
       dishId: initialContext.dishId || '',
       name: initialContext.name || '',
@@ -188,12 +189,7 @@ export default {
 
     root.innerHTML = html`
       ${ctx.embedded
-        ? html`
-            <div class="recipe-workshop-intro">
-              <span class="eyebrow">RECIPE STUDIO</span>
-              <p>推荐、食材厨房和图鉴带来的菜都汇到这里；同一个菜谱结果，继续调份量、看步骤、保存或分享。</p>
-            </div>
-          `
+        ? ''
         : html`
             <section class="recipe-hero">
               <span class="eyebrow">RECIPE, EXPLAINED</span>
@@ -352,6 +348,7 @@ export default {
       state.factor = 1;
       state.baseServings = recipe.servings || 2;
       state.currentServings = recipe.servings || 2;
+      state.currentStep = 0;
       state.done = new Set();
       state.saved = Boolean(saved);
       if (persist) {
@@ -406,8 +403,17 @@ export default {
           </section>
 
           <section class="recipe-section">
-            <h3>步骤 <span data-progress-label>0 / ${(recipe.steps || []).length}</span></h3>
+            <h3>步骤 <span class="recipe-progress-label">已完成 <b data-progress-label>0 / ${(recipe.steps || []).length}</b></span></h3>
             <div class="recipe-progress"><i data-progress-bar style="width:0%"></i></div>
+            ${(recipe.steps || []).length > 1
+              ? html`
+                  <div class="recipe-step-nav" data-step-nav>
+                    <button class="btn btn--soft btn--sm" type="button" data-step-prev>${icon('chevronRight')} 上一步</button>
+                    <span class="recipe-step-nav__now" data-step-now aria-live="polite">第 1 / ${recipe.steps.length} 步</span>
+                    <button class="btn btn--primary btn--sm" type="button" data-step-next>下一步 ${icon('chevronRight')}</button>
+                  </div>
+                `
+              : ''}
             <ol class="recipe-steps">
               ${(recipe.steps || []).map(
                 (step) => html`
@@ -429,7 +435,7 @@ export default {
           </section>
 
           ${(recipe.common_mistakes || []).length
-            ? html`<section class="recipe-section recipe-section--warn"><h3>容易翻车</h3><ul class="recipe-tips">${recipe.common_mistakes.map((x) => html`<li>${x}</li>`)}</ul></section>`
+            ? html`<section class="recipe-section recipe-section--warn"><h3>容易翻车：原因与处理</h3><ul class="recipe-tips">${recipe.common_mistakes.map((x) => html`<li>${x}</li>`)}</ul></section>`
             : ''}
           ${(recipe.safety_notes || []).length
             ? html`<section class="recipe-section"><h3>安全提醒</h3><ul class="recipe-tips">${recipe.safety_notes.map((x) => html`<li>${x}</li>`)}</ul></section>`
@@ -442,7 +448,9 @@ export default {
               <button class="btn btn--primary btn--sm ${state.saved ? 'is-saved' : ''}" type="button" data-recipe-save>${icon(state.saved ? 'heart' : 'book')} ${state.saved ? '已保存' : '保存菜谱'}</button>
               <button class="btn btn--soft btn--sm" type="button" data-recipe-share>${icon('share')} 分享菜谱</button>
               <button class="btn btn--ghost btn--sm" type="button" data-recipe-share-result>${icon('camera')} 分享成果</button>
-              <button class="btn btn--ghost btn--sm" type="button" data-recipe-chat>${icon('chat')} 继续问 AI</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-recipe-modify>${icon('edit')} 修改条件</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-recipe-regenerate>${icon('refresh')} 重新生成</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-recipe-startover>${icon('trash')} 清空重来</button>
             </div>
             <p class="recipe-credit">${data.source === 'ai' ? '由 AI 生成并校验结构；' : ''}价格、时间与营养均为估算。菜谱不是医疗或健康建议。</p>
           </footer>
@@ -450,6 +458,7 @@ export default {
       `;
 
       bindResult(recipe, data);
+      syncStepNav(recipe);
       mountNutrition(
         qs('[data-recipe-nutrition]', result),
         nutritionPayload({
@@ -480,8 +489,11 @@ export default {
       qs('[data-recipe-copy]', result)?.addEventListener('click', () => copyText(recipeText(recipe)));
       qs('[data-recipe-reset]', result)?.addEventListener('click', () => {
         state.done.clear();
+        state.currentStep = 0;
         result.querySelectorAll('[data-step-check]').forEach((x) => (x.checked = false));
+        result.querySelectorAll('.recipe-step').forEach((node) => node.classList.remove('is-done'));
         updateProgress(recipe);
+        syncStepNav(recipe);
       });
       result.querySelectorAll('[data-servings]').forEach((button) => {
         button.addEventListener('click', () => {
@@ -500,9 +512,28 @@ export default {
         checkbox.addEventListener('change', () => {
           if (checkbox.checked) state.done.add(checkbox.value);
           else state.done.delete(checkbox.value);
-          checkbox.closest('.recipe-step')?.classList.toggle('is-done', checkbox.checked);
+          const stepNode = checkbox.closest('.recipe-step');
+          stepNode?.classList.toggle('is-done', checkbox.checked);
+          const index = [...result.querySelectorAll('.recipe-step')].indexOf(stepNode);
+          if (index >= 0) state.currentStep = index;
           updateProgress(recipe);
+          syncStepNav(recipe);
         });
+      });
+      result.querySelectorAll('.recipe-step').forEach((stepNode, index) => {
+        stepNode.addEventListener('click', (event) => {
+          if (event.target.closest('input, label, button, a')) return;
+          state.currentStep = index;
+          syncStepNav(recipe);
+        });
+      });
+      qs('[data-step-prev]', result)?.addEventListener('click', () => {
+        state.currentStep = Math.max(0, state.currentStep - 1);
+        syncStepNav(recipe, { scroll: true });
+      });
+      qs('[data-step-next]', result)?.addEventListener('click', () => {
+        state.currentStep = state.currentStep + 1;
+        syncStepNav(recipe, { scroll: true });
       });
       qs('[data-recipe-retry]', result)?.addEventListener('click', () => generate());
       qs('[data-recipe-save]', result)?.addEventListener('click', () => {
@@ -516,8 +547,33 @@ export default {
       });
       qs('[data-recipe-share]', result)?.addEventListener('click', () => shareRecipe());
       qs('[data-recipe-share-result]', result)?.addEventListener('click', () => shareRecipe());
-      qs('[data-recipe-chat]', result)?.addEventListener('click', () => chatAboutRecipe(recipe));
-      void data;
+      qs('[data-recipe-modify]', result)?.addEventListener('click', () => {
+        form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        requestAnimationFrame(() => form.elements.dishName?.focus());
+      });
+      qs('[data-recipe-regenerate]', result)?.addEventListener('click', () => generate());
+      qs('[data-recipe-startover]', result)?.addEventListener('click', () => {
+        if (state.loading || !window.confirm('清空当前菜谱和表单，重新开始？')) return;
+        state.data = null;
+        state.saved = false;
+        state.historyId = '';
+        state.dishId = '';
+        state.done.clear();
+        state.currentStep = 0;
+        state.context = normalizeRecipeContext({ source: 'manual' });
+        state.name = '';
+        form.elements.dishName.value = '';
+        form.elements.servings.value = '2';
+        form.elements.difficulty.value = 'easy';
+        form.elements.maxMinutes.value = '0';
+        form.elements.taste.value = '';
+        form.elements.ingredients.value = '';
+        form.elements.notes.value = '';
+        result.innerHTML = '';
+        paintContext();
+        form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        requestAnimationFrame(() => form.elements.dishName?.focus());
+      });
     }
 
     function shareRecipe() {
@@ -530,26 +586,33 @@ export default {
       navigate('/community/new?share=recipe');
     }
 
-    function chatAboutRecipe(recipe) {
-      const aiDish = {
-        name: String(recipe.dish_name || state.name || '').slice(0, 32),
-        description: String(recipe.intro || '').slice(0, 300),
-        flavor: Array.isArray(recipe.taste_profile) ? recipe.taste_profile.slice(0, 8) : [],
-        ingredients: (recipe.ingredients || []).map((x) => x.name).filter(Boolean).slice(0, 12),
-        cookingMethod: '',
-        cookingTime: `${(Number(recipe.prep_time_minutes) || 0) + (Number(recipe.cook_time_minutes) || 0)} 分钟`,
-        difficulty: recipe.difficulty || '',
-        matchReason: '从美食工坊的菜谱结果继续讨论'
-      };
-      navigate(`/chat?aiDish=${encodeURIComponent(JSON.stringify(aiDish))}&prompt=${encodeURIComponent(`请帮我调整「${aiDish.name}」这份菜谱的步骤和火候。`)}`);
-    }
-
     function updateProgress(recipe) {
       const total = (recipe.steps || []).length || 1;
       const percent = Math.round((state.done.size / total) * 100);
       qs('[data-progress-label]', result).textContent = `${state.done.size} / ${total}`;
       const bar = qs('[data-progress-bar]', result);
       if (bar) bar.style.width = `${percent}%`;
+    }
+
+    /** 当前步骤高亮 + 上一步/下一步，不改变服务端返回的步骤顺序。 */
+    function syncStepNav(recipe, { scroll = false } = {}) {
+      const steps = [...result.querySelectorAll('.recipe-step')];
+      const total = steps.length || (recipe.steps || []).length;
+      if (!total) return;
+      state.currentStep = Math.max(0, Math.min(total - 1, Number(state.currentStep) || 0));
+      steps.forEach((node, index) => {
+        const current = index === state.currentStep;
+        node.classList.toggle('is-current', current);
+        if (current) node.setAttribute('aria-current', 'step');
+        else node.removeAttribute('aria-current');
+      });
+      const now = qs('[data-step-now]', result);
+      if (now) now.textContent = `第 ${state.currentStep + 1} / ${total} 步`;
+      const prev = qs('[data-step-prev]', result);
+      const next = qs('[data-step-next]', result);
+      if (prev) prev.disabled = state.currentStep <= 0;
+      if (next) next.disabled = state.currentStep >= total - 1;
+      if (scroll) steps[state.currentStep]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
 
     async function generate() {

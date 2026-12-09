@@ -1,4 +1,4 @@
-﻿node_modules
+node_modules
 dist
 .env
 .env.*
@@ -27,6 +27,13 @@ HANDOFF.md
 *.log
 *.bak
 .DS_Store
+
+# Android 构建/发布产物（由 cap sync 与 gradle 生成）
+android-app/android/app/src/main/assets/
+android-app/releases/
+
+# 本地参考图，不随代码发布
+/图片.jpg
 
 # 参赛技术文档（大体积二进制，单独交付，不随代码发布）
 FOOD_SOUL项目技术文档.docx

@@ -1,4 +1,5 @@
 import { redactSecret } from './security.mjs';
+import { withDomainSystem } from './ai-domain.mjs';
 
 /**
  * 统一模型适配层（OpenAI 兼容 /chat/completions）
@@ -159,11 +160,14 @@ export async function chatStream({
         authorization: `Bearer ${apiKey}`,
       },
       signal: s,
+      // 所有已接入服务商（DeepSeek / GLM / 豆包 / 自定义 OpenAI 兼容）都支持 system。
+      // 领域规则在这里统一注入，不依赖任何前端提示词；若未来接入不支持 system 的模型，
+      // 必须在本适配层增加等价的规则注入方式，而不能只在功能提示词里补。
       body: JSON.stringify({
         model,
         stream: true,
         temperature,
-        messages: [{ role: 'system', content: system }, ...messages],
+        messages: [{ role: 'system', content: withDomainSystem(system) }, ...messages],
       }),
     });
     if (!res.ok || !res.body) throw await readError(res, apiKey);
@@ -224,6 +228,7 @@ export async function complete({
   timeout = 60000,
   signal,
   stream = false,
+  onDelta,
 }) {
   const baseCheck = validateBaseUrl(baseUrl);
   if (!baseCheck.ok) throw new AIError(baseCheck.error, { code: 'invalid' });
@@ -236,12 +241,13 @@ export async function complete({
         authorization: `Bearer ${apiKey}`,
       },
       signal: s,
+      // 与 chatStream 共用同一个服务端领域注入点，JSON 生成 / 推荐 / 菜谱也不会漏规则。
       body: JSON.stringify({
         model,
         stream,
         temperature,
         max_tokens: maxTokens,
-        messages: [{ role: 'system', content: system }, ...messages],
+        messages: [{ role: 'system', content: withDomainSystem(system) }, ...messages],
       }),
     });
     if (!res.ok) throw await readError(res, apiKey);
@@ -268,7 +274,10 @@ export async function complete({
           try {
             const json = JSON.parse(payload);
             const delta = json?.choices?.[0]?.delta?.content || json?.choices?.[0]?.message?.content || '';
-            if (delta) full += delta;
+            if (delta) {
+              full += delta;
+              onDelta?.(delta);
+            }
           } catch {
             /* 跳过不完整行 */
           }

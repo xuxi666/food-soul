@@ -12,6 +12,11 @@ export default {
     const shared = ['kitchen', 'recipe'].includes(ctx.query.share) ? getRecipeShareDraft() : null;
     const sharedRecipe = shared?.recipe || null;
     const fromRecipeStudio = shared?.source === 'recipe';
+    const shareOrigin = shared?.source === 'recommendation'
+      ? { eyebrow: 'FROM AI RECOMMENDATION', note: '这道菜从 AI推荐带来，食材与步骤会随帖子一起发布。' }
+      : fromRecipeStudio
+        ? { eyebrow: 'FROM RECIPE STUDIO', note: '这道菜从菜谱制作带来，食材与步骤会随帖子一起发布。' }
+        : { eyebrow: 'FROM AI KITCHEN', note: '这道菜从食材厨房带来，食材与步骤会随帖子一起发布。' };
     const recipeText = (recipe) => {
       if (!recipe) return '';
       const ingredients = (recipe.ingredients || [])
@@ -24,11 +29,11 @@ export default {
     };
     const state = {
       kind: sharedRecipe ? '菜谱分享' : POST_KINDS[0],
-      images: [],
+      images: shared?.imageUrl ? [String(shared.imageUrl)] : [],
       busy: false,
       shareRecipe: sharedRecipe,
       title: sharedRecipe?.title || '',
-      content: recipeText(sharedRecipe)
+      content: String(shared?.shareText || recipeText(sharedRecipe)).slice(0, 800)
     };
 
     const draw = () => {
@@ -44,15 +49,16 @@ export default {
               </div>
               ${state.shareRecipe
                 ? html`<section class="share-recipe">
-                    <span class="eyebrow">${fromRecipeStudio ? 'FROM RECIPE STUDIO' : 'FROM AI KITCHEN'}</span>
+                    <span class="eyebrow">${shareOrigin.eyebrow}</span>
+                    ${state.images[0] ? html`<div class="share-recipe__media">${image(state.images[0], `${state.shareRecipe.title || '菜谱'} 成品图`, { name: state.shareRecipe.title || '菜谱成品图' })}</div>` : ''}
                     <h3>${state.shareRecipe.title || 'AI 原创菜'}</h3>
-                    <p>${state.shareRecipe.intro || (fromRecipeStudio ? '这道菜从菜谱制作带来，食材与步骤会随帖子一起发布。' : '这道菜从 AI 厨房带来，食材与步骤会随帖子一起发布。')}</p>
+                    <p>${state.shareRecipe.intro || shareOrigin.note}</p>
                     <div class="share-recipe__facts">
                       <span>${icon('leaf')} ${(state.shareRecipe.ingredients || []).length} 种食材</span>
                       <span>${icon('book')} ${(state.shareRecipe.steps || []).length} 个步骤</span>
                       ${state.shareRecipe.minutes ? html`<span>${icon('clock')} 约 ${state.shareRecipe.minutes} 分钟</span>` : ''}
                     </div>
-                    <p class="share-recipe__hint">${icon('info')} 没有自动配图，可在下面补一张成品图；菜谱结构不会因为换设备或清空输入而丢失。</p>
+                    <p class="share-recipe__hint">${icon('info')} ${state.images[0] ? '已带上生成时的成品图，可在下面替换或移除。' : '这次没有可用的成品图，可在下面补一张实拍；菜谱结构不会因为换设备或清空输入而丢失。'}</p>
                   </section>`
                 : ''}
               <label class="field"><span class="field__label">标题 <span class="field__hint">可选</span></span><input class="input" name="title" maxlength="60" placeholder="给这段内容一个标题" value="${state.title}" data-compose-title /></label>
@@ -106,8 +112,10 @@ export default {
         .join('');
       host.querySelectorAll('[data-remove-image]').forEach((button) => {
         button.addEventListener('click', () => {
-          state.images.splice(Number(button.dataset.removeImage), 1);
-          paintImages();
+          const removed = Number(button.dataset.removeImage);
+          state.images.splice(removed, 1);
+          if (removed === 0 && state.shareRecipe) draw();
+          else paintImages();
         });
       });
     }
@@ -183,5 +191,11 @@ export default {
     }
 
     draw();
+    return {
+      onAuth() {
+        // 登录弹层可能从发布页打开；只重绘登录态，保留已输入的标题、正文和图片。
+        draw();
+      }
+    };
   }
 };

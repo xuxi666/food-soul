@@ -10,20 +10,25 @@
  *   SSE 再逐段回调；本组件因此始终在发送时进入“思考”态，收到 delta 后再逐字绘制。
  */
 
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { api, chatStream } from '../lib/api.js';
 import { CUISINE_BY_ID } from '../data/taxonomy.js';
 import { getAuth } from '../lib/store.js';
-import { icon, qs, qsa, toast } from '../lib/ui.js';
+import { image, icon, qs, qsa, toast } from '../lib/ui.js';
+import {
+  buildDynamicPrompts,
+  DEFAULT_PROMPTS,
+  MODE_PREFIX,
+  orderedFeatureIds,
+  recordAssistantUse
+} from '../lib/assistant-usage.js';
+import { imageFromRecipeData, loadRecipeImage } from '../lib/recipe-image.js';
+import { toUnifiedRecipe } from './recipe-result.js';
 import { enterAuxModule, leaveAuxModule } from '../lib/module-router.js';
 import { navigate } from '../router.js';
 
-const PROMPTS = [
-  '今天不知道吃什么，根据我的口味和预算推荐几道菜',
-  '查询红烧肉或家常菜的详细做法与食材清单',
-  '帮我算算一碗牛肉面加一个煎蛋的热量和营养成分',
-  '手头有鸡胸肉和番茄，用风味图谱帮我设计创意搭配',
-  '聊聊八大菜系里川菜和粤菜的核心味型区别'
-];
+const NativeSpeech = registerPlugin('NativeSpeech');
+const PROMPTS = DEFAULT_PROMPTS;
 
 const FEATURES = [
   { id: 'recommend', label: '🍲 寻味推荐', hint: '按口味、预算和心情配一桌' },
@@ -32,14 +37,6 @@ const FEATURES = [
   { id: 'epicure', label: '🧪 风味厨房', hint: '用风味图谱设计创意搭配' },
   { id: 'atlas', label: '📚 美食图鉴', hint: '聊菜系、味型和饮食文化' }
 ];
-
-const MODE_PROMPTS = {
-  recommend: '今天不知道吃什么，根据我的口味和预算推荐几道菜',
-  recipe: '帮我查红烧肉的详细做法与食材清单',
-  nutrition: '帮我算算一碗牛肉面加一个煎蛋的热量和营养成分',
-  epicure: '用手头的食材，从风味图谱帮我设计一个创意搭配',
-  atlas: '聊聊八大菜系里川菜和粤菜的核心味型区别'
-};
 
 const MODE_SUGGESTIONS = {
   recommend: ['把其中一道换成更清淡的', '这些菜大概要花多少钱？', '帮我生成第一道菜的菜谱'],
@@ -70,8 +67,18 @@ const state = {
   pendingMessages: new Set(),
   scrollQueued: false,
   mode: '',
-  streaming: false,
-  controller: null,
+  modePrefix: '',
+  userText: '',
+  prompts: [],
+  featureOrder: [],
+  promptList: null,
+  listening: false,
+  listeningLabel: '',
+  voiceBridgeReady: false,
+  voiceMode: '',
+  voiceBaseText: '',
+  voiceInterim: '',
+  voiceFinal: '',
   recognition: null,
   lastFocus: null,
   scrollLock: '',
@@ -334,7 +341,12 @@ function updateHeader() {
   if (!state.layer) return;
   const sub = qs('[data-azao-head-sub]', state.layer);
   const dot = qs('[data-azao-head-dot]', state.layer);
-  if (sub) sub.textContent = statusLabel();
+  const label = statusLabel();
+  if (sub) {
+    sub.textContent = label;
+    // 模型名可能被窄屏省略号截断；title 保留完整状态，长按/读屏仍可拿到。
+    sub.title = label;
+  }
   if (dot) dot.className = `azao-head__dot ${statusClass()}`;
   const welcomeText = qs('[data-azao-welcome-lead]', state.layer);
   if (welcomeText && !state.messages.length) {
@@ -387,23 +399,34 @@ async function checkAIConfig({ force = false } = {}) {
  * 渲染
  * ------------------------------------------------------------------ */
 
+function featureOrder() {
+  const ids = orderedFeatureIds(FEATURES.map((item) => item.id));
+  return ids.map((id) => FEATURES.find((item) => item.id === id)).filter(Boolean);
+}
+
 function featureMarkup() {
-  return FEATURES.map(
+  return featureOrder().map(
     (item) =>
       `<button class="azao-feature" type="button" data-azao-feature="${item.id}" aria-pressed="${state.mode === item.id ? 'true' : 'false'}" title="${esc(item.hint)}"><span>${item.label}</span></button>`
   ).join('');
 }
 
+function normalizePrompt(prompt) {
+  return typeof prompt === 'string' ? { text: prompt, mode: '' } : prompt || { text: '', mode: '' };
+}
+
 function promptMarkup() {
-  return PROMPTS.map(
-    (prompt, index) =>
-      `<button class="azao-prompt" type="button" data-azao-prompt="${index}"><span class="azao-prompt__index">0${index + 1}</span><span>${esc(prompt)}</span><span class="azao-prompt__arrow">↗</span></button>`
+  return (state.prompts.length ? state.prompts : PROMPTS).map(
+    (item, index) => {
+      const prompt = normalizePrompt(item);
+      return `<button class="azao-prompt" type="button" data-azao-prompt="${index}"><span class="azao-prompt__index">0${index + 1}</span><span>${esc(prompt.text)}</span><span class="azao-prompt__arrow">↗</span></button>`;
+    }
   ).join('');
 }
 
 function panelMarkup() {
   return `<section class="azao-panel" role="region" aria-label="食有灵 AI 助手" aria-describedby="azao-welcome-lead" tabindex="-1">
-    <header class="azao-head">
+    <header class="azao-head" data-azao-head role="banner">
       <span class="azao-status">
         <i class="azao-head__dot" data-azao-head-dot></i>
         <span data-azao-head-sub>${esc(statusLabel())}</span>
@@ -430,8 +453,8 @@ function panelMarkup() {
           </div>
         </div>
         <div class="azao-welcome__prompts">
-          <div class="azao-welcome__section"><span>你可以这样做：</span><em>点一句，直接开聊</em></div>
-          ${promptMarkup()}
+          <div class="azao-welcome__section"><span>你可以这样做：</span><em>根据最近的操作推荐</em></div>
+          <div data-azao-prompt-list>${promptMarkup()}</div>
         </div>
         <div class="azao-welcome__guide" data-azao-welcome-guide ${state.aiReady === false ? '' : 'hidden'}>
           <p>接入一个 OpenAI 兼容模型后，我才能真正开火。你可以用站点内置模型，也可以配置自己的模型。</p>
@@ -444,6 +467,10 @@ function panelMarkup() {
 
     <div class="azao-compose">
       <div class="azao-features" data-azao-features aria-label="能力快捷入口">${featureMarkup()}</div>
+      <div class="azao-listening" data-azao-listening hidden role="status" aria-live="polite">
+        <span class="azao-listening__wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="azao-listening__text" data-azao-listening-text>正在聆听，请说中文…</span>
+      </div>
       <form class="azao-inputbar" data-azao-form>
         <button class="azao-inputbar__button azao-inputbar__voice" type="button" data-azao-voice aria-label="语音输入">
           <span class="azao-mic" aria-hidden="true"><i></i></span>
@@ -542,6 +569,42 @@ function richCard(card) {
           ? `<div class="azao-chip-row azao-chip-row--muted">${techniques.map((item) => `<span class="azao-mini-chip">${item}</span>`).join('')}</div>`
           : ''}
       <a class="azao-text-link" href="${safeHref(dish.id ? `/dishes/${encodeURIComponent(dish.id)}` : `/recipe?name=${encodeURIComponent(dish.name)}`)}" data-nav>打开完整菜品 / 菜谱 ${iconSvg('arrowUpRight')}</a>
+    </div>`;
+  }
+  if (card.type === 'generated_recipe') {
+    const recipe = card.recipe;
+    if (!recipe?.dish_name) return '';
+    const difficulty = recipe.difficulty === 'easy' ? '简单' : recipe.difficulty === 'hard' ? '进阶' : '中等';
+    const minutes = Number(recipe.cook_time_minutes) || 0;
+    const ingredientLines = (recipe.ingredients || [])
+      .slice(0, 12)
+      .map((item) => `<li><span>${esc(item.name)}</span><b>${esc(String(item.amount ?? ''))}${esc(item.unit || '')}</b></li>`)
+      .join('');
+    const seasoningLines = (recipe.seasonings || [])
+      .slice(0, 10)
+      .map((item) => `<li><span>${esc(item.name)}</span><b>${esc(String(item.amount ?? ''))}${esc(item.unit || '')}</b></li>`)
+      .join('');
+    const stepLines = (recipe.steps || [])
+      .slice(0, 12)
+      .map((step) => {
+        const meta = [step.heat_level === 'high' ? '大火' : step.heat_level === 'low' ? '小火' : step.heat_level === 'medium' ? '中火' : '', step.duration_minutes ? `${step.duration_minutes} 分钟` : '']
+          .filter(Boolean)
+          .join(' · ');
+        return `<li><span class="azao-generated__step-no">${esc(String(step.step || ''))}</span><div><strong>${esc(step.title || '')}</strong>${step.description ? `<p>${esc(step.description)}</p>` : ''}${meta ? `<em>${esc(meta)}</em>` : ''}</div></li>`;
+      })
+      .join('');
+    const hero = card.imageUrl
+      ? `<div class="azao-generated__hero">${String(image(card.imageUrl, recipe.dish_name, { className: 'azao-generated__image', eager: true }))}</div>`
+      : '';
+    return `<div class="azao-rich azao-rich--generated">
+      <div class="azao-rich__head"><span>${iconSvg('book')} 智能菜谱</span><em>${minutes ? `${minutes} 分钟` : 'AI 原创'}</em></div>
+      ${hero}
+      <h4>${esc(recipe.dish_name)}</h4>
+      ${recipe.intro ? `<p>${esc(recipe.intro)}</p>` : ''}
+      <div class="azao-generated__meta"><span>${esc(difficulty)}</span><span>${recipe.servings || 2} 人份</span><span>${recipe.taste_profile?.length ? esc(recipe.taste_profile.slice(0, 3).join(' · ')) : '家常味'}</span></div>
+      ${ingredientLines || seasoningLines ? `<details class="azao-generated__fold" open><summary>食材与调味料</summary><div class="azao-generated__columns">${ingredientLines ? `<div><h5>食材</h5><ul>${ingredientLines}</ul></div>` : ''}${seasoningLines ? `<div><h5>调味料</h5><ul>${seasoningLines}</ul></div>` : ''}</div></details>` : ''}
+      ${stepLines ? `<details class="azao-generated__fold" open><summary>做法步骤<span>${recipe.steps.length} 步</span></summary><ol class="azao-generated__steps">${stepLines}</ol></details>` : ''}
+      <a class="azao-text-link" href="/recipe?name=${encodeURIComponent(recipe.dish_name)}" data-nav>打开菜谱页继续调整 ${iconSvg('arrowUpRight')}</a>
     </div>`;
   }
   if (card.type === 'nutrition') {
@@ -857,14 +920,72 @@ function autosizeInput() {
   state.input.style.height = `${Math.min(state.input.scrollHeight, 116)}px`;
 }
 
-function setInput(value) {
+function prefixOf(mode = state.mode) {
+  return MODE_PREFIX[mode] || '';
+}
+
+function parseInputBody(value) {
+  const prefix = prefixOf();
+  const text = String(value ?? '');
+  if (!prefix) return text;
+  // 用户把输入框全选删除时，正文确实应该为空，不能把旧正文又补回来。
+  if (!text) return '';
+  if (text.startsWith(prefix)) return text.slice(prefix.length);
+  // 用户删除/改坏前缀但保留了正文时，只恢复引导，不把损坏的前缀当正文。
+  if (state.userText && text.endsWith(state.userText) && !text.startsWith(prefix)) {
+    return state.userText;
+  }
+  if (prefix.startsWith(text)) return state.userText;
+  const known = Object.values(MODE_PREFIX).find((item) => text.startsWith(item));
+  return known ? text.slice(known.length) : text;
+}
+
+/** 界面始终显示 modePrefix + userText；切换模式只换前缀，不碰正文。 */
+function syncInputDisplay({ focus = false } = {}) {
   if (!state.input) return;
-  state.input.value = value;
+  const prefix = prefixOf();
+  const value = prefix + state.userText;
+  if (state.input.value !== value) {
+    const caret = state.input.selectionStart ?? value.length;
+    const bodyCaret = Math.max(0, caret - prefix.length);
+    state.input.value = value;
+    const nextCaret = prefix.length + Math.min(bodyCaret, state.userText.length);
+    try {
+      state.input.setSelectionRange(nextCaret, nextCaret);
+    } catch {
+      /* 某些 WebView 在隐藏状态下不允许设置选区 */
+    }
+  }
+  state.modePrefix = prefix;
+  state.input.placeholder = prefix ? '继续补充你的需求…' : '问问吃什么、查菜谱或算营养...';
   autosizeInput();
+  if (focus) state.input.focus({ preventScroll: true });
+}
+
+function readInputBody() {
+  if (!state.input) return state.userText;
+  state.userText = parseInputBody(state.input.value);
+  return state.userText;
+}
+
+function setUserText(value, { focus = false } = {}) {
+  state.userText = String(value ?? '');
+  syncInputDisplay({ focus });
 }
 
 function currentFeature(mode = state.mode) {
   return FEATURES.find((item) => item.id === mode) || null;
+}
+
+function refreshPrompts({ rotate = false } = {}) {
+  state.prompts = buildDynamicPrompts({ mode: state.mode, rotate });
+  if (state.promptList) state.promptList.innerHTML = promptMarkup();
+}
+
+function renderFeatureOrder() {
+  const host = state.layer?.querySelector('[data-azao-features]');
+  if (!host) return;
+  host.innerHTML = featureMarkup();
 }
 
 /* ------------------------------------------------------------------ *
@@ -971,6 +1092,33 @@ function extractCuisines(text) {
   return list.map((item) => ({ label: item.label, href: `/cuisines/${item.id}` }));
 }
 
+async function generateRecipeCard(text) {
+  const dishName = extractDishName(text);
+  if (!dishName) return null;
+  const data = await api.recipe({
+    dishName,
+    servings: 2,
+    difficulty: 'medium',
+    ingredients: '',
+    taste: '',
+    notes: `来自 AI 助手智能菜谱：${String(text).slice(0, 400)}`
+  });
+  const recipe = toUnifiedRecipe(data);
+  if (!recipe?.dish_name) return null;
+  let imageUrl = imageFromRecipeData(data, recipe.dish_name)?.url || '';
+  if (!imageUrl) {
+    const imageResult = await loadRecipeImage({
+      name: recipe.dish_name,
+      data,
+      ingredients: (recipe.ingredients || []).map((item) => item.name),
+      flavor: recipe.taste_profile || [],
+      description: recipe.intro || ''
+    });
+    imageUrl = imageResult?.url || '';
+  }
+  return { type: 'generated_recipe', recipe, imageUrl };
+}
+
 async function runTool(intent, text, message) {
   if (!intent) return null;
   try {
@@ -980,6 +1128,9 @@ async function runTool(intent, text, message) {
       return { type: 'recommend', data };
     }
     if (intent === 'recipe') {
+      // 优先走现有的完整菜谱生成接口；图鉴 lookup 只作为生成失败时的兜底。
+      const generated = await generateRecipeCard(text);
+      if (generated) return generated;
       const dishName = extractDishName(text);
       if (!dishName) return null;
       const data = await api.recipeLookup({ dishName });
@@ -1026,6 +1177,15 @@ async function runTool(intent, text, message) {
       }
     }
     if (intent === 'atlas') {
+      const dishName = extractDishName(text);
+      if (dishName && dishName.length <= 16) {
+        try {
+          const data = await api.recipeLookup({ dishName });
+          if (data?.status === 'ok' && data.dish) return { type: 'recipe', data };
+        } catch {
+          // 图鉴没有命中时继续给菜系入口。
+        }
+      }
       return { type: 'atlas', cuisines: extractCuisines(text) };
     }
   } catch {
@@ -1106,13 +1266,18 @@ function showUnconfiguredGuide({ toastMessage = '' } = {}) {
 }
 
 async function send(text, forcedMode = '') {
-  const content = String(text || '').trim();
+  const mode = forcedMode || state.mode;
+  const prefix = MODE_PREFIX[mode] || '';
+  let content = String(text || '').trim();
+  if (prefix && content.startsWith(prefix)) content = content.slice(prefix.length).trim();
   if (!content || state.streaming) return;
   if (state.aiReady === false) {
     showUnconfiguredGuide({ toastMessage: '我还没接入 AI，先去接上模型。' });
     return;
   }
-  state.mode = forcedMode || state.mode;
+  if (state.listening) stopVoice({ silent: true });
+  state.mode = mode;
+  recordAssistantUse(mode, content);
   const intent = detectIntent(content, state.mode);
   const userMessage = { role: 'user', content };
   const aiMessage = {
@@ -1124,7 +1289,10 @@ async function send(text, forcedMode = '') {
     avatarState: 'thinking'
   };
   state.messages.push(userMessage, aiMessage);
-  setInput('');
+  const draftText = content;
+  const draftMode = mode;
+  state.userText = '';
+  syncInputDisplay();
   closeMenus();
   state.streaming = true;
   setStatus('thinking');
@@ -1172,6 +1340,11 @@ async function send(text, forcedMode = '') {
     if (controller.signal.aborted || error?.name === 'AbortError') return;
     failed = true;
     stopPlayback(aiMessage);
+    // 发送失败时如果输入框还空着，把刚才的正文放回去；用户已经重新输入则不覆盖。
+    if (draftText && !readInputBody().trim()) {
+      if (!state.mode) state.mode = draftMode;
+      setUserText(draftText);
+    }
     const code = error?.code || error?.data?.code || '';
     aiMessage.streaming = false;
     aiMessage.avatarState = 'unconfigured';
@@ -1277,7 +1450,9 @@ function clearConversation() {
   // 只有用户主动“清空会话”才允许移除列表节点；任何流式状态切换都不走这里。
   clearThread();
   state.mode = '';
-  setInput('');
+  state.modePrefix = '';
+  state.userText = '';
+  syncInputDisplay();
   closeMenus();
   setStatus(state.aiReady === false ? 'unconfigured' : 'idle');
   syncComposer();
@@ -1293,17 +1468,155 @@ function openSettings() {
  * 语音输入
  * ------------------------------------------------------------------ */
 
-function startVoice() {
+const VOICE_HINTS = {
+  recommend: '请说口味或预算，比如“想吃清淡的”',
+  recipe: '请说菜名，比如“红烧肉”',
+  nutrition: '请说菜名或食材，比如“番茄炒蛋”',
+  epicure: '请说食材，比如“鸡胸肉和番茄”',
+  atlas: '请说菜名，比如“麻婆豆腐”'
+};
+
+const VOICE_ERRORS = {
+  permission_denied: '麦克风权限未开启，请在系统设置里允许「食有灵」使用麦克风，或直接打字。',
+  not_available: '当前手机没有可用的系统语音识别服务，可以直接打字问我。',
+  no_speech: '没有听到声音，靠近麦克风再说一次，或直接打字。',
+  no_match: '没听清，再说一次，或者直接打字。',
+  network: '语音识别网络异常；可以直接打字，不影响对话。',
+  network_timeout: '语音识别网络超时；可以直接打字。',
+  busy: '语音识别正忙，请稍等一秒再点麦克风。',
+  audio: '没有收到有效声音，请检查麦克风，或直接打字。',
+  service_error: '系统语音服务暂时不可用，可以直接打字。',
+  timeout: '这次没有听清，已结束录音，可以再点麦克风试一次。',
+  cancelled: '',
+  model_failed: '离线语音模型准备失败，请检查手机存储空间后重试；也可以直接打字。',
+  not_ready: '离线语音模型还没准备好，请稍等再点一次麦克风。',
+  start_failed: '语音输入启动失败，可以直接打字问我。'
+};
+
+function voiceIsNative() {
+  return Boolean(Capacitor?.isNativePlatform?.());
+}
+
+function setListeningState(active, label = '') {
+  state.listening = active;
+  state.listeningLabel = active ? label || '正在聆听，请说中文…' : '';
+  if (state.layer) {
+    state.layer.classList.toggle('is-listening', active);
+    const panel = state.layer.querySelector('[data-azao-listening]');
+    if (panel) panel.hidden = !active;
+    const text = state.layer.querySelector('[data-azao-listening-text]');
+    if (text) text.textContent = state.listeningLabel || '正在聆听，请说中文…';
+    const voice = state.layer.querySelector('[data-azao-voice]');
+    if (voice) {
+      voice.classList.toggle('is-recording', active);
+      voice.setAttribute('aria-pressed', active ? 'true' : 'false');
+      voice.setAttribute('aria-label', active ? '结束语音输入' : '语音输入');
+    }
+  }
+}
+
+function voiceAppend(transcript) {
+  const text = String(transcript || '').trim();
+  if (!text) return;
+  const base = String(state.voiceBaseText || '').trim();
+  state.userText = base ? `${base}${text}` : text;
+  syncInputDisplay();
+}
+
+function finishVoice({ errorCode = '' } = {}) {
+  if (!state.listening) return;
+  // 中文识别结果可能只有临时结果；用户主动结束时也把它留在输入框里。
+  if (state.voiceInterim && !state.voiceFinal) voiceAppend(state.voiceInterim);
+  setListeningState(false);
+  state.voiceBaseText = '';
+  state.voiceInterim = '';
+  state.voiceFinal = '';
+  if (errorCode) {
+    const message = VOICE_ERRORS[errorCode] || '语音识别没有完成，可以直接打字继续。';
+    if (message) toast(message, 'warn', 3400);
+  }
+}
+
+function stopVoice({ silent = false } = {}) {
+  if (state.recognition) {
+    try {
+      state.recognition.stop();
+    } catch {
+      /* noop */
+    }
+    state.recognition = null;
+  }
+  if (voiceIsNative() && state.listening) {
+    NativeSpeech.stop().catch(() => {});
+  }
+  finishVoice();
+  if (!silent && state.input?.value) autosizeInput();
+}
+
+async function ensureVoiceBridge() {
+  if (state.voiceBridgeReady) return;
+  state.voiceBridgeReady = true;
+  try {
+    await NativeSpeech.addListener('partial', ({ text }) => {
+      if (!state.listening) return;
+      state.voiceInterim = String(text || '').trim();
+      voiceAppend(state.voiceInterim);
+    });
+    await NativeSpeech.addListener('result', ({ text }) => {
+      if (!state.listening) return;
+      state.voiceFinal = String(text || '').trim();
+      if (state.voiceFinal) {
+        state.voiceInterim = '';
+        voiceAppend(state.voiceFinal);
+        setListeningState(true, '已识别，可修改后发送');
+      }
+    });
+    await NativeSpeech.addListener('error', ({ code }) => {
+      if (!state.listening) return;
+      finishVoice({ errorCode: String(code || 'recognition_failed') });
+    });
+    await NativeSpeech.addListener('end', () => {
+      // 正常结果已经写入输入框；这里只负责收起录音态。
+      if (state.listening) finishVoice();
+    });
+  } catch {
+    state.voiceBridgeReady = false;
+  }
+}
+
+async function startNativeVoice() {
+  await ensureVoiceBridge();
+  const availability = await NativeSpeech.available();
+  if (!availability?.available) {
+    toast(VOICE_ERRORS.not_available, 'warn', 3600);
+    return;
+  }
+  const permission = await NativeSpeech.requestPermissions();
+  if (!permission?.granted) {
+    toast(VOICE_ERRORS.permission_denied, 'warn', 4200);
+    return;
+  }
+  state.voiceBaseText = readInputBody();
+  state.voiceInterim = '';
+  state.voiceFinal = '';
+  const hint = VOICE_HINTS[state.mode] || '正在聆听，请说中文…';
+  setListeningState(true, availability.modelReady ? hint : '首次使用，正在准备离线中文语音模型…');
+  if (!availability.modelReady) {
+    await NativeSpeech.prepare();
+    setListeningState(true, hint);
+  }
+  await NativeSpeech.start({ language: 'zh-CN' });
+}
+
+function startWebVoice() {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Recognition) {
-    toast('当前 WebView 不支持语音识别，可以直接打字问我。', 'warn', 3200);
+    toast('当前浏览器不支持语音识别，可以直接打字问我。', 'warn', 3200);
     return;
   }
-  if (state.recognition) {
-    state.recognition.stop();
-    state.recognition = null;
-    return;
-  }
+  state.voiceBaseText = readInputBody();
+  state.voiceInterim = '';
+  state.voiceFinal = '';
   try {
     const recognition = new Recognition();
     recognition.lang = 'zh-CN';
@@ -1311,31 +1624,46 @@ function startVoice() {
     recognition.continuous = false;
     recognition.maxAlternatives = 1;
     state.recognition = recognition;
-    state.layer?.classList.add('is-listening');
+    setListeningState(true, '正在聆听，请说中文…');
     recognition.onresult = (event) => {
       let transcript = '';
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
         transcript += event.results[i][0]?.transcript || '';
       }
-      if (transcript) setInput(transcript);
+      if (!transcript) return;
+      state.voiceInterim = transcript;
+      voiceAppend(transcript);
     };
     recognition.onerror = (event) => {
       state.recognition = null;
-      state.layer?.classList.remove('is-listening');
-      if (event?.error !== 'aborted' && event?.error !== 'no-speech') {
-        toast('没听清，再说一次，或者直接打字。', 'warn', 2600);
-      }
+      const code = event?.error === 'not-allowed' ? 'permission_denied' : event?.error === 'no-speech' ? 'no_speech' : 'recognition_failed';
+      finishVoice({ errorCode: code });
     };
     recognition.onend = () => {
       state.recognition = null;
-      state.layer?.classList.remove('is-listening');
+      finishVoice();
     };
     recognition.start();
   } catch {
     state.recognition = null;
-    state.layer?.classList.remove('is-listening');
-    toast('语音输入启动失败，可以直接打字问我。', 'warn', 3000);
+    finishVoice({ errorCode: 'start_failed' });
   }
+}
+
+function startVoice() {
+  if (state.listening) {
+    stopVoice();
+    return;
+  }
+  if (!voiceIsNative()) {
+    startWebVoice();
+    return;
+  }
+  startNativeVoice().catch((error) => {
+    finishVoice();
+    const code = String(error?.code || error?.message || '');
+    toast(VOICE_ERRORS[code] || VOICE_ERRORS.start_failed, 'warn', 3600);
+  });
 }
 
 /* ------------------------------------------------------------------ *
@@ -1353,6 +1681,12 @@ function open() {
   if (!state.layer || state.open) return;
   state.open = true;
   enterAuxModule('ai');
+  // 每次打开都按最近使用重排快捷功能，并按最新记录刷新五条示例；
+  // 刷新发生在显示之前，不会让用户看到按钮跳动。
+  renderFeatureOrder();
+  refreshPrompts({ rotate: true });
+  readInputBody();
+  syncInputDisplay();
   state.lastFocus = document.activeElement;
   state.scrollLock = document.body.style.overflow;
   document.body.style.overflow = 'hidden';
@@ -1379,14 +1713,7 @@ function close() {
   state.dock?.setAttribute('aria-expanded', 'false');
   document.body.style.overflow = state.scrollLock || '';
   closeMenus();
-  if (state.recognition) {
-    try {
-      state.recognition.stop();
-    } catch {
-      /* noop */
-    }
-    state.recognition = null;
-  }
+  if (state.listening || state.recognition) stopVoice({ silent: true });
   resetViewportStyles({ resetBase: true });
   setTimeout(() => {
     if (!state.open && state.layer) state.layer.hidden = true;
@@ -1513,6 +1840,9 @@ function mount() {
   state.dock = slot.querySelector('.azao-dock');
   state.menu = qs('[data-azao-menu]', layer);
   state.plusMenu = qs('[data-azao-plus-menu]', layer);
+  state.promptList = qs('[data-azao-prompt-list]', layer);
+  refreshPrompts();
+  syncInputDisplay();
 
   state.dock?.addEventListener('click', open);
   window.addEventListener('fs:azao-dismiss', close);
@@ -1536,13 +1866,22 @@ function mount() {
     const target = event.target.closest('button, a');
     if (!target || !layer.contains(target)) return;
     if (target.dataset.azaoPrompt !== undefined) {
-      const prompt = PROMPTS[Number(target.dataset.azaoPrompt)];
-      if (prompt) {
+      const rawPrompt = state.prompts[Number(target.dataset.azaoPrompt)];
+      const prompt = rawPrompt ? normalizePrompt(rawPrompt) : null;
+      if (prompt?.text) {
         if (state.aiReady === false) {
           showUnconfiguredGuide({ toastMessage: '先接上 AI，我才能回答。' });
           return;
         }
-        send(prompt, detectIntent(prompt));
+        const body = readInputBody().trim();
+        const mode = prompt.mode || detectIntent(prompt.text) || state.mode;
+        if (!body) {
+          if (mode) selectFeature(mode);
+          setUserText(prompt.text);
+          toast('已填入输入框，可以修改后再发送。', 'ok', 1800);
+        } else {
+          toast('输入框里已有内容，没有覆盖；清空后可以再用这条示例。', 'warn', 2600);
+        }
       }
       return;
     }
@@ -1600,13 +1939,16 @@ function mount() {
 
   state.form?.addEventListener('submit', (event) => {
     event.preventDefault();
-    send(state.input?.value || '', state.mode);
+    send(readInputBody(), state.mode);
   });
-  state.input?.addEventListener('input', autosizeInput);
+  state.input?.addEventListener('input', () => {
+    readInputBody();
+    syncInputDisplay();
+  });
   state.input?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      send(state.input.value || '', state.mode);
+      send(readInputBody(), state.mode);
     }
   });
   state.input?.addEventListener('focus', () => {
@@ -1651,15 +1993,20 @@ function mount() {
 
 function selectFeature(mode) {
   if (!FEATURES.some((item) => item.id === mode)) return;
-  state.mode = state.mode === mode ? '' : mode;
+  // 先读出当前正文，再只替换功能前缀；绝不把旧引导或旧功能名带进正文。
+  const body = readInputBody();
+  state.mode = mode;
+  state.modePrefix = MODE_PREFIX[mode] || '';
+  state.userText = body;
+  // 只记录“切到哪个功能”，不把输入框里尚未发送的草稿当成用户需求，
+  // 否则语音/草稿的临时文字会污染下一次推荐。
+  recordAssistantUse(mode);
   closeMenus();
+  refreshPrompts();
+  syncInputDisplay();
   syncComposer();
-  if (state.mode) {
-    const feature = currentFeature();
-    if (!state.input?.value.trim()) setInput(MODE_PROMPTS[mode] || '');
-    toast(`已切到「${feature?.label.replace(/^[^\s]+\s/, '') || mode}」，可以直接说需求。`, 'ok', 1700);
-    state.input?.focus();
-  }
+  const feature = currentFeature();
+  toast(`已切到「${feature?.label.replace(/^[^\s]+\s/, '') || mode}」，输入内容已保留。`, 'ok', 1500);
 }
 
 export function mountAzaoAssistant() {

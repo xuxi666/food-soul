@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server/index.mjs",
+    "test:ai-domain": "node scripts/test-ai-domain.mjs",
     "seed:community": "node scripts/seed-community-examples.mjs",
     "publish:app": "node scripts/publish-app.mjs",
     "ship": "node scripts/ship.mjs",

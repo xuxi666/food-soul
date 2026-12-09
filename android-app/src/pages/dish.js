@@ -3,7 +3,7 @@ import { dishCard } from '../components/dish-card.js';
 import { mountNutrition, nutritionPayload } from '../components/nutrition.js';
 import { CUISINE_BY_ID, TASTE_BY_ID } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
-import { isFavorite, recordHistory, toggleFavorite } from '../lib/store.js';
+import { isFavorite, toggleFavorite } from '../lib/store.js';
 import {
   difficultyLabel,
   esc,
@@ -52,13 +52,6 @@ export default {
       const dish = res.dish;
       if (!dish) throw new Error('菜品不存在');
       if (ctx.isCurrent?.() !== false) document.title = `${dish.name} · 食有灵`;
-      recordHistory({
-        path: `/dishes/${dish.id}`,
-        name: dish.name,
-        image: dish.image || '',
-        type: 'dish',
-        subtitle: CUISINE_BY_ID[dish.cuisine]?.name || ''
-      });
       const cuisine = CUISINE_BY_ID[dish.cuisine];
       const tastes = (dish.tastes || []).map((id) => TASTE_BY_ID[id]).filter(Boolean);
       const fav = isFavorite(dish.id);
@@ -111,8 +104,7 @@ export default {
           </div>
 
           <div class="dish-actions">
-            <a class="btn btn--primary btn--sm" href="/chat/${encodeURIComponent(dish.id)}" data-nav>${icon('chat')} 和这道菜聊聊</a>
-            <a class="btn btn--ghost btn--sm" href="/recipe?dishId=${encodeURIComponent(dish.id)}&name=${encodeURIComponent(dish.name)}&source=atlas" data-nav>${icon('book')} 看菜谱</a>
+            <a class="btn btn--primary btn--sm" href="/recipe?dishId=${encodeURIComponent(dish.id)}&name=${encodeURIComponent(dish.name)}&source=atlas" data-nav>${icon('book')} 看菜谱</a>
           </div>
 
           ${dish.oneLiner && dish.intro ? html`<p class="dish-oneliner">「${dish.oneLiner}」</p>` : ''}

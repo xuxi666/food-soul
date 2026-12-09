@@ -35,7 +35,7 @@ export const MOODS = [
   { id: 'treat', label: '想犒劳自己', icon: '✦' },
   { id: 'tired', label: '疲惫想暖胃', icon: '☾' },
   { id: 'heal', label: '清淡治愈', icon: '❋' },
-  { id: 'happy', label: '开心想庆祝', icon: '✧' },
+  { id: 'happy', label: '开心庆祝', icon: '✧' },
   { id: 'appetite', label: '胃口不太好', icon: '◌' },
   { id: 'new', label: '想吃点新鲜', icon: '✺' },
   { id: 'indecisive', label: '选择困难', icon: '？' },

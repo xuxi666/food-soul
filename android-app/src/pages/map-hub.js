@@ -141,9 +141,7 @@ export default {
           communityHooks = hooks || {};
           if (currentView === 'plaza') {
             communityHooks.onShow?.();
-            requestAnimationFrame(() => {
-              if (alive && currentView === 'plaza') plazaRoot.scrollTop = plazaScroll;
-            });
+            plazaRoot.scrollTop = plazaScroll;
           }
           return communityHooks;
         })
@@ -184,6 +182,7 @@ export default {
 
       rememberPlazaScroll();
       if (currentView === 'map') mapHooks?.onLeave?.();
+      else communityHooks?.onLeave?.();
       currentView = view;
       paintSwitch(view);
 
@@ -195,9 +194,7 @@ export default {
           if (!alive || currentView !== 'plaza' || !hooks) return;
           hooks.onShow?.();
           applyRequestedSort(sort);
-          requestAnimationFrame(() => {
-            if (alive && currentView === 'plaza') plazaRoot.scrollTop = plazaScroll;
-          });
+          plazaRoot.scrollTop = plazaScroll;
         });
       } else {
         mapHooks?.onShow?.();
@@ -241,9 +238,6 @@ export default {
           if (next.view === 'plaza') applyRequestedSort(next.sort);
         } else if (currentView === 'plaza') {
           communityHooks?.onShow?.();
-          requestAnimationFrame(() => {
-            if (alive && currentView === 'plaza') plazaRoot.scrollTop = plazaScroll;
-          });
         } else {
           mapHooks?.onShow?.({ reopenQuery: Boolean(query.checkin) });
         }
@@ -254,6 +248,7 @@ export default {
       onLeave() {
         rememberPlazaScroll();
         mapHooks?.onLeave?.();
+        communityHooks?.onLeave?.();
         tabAbort?.abort();
       },
 

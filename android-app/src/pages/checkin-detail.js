@@ -94,7 +94,14 @@ export default {
                   ${icon('chevronRight')}
                 </a>
               `
-            : html`<div class="checkin-detail__nodish">${icon('flame')} 这条打卡没有关联具体菜品</div>`}
+            : c.dishName
+              ? html`
+                  <div class="checkin-detail__dish checkin-detail__dish--manual">
+                    <span class="checkin-detail__dish-mark">${icon('flame')}</span>
+                    <span><small>吃了什么</small><strong>${c.dishName}</strong></span>
+                  </div>
+                `
+              : html`<div class="checkin-detail__nodish">${icon('flame')} 这条打卡没有填写吃了什么</div>`}
 
           <div class="checkin-detail__copy">${c.content}</div>
 
@@ -205,7 +212,8 @@ export default {
       try {
         await api.map.deleteCheckin(c.id, postAction);
         toast('打卡已删除', 'ok', 1800);
-        ctx.navigate('/profile/footprints', { replace: true });
+        window.dispatchEvent(new CustomEvent('fs:checkins-changed', { detail: { id: c.id } }));
+        ctx.navigate('/profile/footprints', { replace: true, dropOrigin: true });
       } catch (error) {
         state.busy = false;
         toast(error?.message || '删除失败，请稍后再试', 'err', 4200);

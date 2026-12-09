@@ -1,5 +1,5 @@
 import { api } from '../lib/api.js';
-import { errorState, html, icon, loadingBlock, raw } from '../lib/ui.js';
+import { html, icon, loadingBlock } from '../lib/ui.js';
 
 const NUTRIENTS = [
   { key: 'proteinG', label: '蛋白质', unit: '克' },
@@ -9,14 +9,37 @@ const NUTRIENTS = [
   { key: 'sodiumMg', label: '钠', unit: '毫克' }
 ];
 
-function valueOf(nutrition, view, key) {
-  const source = view === 'serving' && nutrition?.servings ? nutrition.perServing : nutrition?.total;
-  const value = Number(source?.[key]);
-  return Number.isFinite(value) ? Math.round(value * 10) / 10 : null;
+function rounded(value) {
+  return Math.round(value * 10) / 10;
 }
 
-function nutritionHtml(nutrition, view = 'serving') {
-  const energy = valueOf(nutrition, view, 'energyKcal');
+function numeric(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function scaleTotal(value, scale) {
+  const n = numeric(value);
+  if (n === null) return null;
+  return rounded(n * (Number(scale) || 1));
+}
+
+function valueOf(nutrition, view, key, scale = 1) {
+  if (view === 'total') return scaleTotal(nutrition?.total?.[key], scale);
+  if (view === 'serving' && nutrition?.servings) {
+    const n = numeric(nutrition.perServing?.[key]);
+    return n === null ? null : rounded(n);
+  }
+  return scaleTotal(nutrition?.total?.[key], scale);
+}
+
+/**
+ * 营养卡。total 视图允许跟随成果页份量缩放；每份数值保持服务端结果。
+ * 只渲染服务端已有字段，不补齐不存在的营养项。
+ */
+function nutritionHtml(nutrition, view = 'serving', scale = 1) {
+  const energy = valueOf(nutrition, view, 'energyKcal', scale);
   const dataLabel = nutrition?.dataLabel || nutrition?.dataType || '估算';
   return html`
     <div class="nutrition-card">
@@ -39,7 +62,7 @@ function nutritionHtml(nutrition, view = 'serving') {
       </div>
       <div class="nutrition-grid">
         ${NUTRIENTS.map((item) => {
-          const value = valueOf(nutrition, view, item.key);
+          const value = valueOf(nutrition, view, item.key, scale);
           return html`<div><span>${item.label}</span><strong>${value == null ? '—' : value}<small>${value == null ? '' : item.unit}</small></strong></div>`;
         })}
       </div>
@@ -49,17 +72,27 @@ function nutritionHtml(nutrition, view = 'serving') {
   `;
 }
 
+export async function fetchNutrition(payload) {
+  const res = await api.nutrition.analyze(payload);
+  if (!res?.ok || !res.nutrition) throw new Error(res?.error || '营养分析失败');
+  return res.nutrition;
+}
+
 /**
- * 在容器里渲染营养卡；点击按钮才请求，避免每张详情页都自动消耗模型/计算资源。
+ * 在容器里渲染营养卡。
+ * auto=true 时成果出现即请求，符合「生成后自动展示营养」；旧页面不传 auto，仍保持按需点击。
  */
-export function mountNutrition(root, payload, { buttonLabel = '分析这道菜的营养' } = {}) {
-  if (!root) return;
-  root.innerHTML = html`<button class="nutrition-trigger" type="button" data-nutrition-open>${icon('leaf')} ${buttonLabel}</button>`.toString();
-  const trigger = root.querySelector('[data-nutrition-open]');
+export function mountNutrition(root, payload, { buttonLabel = '分析这道菜的营养', auto = false, onData = null } = {}) {
+  if (!root) return null;
   let view = 'serving';
   let data = null;
+  let scale = 1;
+  let loading = false;
+  let disposed = false;
+
   const paint = () => {
-    root.innerHTML = nutritionHtml(data, view).toString();
+    if (!root.isConnected) return;
+    root.innerHTML = nutritionHtml(data, view, scale).toString();
     root.querySelectorAll('[data-nutrition-view]').forEach((button) => {
       button.addEventListener('click', () => {
         view = button.dataset.nutritionView;
@@ -67,19 +100,58 @@ export function mountNutrition(root, payload, { buttonLabel = '分析这道菜�
       });
     });
   };
-  trigger?.addEventListener('click', async () => {
+
+  const fail = (error) => {
+    if (!root.isConnected) return;
+    root.innerHTML = html`
+      <div class="nutrition-inline-error">
+        ${icon('alert')}
+        <div><strong>营养估算暂时没有返回</strong><p>${error.message || '菜谱仍可正常查看和保存，可以稍后重试。'}</p></div>
+        <button class="btn btn--ghost btn--xs" type="button" data-nutrition-retry>重试</button>
+      </div>
+    `.toString();
+    root.querySelector('[data-nutrition-retry]')?.addEventListener('click', request);
+  };
+
+  async function request() {
+    if (loading) return;
+    if (!payload?.dishName && !(payload?.ingredients || []).length) {
+      fail(new Error('这份结果缺少菜名和食材，无法估算营养。'));
+      return;
+    }
+    loading = true;
     root.innerHTML = loadingBlock(3).toString();
     try {
-      const res = await api.nutrition.analyze(payload);
-      if (!res?.ok || !res.nutrition) throw new Error(res?.error || '营养分析失败');
-      data = res.nutrition;
+      const nutrition = await fetchNutrition(payload);
+      if (disposed) return;
+      data = nutrition;
+      onData?.(nutrition);
       paint();
     } catch (error) {
-      root.innerHTML = errorState(error.message || '营养分析失败').toString();
-      const retry = root.querySelector('[data-retry]');
-      retry?.addEventListener('click', () => trigger?.click());
+      if (!disposed) fail(error);
+    } finally {
+      loading = false;
     }
-  });
+  }
+
+  if (auto) {
+    request();
+  } else {
+    root.innerHTML = html`<button class="nutrition-trigger" type="button" data-nutrition-open>${icon('leaf')} ${buttonLabel}</button>`.toString();
+    root.querySelector('[data-nutrition-open]')?.addEventListener('click', request);
+  }
+
+  return {
+    reload: request,
+    getData: () => data,
+    setScale(next) {
+      scale = Math.max(0.1, Number(next) || 1);
+      if (data) paint();
+    },
+    destroy() {
+      disposed = true;
+    }
+  };
 }
 
 export function nutritionPayload({ name, ingredients = [], servings = 2, sourceModule = 'app' } = {}) {
@@ -92,4 +164,4 @@ export function nutritionPayload({ name, ingredients = [], servings = 2, sourceM
   };
 }
 
-export { nutritionHtml };
+export { nutritionHtml, NUTRIENTS };
