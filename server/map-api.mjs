@@ -108,6 +108,9 @@ function serializeCheckin(c, { viewerId = '', postCache = new Map() } = {}) {
   const city = findCity(c.cityId);
   const province = c.provinceId ? PROVINCE_BY_ID.get(c.provinceId) : city ? PROVINCE_BY_ID.get(city.provinceId) : null;
   const isOwner = Boolean(viewerId && viewerId === c.userId);
+  const dish = dishOf(c.dishId);
+  // 新打卡保存手填描述；旧打卡没有 dish_name 时继续回退到图鉴菜名。
+  const dishName = String(c.dishName || '').trim() || dish?.name || '';
   const post = c.postId ? (postCache.has(c.postId) ? postCache.get(c.postId) : findPost(c.postId)) : null;
   if (c.postId && !postCache.has(c.postId)) postCache.set(c.postId, post);
   const exact = c.locationPrecision === 'exact' && c.latitude != null && c.longitude != null;
@@ -120,7 +123,8 @@ function serializeCheckin(c, { viewerId = '', postCache = new Map() } = {}) {
   return {
     id: c.id,
     dishId: c.dishId || '',
-    dish: dishOf(c.dishId),
+    dishName,
+    dish,
     cityId: c.cityId,
     cityName: city?.name || '',
     provinceId: province?.id || c.provinceId || '',
@@ -200,11 +204,11 @@ function validateLocation(body) {
   };
 }
 
-function buildPostContent(checkin, city, dish) {
+function buildPostContent(checkin, city, dishName = '') {
   const location = `📍 ${city.name}${checkin.locationLabel ? ` · ${checkin.locationLabel}` : ''}`;
   let content = String(checkin.content || '').trim();
   content = `${content}\n\n${location}`.slice(0, 800);
-  const title = `在${city.name}打卡${dish ? ` · ${dish.name}` : ''}`.slice(0, 80);
+  const title = `在${city.name}打卡${dishName ? ` · ${dishName}` : ''}`.slice(0, 80);
   return { title, content };
 }
 
@@ -213,7 +217,8 @@ function createPostForCheckin(checkin, user, body = {}) {
   if (!found) return { ok: false, error: '城市不存在' };
   const { city, province } = found;
   const dish = dishOf(checkin.dishId);
-  const { title, content } = buildPostContent(checkin, city, dish);
+  const dishName = String(checkin.dishName || '').trim() || dish?.name || '';
+  const { title, content } = buildPostContent(checkin, city, dishName);
   try {
     const post = addPost({
       title,
@@ -357,6 +362,8 @@ async function handleCreateCheckin(req, res) {
   if (!found) return send(res, 400, { error: '请选择有效城市' });
   const dishId = String(body.dishId || '');
   if (dishId && !dishExists(dishId)) return send(res, 400, { error: '关联菜品不存在' });
+  // 旧客户端只传 dishId 时继续兼容；新客户端传手填描述，不再要求图鉴菜品。
+  const dishName = String(body.dishName || '').trim().slice(0, 120) || (dishId ? dishOf(dishId)?.name || '' : '');
   const content = String(body.content || '').trim();
   if (content.length < 2) return send(res, 400, { error: '打卡内容至少 2 个字' });
   if (content.length > 800) return send(res, 400, { error: '打卡内容最多 800 字' });
@@ -375,6 +382,7 @@ async function handleCreateCheckin(req, res) {
     userId: user.id,
     clientId,
     dishId,
+    dishName,
     cityId: found.city.id,
     provinceId: found.province?.id || found.city.provinceId,
     locationLabel: String(body.locationLabel || '').trim().slice(0, 60),
@@ -421,6 +429,11 @@ async function handleUpdateCheckin(req, res, id) {
     const dishId = String(body.dishId || '');
     if (dishId && !dishExists(dishId)) return send(res, 400, { error: '关联菜品不存在' });
     patch.dish_id = dishId;
+  }
+  if (body.dishName !== undefined) {
+    patch.dish_name = String(body.dishName || '').trim().slice(0, 120);
+    // 手填描述取代旧的图鉴关联，避免编辑后详情仍优先显示旧菜品卡片。
+    if (body.dishId === undefined) patch.dish_id = '';
   }
   if (body.content !== undefined) {
     const content = String(body.content || '').trim();
@@ -475,9 +488,11 @@ async function handleUpdateCheckin(req, res, id) {
   if (!updated) return send(res, 404, { error: '打卡不存在' });
   let postSyncError = '';
   if (updated.postId) {
+    const updatedCity = findCity(updated.cityId) || { name: '' };
+    const updatedDishName = String(updated.dishName || '').trim() || dishOf(updated.dishId)?.name || '';
     const result = syncExistingPost(updated, {
-      title: `在${findCity(updated.cityId)?.name || ''}打卡${dishOf(updated.dishId) ? ` · ${dishOf(updated.dishId).name}` : ''}`,
-      content: buildPostContent(updated, findCity(updated.cityId) || { name: '' }, dishOf(updated.dishId)).content,
+      title: `在${updatedCity.name}打卡${updatedDishName ? ` · ${updatedDishName}` : ''}`,
+      content: buildPostContent(updated, updatedCity, updatedDishName).content,
       images: updated.photos.slice(0, 3),
       dishId: updated.dishId,
       cityId: updated.cityId,

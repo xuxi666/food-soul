@@ -14,6 +14,7 @@ db.exec(`
     user_id TEXT NOT NULL,
     client_id TEXT NOT NULL,
     dish_id TEXT NOT NULL DEFAULT '',
+    dish_name TEXT NOT NULL DEFAULT '',
     city_id TEXT NOT NULL,
     province_id TEXT NOT NULL DEFAULT '',
     location_label TEXT NOT NULL DEFAULT '',
@@ -55,8 +56,16 @@ db.exec(`
     ON checkin_photos(checkin_id, sort_order);
 `);
 
+// 兼容已有数据库：旧版本 checkins 只有 dish_id（图鉴关联）。
+// 新增 dish_name 保存手填菜品描述；旧记录继续用 dish_id 解析图鉴菜品。
+const checkinColumns = db.prepare('PRAGMA table_info(checkins)').all();
+if (!checkinColumns.some((column) => column.name === 'dish_name')) {
+  db.exec("ALTER TABLE checkins ADD COLUMN dish_name TEXT NOT NULL DEFAULT ''");
+}
+
 const FIELDS = [
   'dish_id',
+  'dish_name',
   'city_id',
   'province_id',
   'location_label',
@@ -88,6 +97,7 @@ function rowToCheckin(row, photos = []) {
     userId: row.user_id,
     clientId: row.client_id,
     dishId: row.dish_id || '',
+    dishName: row.dish_name || '',
     cityId: row.city_id,
     provinceId: row.province_id || '',
     locationLabel: row.location_label || '',
@@ -137,15 +147,16 @@ export function createCheckin(input) {
   );
   db.prepare(
     `INSERT INTO checkins
-      (id, user_id, client_id, dish_id, city_id, province_id, location_label,
+      (id, user_id, client_id, dish_id, dish_name, city_id, province_id, location_label,
        latitude, longitude, location_accuracy, location_source, location_precision,
        visibility, content, taste_tags, post_id, created_at, updated_at, deleted_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, NULL)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, NULL)`
   ).run(
     id,
     input.userId,
     input.clientId,
     input.dishId || '',
+    input.dishName || '',
     input.cityId,
     input.provinceId || '',
     input.locationLabel || '',
@@ -271,7 +282,7 @@ export function statsForUser(userId) {
       `SELECT COUNT(*) AS total,
               COUNT(DISTINCT city_id) AS cities,
               COUNT(DISTINCT province_id) AS provinces,
-              COUNT(DISTINCT dish_id) AS dishes,
+              COUNT(DISTINCT COALESCE(NULLIF(dish_name, ''), NULLIF(dish_id, ''))) AS dishes,
               MIN(created_at) AS first_at,
               MAX(created_at) AS last_at
        FROM checkins WHERE user_id = ? AND deleted_at IS NULL`
