@@ -328,6 +328,8 @@ export const api = {
     createSiteAiProfile: (payload) => request('/api/admin/site-ai/profiles', { method: 'POST', body: payload }),
     updateSiteAiProfile: (id, payload) =>
       request(`/api/admin/site-ai/profiles/${encodeURIComponent(id)}`, { method: 'POST', body: payload }),
+    testSiteAiDraft: (payload = {}) =>
+      request('/api/admin/site-ai/test', { method: 'POST', body: payload, timeout: 45_000 }),
     testSiteAiProfile: (id, payload = {}) =>
       request(`/api/admin/site-ai/profiles/${encodeURIComponent(id)}/test`, { method: 'POST', body: payload, timeout: 45_000 }),
     enableSiteAiProfile: (id) =>

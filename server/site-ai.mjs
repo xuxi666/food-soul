@@ -388,8 +388,12 @@ export async function updateSiteProfileById(id, input = {}, actor = {}) {
   return { ok: true, profile: publicProfile(row, row.enabled ? row.id : null), tested, revalidated: criticalChanged };
 }
 
-/** 单独测试某套配置（不会影响当前启用状态） */
-export async function testSiteProfileById(id, input = {}) {
+/**
+ * 单独测试某套配置（不会影响当前启用状态）。
+ * preview=true 时只返回测试结果，不把草稿字段/测试状态写回数据库；
+ * APP 编辑表单用它验证“尚未保存”的地址、模型或密钥，避免取消编辑后污染线上状态。
+ */
+export async function testSiteProfileById(id, input = {}, { persist = true } = {}) {
   const cur = getSiteProfile(id);
   if (!cur) return { ok: false, code: 'not_found', error: '配置不存在' };
 
@@ -406,12 +410,19 @@ export async function testSiteProfileById(id, input = {}) {
   }
 
   const tested = await runTest({ baseUrl: baseCheck.base, model, apiKey });
-  updateSiteProfile(cur.id, {
-    verifiedAt: tested.ok ? Date.now() : null,
-    lastStatus: tested.ok ? 'ok' : 'error',
-    lastError: tested.ok ? null : String(tested.error).slice(0, 300),
-  });
-  return { ok: tested.ok, ...tested, profile: publicProfile(getSiteProfile(cur.id), null) };
+  if (persist) {
+    updateSiteProfile(cur.id, {
+      verifiedAt: tested.ok ? Date.now() : null,
+      lastStatus: tested.ok ? 'ok' : 'error',
+      lastError: tested.ok ? null : String(tested.error).slice(0, 300),
+    });
+  }
+  return {
+    ok: tested.ok,
+    ...tested,
+    preview: !persist,
+    profile: publicProfile(getSiteProfile(cur.id), null),
+  };
 }
 
 /** 启用某套配置：事务内先全部停用再启用，保证唯一 */

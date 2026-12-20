@@ -667,9 +667,12 @@ export async function handleAdmin(req, res, url) {
       }
       if (id && method === 'POST' && parts[3] === 'test') {
         const body = await readJson(req).catch(() => ({}));
-        const result = await testSiteProfileById(id, body);
+        const result = await testSiteProfileById(id, body, { persist: body.preview !== true });
         if (result.code === 'not_found') return send(res, 404, { error: result.error });
-        audit(actor, 'site-ai.profile.test', 'site_ai_profile', id, { ok: Boolean(result.ok) });
+        audit(actor, 'site-ai.profile.test', 'site_ai_profile', id, {
+          ok: Boolean(result.ok),
+          preview: body.preview === true,
+        });
         return send(res, result.ok ? 200 : 400, { ...result, ...getSiteAIPanel() });
       }
       if (id && method === 'POST' && parts[3] === 'enable') {

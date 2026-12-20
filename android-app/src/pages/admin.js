@@ -1,4 +1,4 @@
-import { openAuthSheet } from '../components/auth.js';
+import { openAuthSheet, refreshAuth } from '../components/auth.js';
 import { api } from '../lib/api.js';
 import { currentUser, isAdmin } from '../lib/store.js';
 import { formatTime, html, icon, openConfirm, openSheet, pageHeader, qs, toast } from '../lib/ui.js';
@@ -318,22 +318,381 @@ export default {
       `;
     }
 
+    const AI_PROVIDER_FALLBACK = [
+      { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', hint: '例如 deepseek-v4-flash' },
+      { id: 'zhipu', label: '智谱 AI', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', hint: '例如 glm-4-flash' },
+      {
+        id: 'volcengine',
+        label: '火山引擎（豆包）',
+        baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+        hint: '方舟接入点 ID / 模型 ID'
+      },
+      { id: 'custom', label: '自定义（OpenAI 兼容）', baseUrl: '', hint: '服务商文档中的模型 ID' }
+    ];
+
+    function aiProviderMeta(providers, id) {
+      const list = Array.isArray(providers) && providers.length ? providers : AI_PROVIDER_FALLBACK;
+      return list.find((item) => item.id === id) || AI_PROVIDER_FALLBACK[AI_PROVIDER_FALLBACK.length - 1];
+    }
+
+    function aiHealth(profiles, master, active) {
+      if (!master?.encryptionReady) return { label: '配置异常', tone: 'brand' };
+      if (!profiles.length) return { label: '未配置', tone: 'gold' };
+      if (!active) return { label: '未配置', tone: 'gold' };
+      if (active.status === 'error' || !active.verified) return { label: '连接异常', tone: 'brand' };
+      return { label: '正常', tone: 'sage' };
+    }
+
+    function aiProfileStatus(profile) {
+      if (profile.status === 'error') return { label: '连接失败', tone: 'brand' };
+      if (profile.verified) return { label: '已验证', tone: 'sage' };
+      return { label: '未验证', tone: 'gold' };
+    }
+
     function renderSiteAI(data) {
+      const master = data?.master || {};
+      const profiles = Array.isArray(data?.profiles) ? data.profiles : [];
+      const active = profiles.find((profile) => profile.enabled) || profiles.find((profile) => profile.id === data?.activeId) || null;
+      const health = aiHealth(profiles, master, active);
+      const masterOn = Boolean(master.enabled);
+      const canCreate = data?.canCreate !== false && profiles.length < (Number(data?.max) || 3);
       return html`
-        <div class="state-block">
-          <div class="state-block__icon">${icon('sparkles')}</div>
-          <h3>站点 AI：只读状态</h3>
-          <p>站点级 AI 的创建、密钥测试、启用与删除涉及全站配置，APP 端先只展示状态，避免在小屏上误操作。需要修改请使用网页端管理页。</p>
-        </div>
-        <div class="admin-services">
-          <div><span>总开关</span><b>${data?.enabled ? '开启' : '关闭'}</b></div>
-          <div><span>当前配置</span><b>${data?.activeName || data?.model || '未配置'}</b></div>
-          <div><span>可用配置</span><b>${data?.total ?? '—'}</b></div>
-        </div>
+        <section class="admin-ai-hero ${masterOn ? 'is-on' : 'is-off'}">
+          <div class="admin-ai-hero__top">
+            <span class="tag ${masterOn ? 'tag--sage' : 'tag--gold'}">${masterOn ? '内置 AI 已启用' : '内置 AI 已关闭'}</span>
+            <span class="tag tag--${health.tone}">${health.label}</span>
+          </div>
+          <div class="admin-ai-hero__title">
+            <div>
+              <p class="admin-ai-hero__eyebrow">SITE AI · 全站服务</p>
+              <h2>${active?.name || '尚未选择 AI 配置'}</h2>
+              <p>${active ? `${active.providerLabel || aiProviderMeta(data?.providers, active.provider).label} · ${active.model}` : '从下方配置中启用一套服务，即可为全站用户提供 AI 能力。'}</p>
+            </div>
+            <button class="admin-ai-master ${masterOn ? 'is-on' : ''}" type="button" role="switch" aria-checked="${masterOn ? 'true' : 'false'}" data-ai-master>
+              <span>${masterOn ? '已开启' : '已关闭'}</span><i aria-hidden="true"></i>
+            </button>
+          </div>
+          <div class="admin-ai-hero__facts">
+            <div><span>当前模型</span><b>${active?.model || '—'}</b></div>
+            <div><span>服务商</span><b>${active ? active.providerLabel || aiProviderMeta(data?.providers, active.provider).label : '—'}</b></div>
+            <div><span>配置状态</span><b>${health.label}</b></div>
+            <div><span>已有配置</span><b>${data?.count ?? profiles.length} / ${data?.max ?? 3}</b></div>
+          </div>
+          ${masterOn && !active
+            ? html`<div class="notice notice--warn">${icon('alert')}<span>总开关已开启，但没有启用任何配置。请启用一套配置，或先关闭内置 AI。</span></div>`
+            : ''}
+          ${!master.encryptionReady
+            ? html`<div class="notice notice--warn">${icon('lock')}<span>服务端缺少 AI_CONFIG_SECRET，当前无法保存或启用密钥。</span></div>`
+            : ''}
+        </section>
+
+        <section class="section admin-ai-section">
+          <div class="section-title">
+            <div>
+              <h2>AI 配置管理</h2>
+              <p>新增、测试、切换和删除都会写入服务端；同一时间只启用一套全站配置。</p>
+            </div>
+            <button class="btn btn--gold btn--sm" type="button" data-ai-add ${canCreate ? '' : 'disabled'}>${icon('plus')} 新增 AI</button>
+          </div>
+          ${!canCreate
+            ? html`<p class="page-footnote">最多保存 ${data?.max || 3} 套配置，请先删除不再使用的配置。</p>`
+            : ''}
+          ${profiles.length
+            ? html`<div class="admin-ai-list">${profiles.map((profile) => {
+                const provider = aiProviderMeta(data?.providers, profile.provider);
+                const status = aiProfileStatus(profile);
+                return html`
+                  <article class="admin-ai-profile ${profile.enabled ? 'is-active' : ''}">
+                    <header>
+                      <div class="admin-ai-profile__title">
+                        <strong>${profile.name}</strong>
+                        <span>${profile.providerLabel || provider.label}</span>
+                      </div>
+                      <div class="admin-ai-profile__badges">
+                        ${profile.enabled ? html`<span class="tag tag--sage">当前使用中</span>` : html`<span class="tag">未启用</span>`}
+                        <span class="tag tag--${status.tone}">${status.label}</span>
+                      </div>
+                    </header>
+                    <dl class="admin-ai-profile__meta">
+                      <div><dt>模型 ID</dt><dd>${profile.model || '—'}</dd></div>
+                      <div><dt>API 地址</dt><dd>${profile.baseUrl || '—'}</dd></div>
+                      <div><dt>API Key</dt><dd>${profile.hasKey ? '已加密保存，不会回显' : '未保存'}</dd></div>
+                      <div><dt>最近测试</dt><dd>${profile.lastTestedAt ? formatTime(profile.lastTestedAt) : profile.lastError ? '测试失败' : '尚未测试'}</dd></div>
+                    </dl>
+                    ${profile.lastError
+                      ? html`<p class="admin-ai-profile__error">${icon('alert')}<span>${profile.lastError}</span></p>`
+                      : ''}
+                    ${profile.enabled && !masterOn
+                      ? html`<p class="admin-ai-profile__hint">这套配置已选中，但全站总开关关闭，当前不会对外提供 AI 服务。</p>`
+                      : ''}
+                    <footer class="admin-ai-profile__actions">
+                      <button class="btn btn--soft btn--sm" type="button" data-ai-test="${profile.id}">${icon('network')} 测试连接</button>
+                      ${profile.enabled
+                        ? ''
+                        : html`<button class="btn btn--gold btn--sm" type="button" data-ai-enable="${profile.id}">${icon('check')} 切换到此配置</button>`}
+                      <button class="btn btn--ghost btn--sm" type="button" data-ai-edit="${profile.id}">${icon('edit')} 编辑</button>
+                      <button class="btn btn--danger btn--sm" type="button" data-ai-delete="${profile.id}">${icon('trash')} 删除</button>
+                    </footer>
+                  </article>
+                `;
+              })}</div>`
+            : html`<div class="state-block"><div class="state-block__icon">${icon('sparkles')}</div><h3>还没有 AI 配置</h3><p>新增一套 DeepSeek、智谱、火山引擎或兼容 OpenAI 的服务，测试通过后即可启用。</p></div>`}
+        </section>
       `;
     }
 
+    function openSiteAiForm(profile = null) {
+      const data = state.data || {};
+      const providers = Array.isArray(data.providers) && data.providers.length ? data.providers : AI_PROVIDER_FALLBACK;
+      const initial = profile || {};
+      const initialProvider = providers.some((item) => item.id === initial.provider)
+        ? initial.provider
+        : providers[0]?.id || 'custom';
+      const initialMeta = aiProviderMeta(providers, initialProvider);
+      const isEdit = Boolean(profile);
+      openSheet({
+        title: isEdit ? '编辑 AI 配置' : '新增 AI 配置',
+        sub: isEdit ? '留空 API Key 会保留原密钥' : '保存前会先真实连接测试一次',
+        content: html`
+          <form class="form admin-ai-form" data-ai-form novalidate>
+            <label class="field">
+              <span class="field__label">配置名称</span>
+              <input class="input" data-ai-name maxlength="40" value="${initial.name || ''}" placeholder="例如 智谱主模型" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span class="field__label">服务商</span>
+              <select class="select" data-ai-provider>
+                ${providers.map((item) => html`<option value="${item.id}" ${item.id === initialProvider ? 'selected' : ''}>${item.label}</option>`)}
+              </select>
+            </label>
+            <label class="field">
+              <span class="field__label">API 地址</span>
+              <input class="input" data-ai-base-url type="url" inputmode="url" value="${initial.baseUrl || (!isEdit ? initialMeta.baseUrl : '')}" placeholder="https://api.example.com/v1" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span class="field__label">模型名称</span>
+              <input class="input" data-ai-model maxlength="120" value="${initial.model || ''}" placeholder="${initialMeta.hint || '服务商文档中的模型 ID'}" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span class="field__label">API Key</span>
+              <input class="input" data-ai-key type="password" autocomplete="new-password" value="" placeholder="${isEdit && initial.hasKey ? '已保存，留空保持不变' : 'sk-…'}" />
+            </label>
+            <p class="admin-ai-form__result" data-ai-form-result></p>
+            <div class="admin-ai-form__actions">
+              <button class="btn btn--soft btn--sm" type="button" data-ai-form-test>${icon('network')} 测试连接</button>
+              <button class="btn btn--primary btn--sm" type="button" data-ai-form-save>${icon('check')} 保存配置</button>
+              <button class="btn btn--ghost btn--sm" type="button" data-ai-form-cancel>取消</button>
+            </div>
+          </form>
+        `,
+        onMount(body, close) {
+          const name = qs('[data-ai-name]', body);
+          const provider = qs('[data-ai-provider]', body);
+          const baseUrl = qs('[data-ai-base-url]', body);
+          const model = qs('[data-ai-model]', body);
+          const apiKey = qs('[data-ai-key]', body);
+          const result = qs('[data-ai-form-result]', body);
+          const testButton = qs('[data-ai-form-test]', body);
+          const saveButton = qs('[data-ai-form-save]', body);
+          const defaults = new Set(providers.map((item) => item.baseUrl).filter(Boolean));
+          let busy = false;
+
+          const setResult = (message = '', tone = '') => {
+            result.textContent = message;
+            result.className = `admin-ai-form__result${tone ? ` is-${tone}` : ''}`;
+          };
+          const read = () => ({
+            name: name.value.trim(),
+            provider: provider.value,
+            baseUrl: baseUrl.value.trim(),
+            model: model.value.trim(),
+            apiKey: apiKey.value.trim()
+          });
+          const validate = () => {
+            const value = read();
+            if (!value.name) return { error: '请填写配置名称' };
+            if (!value.baseUrl) return { error: '请填写 API 地址' };
+            if (!value.model) return { error: '请填写模型名称' };
+            if (!value.apiKey && !isEdit) return { error: '请填写 API Key' };
+            return { value };
+          };
+          const setBusy = (next) => {
+            busy = next;
+            testButton.disabled = next;
+            saveButton.disabled = next;
+            testButton.textContent = next ? '处理中…' : '测试连接';
+            saveButton.textContent = next ? '处理中…' : '保存配置';
+          };
+          const applyProvider = (force = false) => {
+            const meta = aiProviderMeta(providers, provider.value);
+            if (force || !baseUrl.value.trim() || defaults.has(baseUrl.value.trim())) baseUrl.value = meta.baseUrl;
+            model.placeholder = meta.hint || '服务商文档中的模型 ID';
+          };
+          provider.addEventListener('change', () => applyProvider(false));
+
+          testButton.addEventListener('click', async () => {
+            if (busy) return;
+            const checked = validate();
+            if (checked.error) {
+              setResult(checked.error, 'err');
+              return;
+            }
+            setBusy(true);
+            setResult('正在真实连接并等待模型响应…');
+            try {
+              const payload = { ...checked.value };
+              const res = isEdit
+                ? await api.admin.testSiteAiProfile(profile.id, { ...payload, preview: true })
+                : await api.admin.testSiteAiDraft(payload);
+              setResult(`连接成功${res?.latency ? ` · ${res.latency} ms` : ''}`, 'ok');
+              toast('连接测试通过', 'ok');
+            } catch (error) {
+              setResult(error.message || '连接失败，请检查地址、密钥和模型', 'err');
+              toast(error.message || '连接失败', 'err');
+            } finally {
+              setBusy(false);
+            }
+          });
+
+          saveButton.addEventListener('click', async () => {
+            if (busy) return;
+            const checked = validate();
+            if (checked.error) {
+              setResult(checked.error, 'err');
+              return;
+            }
+            setBusy(true);
+            setResult('正在保存配置…');
+            try {
+              const res = isEdit
+                ? await api.admin.updateSiteAiProfile(profile.id, checked.value)
+                : await api.admin.createSiteAiProfile(checked.value);
+              const tested = res?.tested;
+              if (tested && tested.ok === false) {
+                toast(`已保存，但连接测试未通过：${tested.error || '请检查配置'}`, 'warn', 4200);
+              } else {
+                toast(isEdit ? 'AI 配置已保存' : 'AI 配置已新增', 'ok');
+              }
+              close();
+              await refreshAuth();
+              await load();
+            } catch (error) {
+              setResult(error.message || '保存失败', 'err');
+            } finally {
+              setBusy(false);
+            }
+          });
+
+          qs('[data-ai-form-cancel]', body).addEventListener('click', () => close());
+        }
+      });
+    }
+
     function bind() {
+      qs('[data-ai-master]', root)?.addEventListener('click', async () => {
+        const master = state.data?.master || {};
+        const want = !master.enabled;
+        const ok = await openConfirm({
+          title: want ? '开启全站内置 AI' : '关闭全站内置 AI',
+          message: want
+            ? '开启后全站用户会使用当前启用的配置；服务端会先真实连接测试一次。已保存的其他配置不会受影响。'
+            : '关闭后全站内置 AI 立即停止服务，已保存的配置和 API Key 会保留；重新开启即可恢复。',
+          confirmText: want ? '确认开启' : '确认关闭',
+          danger: !want
+        });
+        if (!ok) return;
+        const button = qs('[data-ai-master]', root);
+        if (button) button.disabled = true;
+        try {
+          await api.admin.setSiteAiMaster(want);
+          toast(want ? '全站内置 AI 已开启' : '全站内置 AI 已关闭', 'ok');
+          await refreshAuth();
+          await load();
+        } catch (error) {
+          toast(error.message || '操作失败，AI 状态未改变', 'err', 3800);
+          if (button) button.disabled = false;
+        }
+      });
+
+      qs('[data-ai-add]', root)?.addEventListener('click', () => {
+        const count = state.data?.count ?? 0;
+        const max = state.data?.max ?? 3;
+        if (count >= max) return toast(`最多保存 ${max} 套配置，请先删除不再使用的配置`, 'warn');
+        openSiteAiForm();
+      });
+
+      root.querySelectorAll('[data-ai-edit]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const profile = (state.data?.profiles || []).find((item) => item.id === button.dataset.aiEdit);
+          if (profile) openSiteAiForm(profile);
+        });
+      });
+
+      root.querySelectorAll('[data-ai-test]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          if (button.disabled) return;
+          button.disabled = true;
+          button.textContent = '连接中…';
+          try {
+            const res = await api.admin.testSiteAiProfile(button.dataset.aiTest);
+            toast(res?.latency ? `连接成功 · ${res.latency} ms` : '连接成功', 'ok');
+          } catch (error) {
+            toast(error.message || '连接失败', 'err', 3800);
+          } finally {
+            await load();
+          }
+        });
+      });
+
+      root.querySelectorAll('[data-ai-enable]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          const profile = (state.data?.profiles || []).find((item) => item.id === button.dataset.aiEnable);
+          if (!profile) return;
+          const ok = await openConfirm({
+            title: '切换全站 AI 配置',
+            message: `将「${profile.name}」设为当前配置？服务端会先真实测试连接；成功后全站 AI 立即使用新配置，其他配置会保留。`,
+            confirmText: '切换配置'
+          });
+          if (!ok) return;
+          button.disabled = true;
+          try {
+            await api.admin.enableSiteAiProfile(profile.id);
+            toast(state.data?.master?.enabled ? '已切换，当前 AI 立即使用新配置' : '已切换配置，总开关仍为关闭', 'ok');
+            await refreshAuth();
+            await load();
+          } catch (error) {
+            toast(error.message || '切换失败，仍使用原配置', 'err', 3800);
+            button.disabled = false;
+          }
+        });
+      });
+
+      root.querySelectorAll('[data-ai-delete]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          const profile = (state.data?.profiles || []).find((item) => item.id === button.dataset.aiDelete);
+          if (!profile) return;
+          const ok = await openConfirm({
+            title: profile.enabled ? '删除当前使用的配置' : '删除 AI 配置',
+            message: profile.enabled
+              ? `「${profile.name}」正在被全站使用。删除前需要再次确认：配置会被移除，内置 AI 总开关会自动关闭，不会自动启用其他配置。`
+              : `删除配置「${profile.name}」？此操作不可撤销，API Key 会一起删除。`,
+            confirmText: '确认删除',
+            danger: true
+          });
+          if (!ok) return;
+          button.disabled = true;
+          try {
+            const res = await api.admin.deleteSiteAiProfile(profile.id);
+            toast(res?.wasEnabled ? '配置已删除，内置 AI 已关闭' : 'AI 配置已删除', 'ok');
+            await refreshAuth();
+            await load();
+          } catch (error) {
+            toast(error.message || '删除失败，配置仍保留', 'err', 3800);
+            button.disabled = false;
+          }
+        });
+      });
+
       qs('[data-probe]', root)?.addEventListener('click', async (event) => {
         const button = event.currentTarget;
         button.disabled = true;

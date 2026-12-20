@@ -1248,7 +1248,10 @@ function enqueuePlayback(message, delta) {
 
 function aiErrorMessage(error) {
   const code = error?.code || error?.data?.code || '';
-  if (code === 'ai_not_configured' || code === 'ai_disabled' || code === 'auth_required') {
+  if (code === 'ai_disabled') {
+    return '站点内置 AI 暂未开启，请联系管理员开启；也可以去「AI 接入设置」接入自己的模型。';
+  }
+  if (code === 'ai_not_configured' || code === 'auth_required') {
     return '我的灶台还没点火：当前没有可用的 AI 模型配置。去「AI 接入设置」接上模型后，我就能继续。';
   }
   if (code === 'rate_limited' || error?.status === 429) return '问得有点快，灶台需要喘口气，稍等几秒再问一次。';

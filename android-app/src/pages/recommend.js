@@ -462,13 +462,15 @@ export default {
       } catch (error) {
         const needsAuth = error.status === 401 || error.status === 403;
         const needsClues = error.status === 400;
+        const aiUnavailable = error.code === 'ai_disabled' || error.code === 'ai_not_configured';
         output.innerHTML = html`
           <div class="state-block state-block--error">
             <div class="state-block__icon">${icon('alert')}</div>
-            <h3>${needsClues ? '还需要一点线索' : '这次没有寻到合适的菜'}</h3>
+            <h3>${aiUnavailable ? '内置 AI 暂不可用' : needsClues ? '还需要一点线索' : '这次没有寻到合适的菜'}</h3>
             <p>${error.message || 'AI 暂时没有响应。'}</p>
             ${needsClues ? html`<p class="state-block__hint">选一个心情、口味、预算或写一句想吃的，再试一次。</p>` : ''}
-            ${needsAuth ? html`<p class="state-block__hint">如果还没有登录或配置模型，请先到「我的 → AI 设置」完成配置。APP 与网页共用同一个账号和模型配置。</p>` : ''}
+            ${aiUnavailable ? html`<p class="state-block__hint">站点内置 AI 暂未开启，请联系管理员；登录后也可以到「我的 → AI 设置」接入自己的模型。</p>` : ''}
+            ${needsAuth && !aiUnavailable ? html`<p class="state-block__hint">如果还没有登录或配置模型，请先到「我的 → AI 设置」完成配置。APP 与网页共用同一个账号和模型配置。</p>` : ''}
             <button class="btn btn--primary btn--sm" type="button" data-rec-retry>再试一次</button>
             ${needsAuth ? html`<a class="btn btn--ghost btn--sm" href="/profile/ai" data-nav>去配置 AI</a>` : ''}
           </div>
