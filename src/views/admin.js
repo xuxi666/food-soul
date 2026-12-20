@@ -29,6 +29,13 @@ const REPORT_STATUS = {
   rejected: '已驳回',
 };
 
+const REPORT_ACTION = {
+  resolve: '标记已处理',
+  reject: '驳回举报',
+  'delete-post': '删除帖子',
+  'mark-processing': '标记处理中',
+};
+
 
 const ADMIN_HINT = {
   overview: '数据库计数、内置 AI 与 Epicure 外部服务的真实状态',
@@ -1622,7 +1629,7 @@ export default {
             h('span', { text: `ID：${r.id.slice(0, 8)}` }),
             r.handled_at ? h('span', { text: `处理于 ${fmtTime(r.handled_at)}` }) : null,
             (r.handled_by_name || r.handled_by) ? h('span', { text: `处理人：${r.handled_by_name || r.handled_by}` }) : null,
-            r.handle_action ? h('span', { text: `动作：${r.handle_action}` }) : null,
+            r.handle_action ? h('span', { text: `动作：${REPORT_ACTION[r.handle_action] || r.handle_action}` }) : null,
             r.handle_note ? h('span', { class: 'admin-row__note', text: `说明：${r.handle_note}` }) : null
           )
         ),

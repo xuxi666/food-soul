@@ -127,6 +127,17 @@ export default {
       return 'tag--brand';
     }
 
+    const REPORT_ACTION = {
+      resolve: '标记已处理',
+      reject: '驳回举报',
+      'delete-post': '删除帖子',
+      'mark-processing': '标记处理中'
+    };
+
+    function reportActionLabel(action) {
+      return REPORT_ACTION[action] || action || '';
+    }
+
     function reportTargetSummary(report) {
       if (!report.post) return '举报对象已不存在';
       const author = report.post.author?.name || '未知作者';
@@ -227,7 +238,7 @@ export default {
                   <p class="admin-report-detail__label">处理结果</p>
                   <p><b>${reportStatusLabel(report.status)}</b> · ${formatTime(report.handled_at)}</p>
                   <p>处理人：${report.handledByName || report.handled_by_name || report.handled_by || '未记录'}</p>
-                  ${report.handle_action ? html`<p>动作：${report.handle_action}</p>` : ''}
+                  ${report.handle_action ? html`<p>动作：${reportActionLabel(report.handle_action)}</p>` : ''}
                   ${report.handle_note ? html`<p>说明：${report.handle_note}</p>` : ''}
                 </div>`
               : html`<div class="admin-report-detail__handled">
