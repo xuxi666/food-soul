@@ -6,7 +6,7 @@ import { defineConfig, loadEnv } from 'vite';
  */
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const target = String(env.VITE_PROXY_TARGET || 'http://115.29.162.117').replace(/\/$/, '');
+  const target = String(env.VITE_PROXY_TARGET || 'http://8.136.124.26').replace(/\/$/, '');
 
   // /dishes 与 /community 既是静态资源目录，又是 APP 页面路由。
   // 浏览器直接打开页面时 Accept 含 text/html，应交给 Vite 的 SPA fallback；
