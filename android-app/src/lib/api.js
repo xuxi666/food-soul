@@ -319,6 +319,7 @@ export const api = {
     saveDish: (payload) => request('/api/admin/dishes', { method: 'POST', body: payload }),
     resetDish: (id) => request(`/api/admin/dishes/${encodeURIComponent(id)}`, { method: 'DELETE', body: {} }),
     reports: (params = {}) => request(`/api/admin/reports${query(params)}`),
+    report: (id) => request(`/api/admin/reports/${encodeURIComponent(id)}`),
     handleReport: (id, payload) =>
       request(`/api/admin/reports/${encodeURIComponent(id)}/handle`, { method: 'POST', body: payload }),
     siteAi: () => request('/api/admin/site-ai'),

@@ -1710,7 +1710,7 @@ async function handlePosts(req, res, url) {
       user,
       reason: body.reason,
       note: body.note,
-      source: 'web',
+      source: body.source === 'app' ? 'app' : 'web',
     });
     if (!out.ok) return send(res, 429, { error: out.message, code: out.code });
     const counter = reportPost(parts[0]);

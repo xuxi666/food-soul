@@ -118,14 +118,14 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'pending',
     created_at INTEGER NOT NULL,
     handled_by TEXT,
+    handled_by_name TEXT,
     handled_at INTEGER,
     handle_action TEXT,
-    handle_note TEXT
+    handle_note TEXT,
+    version INTEGER NOT NULL DEFAULT 1
   );
   CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, created_at);
   CREATE INDEX IF NOT EXISTS idx_reports_post ON reports(post_id);
-  CREATE UNIQUE INDEX IF NOT EXISTS idx_reports_once ON reports(post_id, reporter_id, status)
-    WHERE status = 'pending';
 
   -- 全站内置 AI：总开关（单行，id=1）。配置本身在 site_ai_profiles。
   CREATE TABLE IF NOT EXISTS site_ai (
@@ -214,6 +214,38 @@ if (!userCols.includes('role')) {
 if (!userCols.includes('avatar')) {
   db.exec("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
 }
+
+/* ---------------- 迁移：举报处理人姓名 + 乐观锁版本 ----------------
+ * 旧库的 reports 表已经保存了状态/处理人/处理时间/动作/说明，但处理人只有 UUID，
+ * 后台无法直接展示管理员姓名；version 用于把“旧页面提交的处理”挡在终态之外。
+ */
+const reportCols = db.prepare('PRAGMA table_info(reports)').all().map((c) => c.name);
+if (!reportCols.includes('handled_by_name')) {
+  db.exec('ALTER TABLE reports ADD COLUMN handled_by_name TEXT');
+}
+if (!reportCols.includes('version')) {
+  db.exec('ALTER TABLE reports ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
+}
+// 旧索引只挡住 pending，管理员标记 processing 后同一用户还能再提交一条。
+// 迁移成“同一用户对同一帖只能有一条未结案举报”，已处理/已驳回仍可再次举报。
+db.exec('DROP INDEX IF EXISTS idx_reports_once');
+try {
+  db.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_reports_open_once
+     ON reports(post_id, reporter_id)
+     WHERE status IN ('pending', 'processing')`
+  );
+} catch (error) {
+  // 历史库若已有重复未结案记录，不让服务启动失败；保留数据，
+  // 由管理员逐条处理后索引即可正常建立。
+  console.warn('[db] reports open-duplicate index skipped:', String(error?.message || error).slice(0, 160));
+}
+// 旧记录只有处理人 UUID，尽量补成可读姓名；补不到的仍由后台回退显示 UUID。
+db.prepare(
+  `UPDATE reports
+   SET handled_by_name = (SELECT name FROM users WHERE users.id = reports.handled_by)
+   WHERE (handled_by_name IS NULL OR handled_by_name = '') AND handled_by IS NOT NULL`
+).run();
 
 /* ---------------- 迁移：旧单套内置 AI → site_ai_profiles ---------------- */
 const PROVIDER_LABEL = { deepseek: 'DeepSeek', zhipu: '智谱 AI', volcengine: '火山引擎', custom: '自定义' };
@@ -413,9 +445,19 @@ export function getReport(id) {
   return db.prepare('SELECT * FROM reports WHERE id = ?').get(String(id || '')) || null;
 }
 
-export function listReports({ status = '', page = 1, pageSize = 20 } = {}) {
-  const where = status ? 'WHERE status = ?' : '';
-  const args = status ? [status] : [];
+export function listReports({ status = '', group = '', page = 1, pageSize = 20 } = {}) {
+  // group 是后台的两个业务分类：待处理包含 pending/processing，已处理包含 resolved/rejected。
+  // status 仍保留给旧调用方做精确筛选。
+  let where = '';
+  let args = [];
+  if (group === 'pending') {
+    where = "WHERE status IN ('pending', 'processing')";
+  } else if (group === 'handled') {
+    where = "WHERE status IN ('resolved', 'rejected')";
+  } else if (status) {
+    where = 'WHERE status = ?';
+    args = [status];
+  }
   const total = db.prepare(`SELECT COUNT(*) AS c FROM reports ${where}`).get(...args).c;
   const rows = db
     .prepare(`SELECT * FROM reports ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`)
@@ -434,26 +476,91 @@ export function countPendingReports(postId) {
 export function findPendingReportBy(postId, reporterId) {
   return (
     db
-      .prepare("SELECT * FROM reports WHERE post_id = ? AND reporter_id = ? AND status = 'pending'")
+      .prepare(
+        "SELECT * FROM reports WHERE post_id = ? AND reporter_id = ? AND status IN ('pending', 'processing') ORDER BY created_at DESC LIMIT 1"
+      )
       .get(String(postId), String(reporterId)) || null
   );
 }
 
-export function updateReportStatus({ id, status, handledBy, action, note }) {
-  db.prepare(
-    `UPDATE reports SET status = ?, handled_by = ?, handled_at = ?, handle_action = ?, handle_note = ?
-     WHERE id = ?`
-  ).run(String(status), handledBy || null, Date.now(), action || null, note || null, String(id));
-  return getReport(id);
+/**
+ * 条件状态迁移：只有当前状态仍在 allowedStatuses 中才会写入。
+ * 返回 changed=false 时绝不能报告“处理成功”，调用方应返回 409 让后台刷新。
+ */
+export function transitionReportStatus({
+  id,
+  status,
+  handledBy,
+  handledByName,
+  action,
+  note,
+  allowedStatuses = ['pending', 'processing'],
+}) {
+  const allowed = [...new Set(allowedStatuses.map((x) => String(x)).filter(Boolean))];
+  if (!allowed.length) return { changed: false, report: getReport(id) };
+  const placeholders = allowed.map(() => '?').join(',');
+  const result = db
+    .prepare(
+      `UPDATE reports
+       SET status = ?, handled_by = ?, handled_by_name = ?, handled_at = ?,
+           handle_action = ?, handle_note = ?, version = version + 1
+       WHERE id = ? AND status IN (${placeholders})`
+    )
+    .run(
+      String(status),
+      handledBy || null,
+      handledByName || null,
+      Date.now(),
+      action || null,
+      note || null,
+      String(id),
+      ...allowed
+    );
+  return { changed: Number(result.changes || 0) > 0, report: getReport(id) };
+}
+
+/** 帖子被删除时，同一帖所有未结案举报一起结案；终态举报不会被覆盖。 */
+export function transitionReportsForPost({
+  postId,
+  status,
+  handledBy,
+  handledByName,
+  action,
+  note,
+  allowedStatuses = ['pending', 'processing'],
+}) {
+  const allowed = [...new Set(allowedStatuses.map((x) => String(x)).filter(Boolean))];
+  if (!allowed.length) return 0;
+  const placeholders = allowed.map(() => '?').join(',');
+  const result = db
+    .prepare(
+      `UPDATE reports
+       SET status = ?, handled_by = ?, handled_by_name = ?, handled_at = ?,
+           handle_action = ?, handle_note = ?, version = version + 1
+       WHERE post_id = ? AND status IN (${placeholders})`
+    )
+    .run(
+      String(status),
+      handledBy || null,
+      handledByName || null,
+      Date.now(),
+      action || null,
+      note || null,
+      String(postId),
+      ...allowed
+    );
+  return Number(result.changes || 0);
 }
 
 export function reportStats() {
   const rows = db.prepare('SELECT status, COUNT(*) AS c FROM reports GROUP BY status').all();
-  const out = { pending: 0, processing: 0, resolved: 0, rejected: 0, total: 0 };
+  const out = { pending: 0, processing: 0, resolved: 0, rejected: 0, open: 0, handled: 0, total: 0 };
   for (const r of rows) {
     out[r.status] = r.c;
     out.total += r.c;
   }
+  out.open = out.pending + out.processing;
+  out.handled = out.resolved + out.rejected;
   return out;
 }
 

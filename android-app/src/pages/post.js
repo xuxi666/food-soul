@@ -3,7 +3,7 @@ import { openPostGallery, postImageGrid } from '../components/community-post.js'
 import { CUISINE_BY_ID, TASTE_BY_ID } from '../data/taxonomy.js';
 import { api } from '../lib/api.js';
 import { currentUser, isPostFavorite, recordInteraction } from '../lib/store.js';
-import { avatar, formatTime, html, icon, openConfirm, pageHeader, qs, toast } from '../lib/ui.js';
+import { avatar, formatTime, html, icon, openSheet, pageHeader, qs, toast } from '../lib/ui.js';
 
 function commentHtml(comment, replies = []) {
   return html`
@@ -189,15 +189,54 @@ export default {
         }
       });
 
-      qs('[data-report]', root)?.addEventListener('click', async () => {
-        const ok = await openConfirm({ title: '举报这条内容', message: '确认要举报吗？管理员会收到记录。', confirmText: '举报', danger: true });
-        if (!ok) return;
-        try {
-          await api.posts.report(post.id, { reason: '用户举报' });
-          toast('已记录举报', 'ok');
-        } catch (error) {
-          toast(error.message || '举报失败', 'err');
-        }
+      qs('[data-report]', root)?.addEventListener('click', () => {
+        openSheet({
+          title: '举报这条内容',
+          sub: '提交后由管理员审核处理，处理结果会保存在后台记录里',
+          content: html`
+            <form class="form" data-report-form>
+              <label class="field">
+                <span class="field__label">举报类型</span>
+                <select class="select" data-report-reason aria-label="举报类型">
+                  <option value="垃圾广告">垃圾广告</option>
+                  <option value="色情低俗">色情低俗</option>
+                  <option value="辱骂攻击">辱骂攻击</option>
+                  <option value="虚假信息">虚假信息</option>
+                  <option value="其他">其他</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field__label">补充说明 <span class="field__hint">可选，最多 200 字</span></span>
+                <textarea class="textarea" data-report-note maxlength="200" rows="3" placeholder="可以补充具体情况，方便管理员判断"></textarea>
+              </label>
+              <p class="page-footnote">同一内容在待处理期间不能重复举报；管理员处理后可在后台追溯。</p>
+              <div class="sheet-actions">
+                <button class="btn btn--danger btn--wide" type="submit" data-report-submit>提交举报</button>
+              </div>
+            </form>
+          `,
+          onMount(body, close) {
+            const form = qs('[data-report-form]', body);
+            const submit = qs('[data-report-submit]', body);
+            form?.addEventListener('submit', async (event) => {
+              event.preventDefault();
+              if (!submit || submit.disabled) return;
+              submit.disabled = true;
+              submit.textContent = '提交中…';
+              try {
+                const reason = qs('[data-report-reason]', body)?.value || '其他';
+                const note = qs('[data-report-note]', body)?.value.trim() || '';
+                const res = await api.posts.report(post.id, { reason, note, source: 'app' });
+                toast(res.message || '已提交举报，管理员会尽快处理', 'ok');
+                close();
+              } catch (error) {
+                toast(error.message || '举报失败，请稍后重试', 'err');
+                submit.disabled = false;
+                submit.textContent = '提交举报';
+              }
+            });
+          }
+        });
       });
 
       qs('[data-ai-reply]', root)?.addEventListener('click', async (event) => {

@@ -234,8 +234,9 @@ export const api = {
     saveDish: (payload) =>
       jsonFetch('/api/admin/dishes', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(payload) }),
     resetDish: (id) => jsonFetch(`/api/admin/dishes/${id}`, { method: 'DELETE' }),
-    reports: ({ status = '', page = 1, pageSize = 10 } = {}) =>
-      jsonFetch(`/api/admin/reports?status=${status}&page=${page}&pageSize=${pageSize}`),
+    reports: ({ status = '', group = '', page = 1, pageSize = 10 } = {}) =>
+      jsonFetch(`/api/admin/reports?status=${encodeURIComponent(status)}&group=${encodeURIComponent(group)}&page=${page}&pageSize=${pageSize}`),
+    report: (id) => jsonFetch(`/api/admin/reports/${encodeURIComponent(id)}`),
     handleReport: (id, payload) =>
       jsonFetch(`/api/admin/reports/${id}/handle`, {
         method: 'POST',

@@ -35,7 +35,7 @@ const ADMIN_HINT = {
   posts: '检索、查看详情、编辑正文、隐藏 / 恢复与删除',
   dishes: '搜索、按菜系筛选、查看详情与替换配图',
   siteai: '内置 AI 开关、服务商与 API 配置（Key 只存服务端）',
-  reports: '待处理 → 处理中 → 已处理 / 驳回，处理说明写库',
+  reports: '待处理 → 处理中 → 已处理 / 驳回，状态与处理结果实时写库',
 };
 
 /* 退出后台：回到进入前的画册位置（由 src/book/index.js 接管跳转） */
@@ -1518,14 +1518,14 @@ export default {
 
     /* ---------------- 举报处理 ---------------- */
 
-    let reportStatus = 'pending';
+    let reportGroup = 'pending';
     let reportPage = 1;
 
     async function renderReports() {
       content.append(loading());
       let data;
       try {
-        data = await api.admin.reports({ status: reportStatus, page: reportPage, pageSize: 10 });
+        data = await api.admin.reports({ group: reportGroup, page: reportPage, pageSize: 10 });
       } catch (err) {
         clear(content);
         content.append(failed(err.message, renderReports));
@@ -1534,19 +1534,20 @@ export default {
       clear(content);
 
       const tabs = h('div', { class: 'admin-chips' });
-      [['pending', '待处理'], ['processing', '处理中'], ['resolved', '已处理'], ['rejected', '已驳回'], ['', '全部']].forEach(([id, label]) => {
+      [['pending', '待处理'], ['handled', '已处理'], ['', '全部']].forEach(([id, label]) => {
+        const count = id === 'pending' ? data.stats?.open : id === 'handled' ? data.stats?.handled : data.stats?.total;
         tabs.append(
           h('button', {
-            class: `chip${reportStatus === id ? ' is-on' : ''}`,
+            class: `chip${reportGroup === id ? ' is-on' : ''}`,
             type: 'button',
-            onclick: () => { reportStatus = id; reportPage = 1; clear(content); renderReports(); },
-          }, `${label}${id === 'pending' && data.stats?.pending ? ` ${data.stats.pending}` : ''}`)
+            onclick: () => { reportGroup = id; reportPage = 1; clear(content); renderReports(); },
+          }, `${label}${count ? ` ${count}` : ''}`)
         );
       });
       content.append(tabs);
 
       if (!data.items.length) {
-        content.append(empty(reportStatus === 'pending' ? '没有待处理的举报' : '没有符合条件的举报'));
+        content.append(empty(reportGroup === 'pending' ? '没有待处理的举报' : reportGroup === 'handled' ? '没有已处理的举报' : '没有符合条件的举报'));
         return;
       }
 
@@ -1575,7 +1576,11 @@ export default {
           clear(content);
           renderReports();
         } catch (err) {
-          toast(err.message || '操作失败', 'err');
+          toast(err.message || '操作失败，举报状态未变', 'err');
+          if (err.status === 409) {
+            clear(content);
+            renderReports();
+          }
         }
       };
 
@@ -1616,7 +1621,7 @@ export default {
             h('span', { text: `举报人：${r.reporter_name || '匿名'}` }),
             h('span', { text: `ID：${r.id.slice(0, 8)}` }),
             r.handled_at ? h('span', { text: `处理于 ${fmtTime(r.handled_at)}` }) : null,
-            r.handled_by ? h('span', { text: `处理人：${r.handled_by}` }) : null,
+            (r.handled_by_name || r.handled_by) ? h('span', { text: `处理人：${r.handled_by_name || r.handled_by}` }) : null,
             r.handle_action ? h('span', { text: `动作：${r.handle_action}` }) : null,
             r.handle_note ? h('span', { class: 'admin-row__note', text: `说明：${r.handle_note}` }) : null
           )

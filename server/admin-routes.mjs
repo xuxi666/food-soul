@@ -34,7 +34,9 @@ import {
   listReports,
   reportsForPost,
   findPendingReportBy,
-  updateReportStatus,
+  findUserById,
+  transitionReportStatus,
+  transitionReportsForPost,
   reportStats,
   addAudit,
   listAudit,
@@ -43,6 +45,40 @@ import {
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
+
+/**
+ * 同一帖子的举报处理串行化。SQLite 的条件更新能挡住跨进程旧提交，
+ * 这个内存队列则保证“删除帖子 + 结案举报”这类跨 JSON/SQLite 的动作
+ * 在同一 Node 进程内不会互相穿插。
+ */
+const reportLocks = new Map();
+async function withReportLock(key, task) {
+  const id = String(key || 'unknown');
+  const previous = reportLocks.get(id) || Promise.resolve();
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  reportLocks.set(id, tail);
+  await previous.catch(() => {});
+  try {
+    return await task();
+  } finally {
+    release();
+    if (reportLocks.get(id) === tail) reportLocks.delete(id);
+  }
+}
+
+function handledByName(actor) {
+  return actor?.name || actor?.email || actor?.id || '';
+}
+
+function reportHandlerName(report) {
+  if (report?.handled_by_name) return report.handled_by_name;
+  if (!report?.handled_by) return '';
+  return findUserById(report.handled_by)?.name || report.handled_by;
+}
 
 /* ---------------- 工具 ---------------- */
 
@@ -327,23 +363,32 @@ export async function handleAdmin(req, res, url) {
       const body = await readJson(req).catch(() => ({}));
       const post = findPost(parts[1]);
       if (!post) return send(res, 404, { error: '帖子不存在' });
-      if (post.deletedAt) return send(res, 200, { ok: true, already: true });
+      if (post.deletedAt) {
+        // 历史帖子可能先被隐藏、后才有举报；再次删除也要把未结案举报收口。
+        const handledReports = transitionReportsForPost({
+          postId: post.id,
+          status: 'resolved',
+          handledBy: actor.id,
+          handledByName: handledByName(actor),
+          action: 'delete-post',
+          note: '内容已被管理员删除',
+        });
+        return send(res, 200, { ok: true, already: true, handledReports, stats: reportStats() });
+      }
       const reason = String(body.reason || '管理员删除').slice(0, 200);
       const result = softDeletePost(post.id, { by: actor.id, reason });
       if (!result.ok) return send(res, 400, { error: '删除失败' });
       audit(actor, 'post.delete', 'post', post.id, { reason, author: post.author?.name });
-      // 该帖的待处理举报一并标记为已处理
-      for (const r of reportsForPost(post.id)) {
-        if (r.status !== 'pending' && r.status !== 'processing') continue;
-        updateReportStatus({
-          id: r.id,
-          status: 'resolved',
-          handledBy: actor.id,
-          action: 'delete-post',
-          note: '内容已被管理员删除',
-        });
-      }
-      return send(res, 200, { ok: true });
+      // 该帖的未结案举报一并结案；已处理/已驳回的终态不会被覆盖。
+      const handledReports = transitionReportsForPost({
+        postId: post.id,
+        status: 'resolved',
+        handledBy: actor.id,
+        handledByName: handledByName(actor),
+        action: 'delete-post',
+        note: '内容已被管理员删除',
+      });
+      return send(res, 200, { ok: true, handledReports, stats: reportStats() });
     }
   }
 
@@ -404,10 +449,11 @@ export async function handleAdmin(req, res, url) {
   /* 举报 */
   if (parts[0] === 'reports') {
     if (method === 'GET' && parts.length === 1) {
-      const status = ['pending', 'processing', 'resolved', 'rejected'].includes(url.searchParams.get('status'))
-        ? url.searchParams.get('status')
-        : '';
-      const result = listReports({ status, page, pageSize });
+      const rawStatus = url.searchParams.get('status');
+      const rawGroup = url.searchParams.get('group');
+      const status = ['pending', 'processing', 'resolved', 'rejected'].includes(rawStatus) ? rawStatus : '';
+      const group = ['pending', 'handled'].includes(rawGroup) ? rawGroup : '';
+      const result = listReports({ status, group, page, pageSize });
       const items = result.items.map((r) => {
         const post = findPost(r.post_id);
         return {
@@ -419,59 +465,158 @@ export async function handleAdmin(req, res, url) {
                 author: post.author,
                 createdAt: post.createdAt,
                 image: post.image || '',
+                images: Array.isArray(post.images) ? post.images.slice(0, 6) : [],
                 deletedAt: post.deletedAt || null,
+                commentsCount: Array.isArray(post.comments) ? post.comments.length : 0,
               }
             : null,
           relatedCount: reportsForPost(r.post_id).length,
+          handledByName: reportHandlerName(r),
         };
       });
-      return send(res, 200, { ...result, items, stats: reportStats() });
+      return send(res, 200, { ...result, group, status, items, stats: reportStats() });
     }
-    if (method === 'POST' && parts.length === 3 && parts[2] === 'handle') {
-      const body = await readJson(req).catch(() => ({}));
+
+    if (method === 'GET' && parts.length === 2) {
       const report = getReport(parts[1]);
       if (!report) return send(res, 404, { error: '举报不存在' });
-      const action = String(body.action || '');
-      const note = String(body.note || '').slice(0, 200);
-      const map = {
-        processing: { status: 'processing', action: 'mark-processing' },
-        reject: { status: 'rejected', action: 'reject' },
-        resolve: { status: 'resolved', action: 'resolve' },
-        'delete-post': { status: 'resolved', action: 'delete-post' },
-      };
-      const target = map[action];
-      if (!target) return send(res, 400, { error: '处理动作不合法' });
+      const post = findPost(report.post_id);
+      const reporter = report.reporter_id ? findUserById(report.reporter_id) : null;
+      return send(res, 200, {
+        ok: true,
+        report: {
+          ...report,
+          handledByName: reportHandlerName(report),
+          post: post
+            ? {
+                id: post.id,
+                content: post.content,
+                title: post.title || '',
+                kind: post.kind || '',
+                author: post.author || null,
+                createdAt: post.createdAt,
+                image: post.image || '',
+                images: Array.isArray(post.images) ? post.images.slice(0, 6) : [],
+                deletedAt: post.deletedAt || null,
+                commentsCount: Array.isArray(post.comments) ? post.comments.length : 0,
+                comments: Array.isArray(post.comments) ? post.comments.slice(0, 20) : [],
+              }
+            : null,
+          reporter: reporter
+            ? { id: reporter.id, name: reporter.name || '', avatar: reporter.avatar || '' }
+            : { id: report.reporter_id || '', name: report.reporter_name || '匿名', avatar: '' },
+        },
+        stats: reportStats(),
+      });
+    }
 
-      if (action === 'delete-post') {
-        const post = findPost(report.post_id);
-        if (!post) return send(res, 404, { error: '被举报内容不存在' });
-        const del = softDeletePost(post.id, { by: actor.id, reason: `举报处理：${report.reason}` });
-        if (!del.ok) return send(res, 500, { error: '删除内容失败' });
-        // 同一帖子的其他待处理举报同步为已处理，避免列表残留
-        for (const r of reportsForPost(post.id)) {
-          if (r.status === 'pending' || r.status === 'processing') {
-            updateReportStatus({
-              id: r.id,
-              status: 'resolved',
-              handledBy: actor.id,
-              action: 'delete-post',
-              note: note || '内容已删除',
+    if (method === 'POST' && parts.length === 3 && parts[2] === 'handle') {
+      const reportId = parts[1];
+      const initial = getReport(reportId);
+      if (!initial) return send(res, 404, { error: '举报不存在' });
+      return withReportLock(initial.post_id, async () => {
+        const body = await readJson(req).catch(() => ({}));
+        const report = getReport(reportId);
+        if (!report) return send(res, 404, { error: '举报不存在' });
+        const action = String(body.action || '');
+        const note = String(body.note || '').trim().slice(0, 200);
+        const map = {
+          processing: { status: 'processing', action: 'mark-processing' },
+          reject: { status: 'rejected', action: 'reject' },
+          resolve: { status: 'resolved', action: 'resolve' },
+          'delete-post': { status: 'resolved', action: 'delete-post' },
+        };
+        const target = map[action];
+        if (!target) return send(res, 400, { error: '处理动作不合法' });
+
+        const open = report.status === 'pending' || report.status === 'processing';
+        if (!open) {
+          return send(res, 409, {
+            error: '这条举报已被其他管理员处理，请刷新后查看最新状态',
+            code: 'report_already_handled',
+            report,
+            stats: reportStats(),
+          });
+        }
+
+        if (action === 'processing') {
+          if (report.status === 'processing') {
+            return send(res, 200, { ok: true, already: true, report, stats: reportStats() });
+          }
+          const moved = transitionReportStatus({
+            id: report.id,
+            status: 'processing',
+            handledBy: actor.id,
+            handledByName: handledByName(actor),
+            action: target.action,
+            note,
+            allowedStatuses: ['pending'],
+          });
+          if (!moved.changed) {
+            return send(res, 409, {
+              error: '举报状态已变化，请刷新后重试',
+              code: 'report_state_conflict',
+              report: moved.report,
+              stats: reportStats(),
             });
           }
+          audit(actor, `report.${target.action}`, 'report', report.id, { note, from: report.status });
+          return send(res, 200, { ok: true, report: moved.report, stats: reportStats() });
         }
-        audit(actor, 'report.delete-post', 'post', post.id, { reportId: report.id, reason: report.reason });
-        return send(res, 200, { ok: true, report: getReport(report.id) });
-      }
 
-      const updated = updateReportStatus({
-        id: report.id,
-        status: target.status,
-        handledBy: actor.id,
-        action: target.action,
-        note,
+        if (action === 'delete-post') {
+          const post = findPost(report.post_id);
+          if (!post) return send(res, 404, { error: '被举报内容不存在' });
+          const del = softDeletePost(post.id, { by: actor.id, reason: `举报处理：${report.reason}` });
+          if (!del.ok) return send(res, 500, { error: '删除内容失败，举报仍保留待处理' });
+          const changed = transitionReportsForPost({
+            postId: post.id,
+            status: 'resolved',
+            handledBy: actor.id,
+            handledByName: handledByName(actor),
+            action: 'delete-post',
+            note: note || '内容已删除',
+          });
+          if (!changed) {
+            return send(res, 409, {
+              error: '内容已处理，但举报状态已被其他管理员更新，请刷新',
+              code: 'report_state_conflict',
+              report: getReport(report.id),
+              stats: reportStats(),
+            });
+          }
+          audit(actor, 'report.delete-post', 'post', post.id, {
+            reportId: report.id,
+            reason: report.reason,
+            reports: changed,
+          });
+          return send(res, 200, { ok: true, report: getReport(report.id), affected: changed, stats: reportStats() });
+        }
+
+        const moved = transitionReportStatus({
+          id: report.id,
+          status: target.status,
+          handledBy: actor.id,
+          handledByName: handledByName(actor),
+          action: target.action,
+          note,
+          allowedStatuses: ['pending', 'processing'],
+        });
+        if (!moved.changed) {
+          return send(res, 409, {
+            error: '这条举报已被其他管理员处理，请刷新后查看最新状态',
+            code: 'report_already_handled',
+            report: moved.report,
+            stats: reportStats(),
+          });
+        }
+        audit(actor, `report.${target.action}`, 'report', report.id, {
+          note,
+          from: report.status,
+          to: target.status,
+        });
+        return send(res, 200, { ok: true, report: moved.report, stats: reportStats() });
       });
-      audit(actor, `report.${target.action}`, 'report', report.id, { note });
-      return send(res, 200, { ok: true, report: updated });
     }
   }
 
@@ -605,14 +750,24 @@ export async function handleAdmin(req, res, url) {
 export function submitReport({ post, user, reason, note, source }) {
   const existing = findPendingReportBy(post.id, user.id);
   if (existing) return { ok: false, code: 'duplicate', message: '你已经举报过这条内容，我们正在处理' };
-  const report = createReport({
-    id: crypto.randomUUID(),
-    postId: post.id,
-    reason: String(reason || '其他').slice(0, 40),
-    note: String(note || '').slice(0, 300),
-    reporterId: user.id,
-    reporterName: user.name || user.email,
-    source: source || 'web',
-  });
-  return { ok: true, report };
+  try {
+    const report = createReport({
+      id: crypto.randomUUID(),
+      postId: post.id,
+      reason: String(reason || '其他').slice(0, 40),
+      note: String(note || '').slice(0, 300),
+      reporterId: user.id,
+      reporterName: user.name || user.email,
+      source: source || 'web',
+    });
+    return { ok: true, report };
+  } catch (error) {
+    // 两个标签页同时点举报时，唯一索引可能让第二条 INSERT 失败；
+    // 这是业务上的重复提交，不应暴露成 500。
+    const message = String(error?.message || '');
+    if (/UNIQUE|constraint/i.test(message)) {
+      return { ok: false, code: 'duplicate', message: '你已经举报过这条内容，我们正在处理' };
+    }
+    throw error;
+  }
 }
