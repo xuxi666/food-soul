@@ -12,7 +12,7 @@ export const IS_NATIVE = Boolean(
 );
 
 const envBase = String(import.meta.env.VITE_API_BASE_URL || '').trim();
-const nativeFallback = 'http://115.29.162.117';
+const nativeFallback = 'http://8.136.124.26';
 
 export const API_BASE = (
   envBase || (IS_NATIVE ? nativeFallback : '')
@@ -20,8 +20,8 @@ export const API_BASE = (
 
 export const IS_DEV = Boolean(import.meta.env.DEV);
 export const APP_NAME = '食有灵 FOOD SOUL';
-export const APP_VERSION = '0.9.8';
-export const APP_BUILD = 55;
+export const APP_VERSION = '0.9.9';
+export const APP_BUILD = 56;
 export const API_TIMEOUT = 45_000;
 export const AI_TIMEOUT = 120_000;
 
