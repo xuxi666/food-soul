@@ -2,6 +2,7 @@ import { openAuthSheet, refreshAuth } from '../components/auth.js';
 import { api } from '../lib/api.js';
 import { currentUser, isAdmin } from '../lib/store.js';
 import { formatTime, html, icon, openConfirm, openSheet, pageHeader, qs, toast } from '../lib/ui.js';
+import { addBackInterceptor, getCurrentPath, removeBackInterceptor } from '../router.js';
 
 const SECTIONS = [
   { id: 'overview', label: '概览' },
@@ -25,13 +26,37 @@ export default {
       reportPage: 1
     };
 
+    /**
+     * 管理后台是「我的」下的独立工作区，不参与管理标签自身的返回历史。
+     * 顶栏返回、Android 返回键和侧滑都先经过 router 的 back interceptor，
+     * 这里统一清空管理后台的栈并回到「我的」根页面。
+     */
+    const adminBackInterceptor = () => {
+      // 用路由当前路径而不是 location：Android 侧滑已经先改了 history.location，
+      // 但路由栈顶仍停在管理后台，必须继续由这里统一返回「我的」。
+      // 同时，被取消的 mount 若残留监听器，也不会误伤普通页面。
+      if (!String(getCurrentPath() || '').startsWith('/admin')) return false;
+      ctx.navigate('/profile');
+      return true;
+    };
+    addBackInterceptor(adminBackInterceptor);
+    const adminLifecycle = {
+      onShow() {
+        // 页面被路由缓存后重新展示时，重新挂上本次页面实例的返回拦截器。
+        addBackInterceptor(adminBackInterceptor);
+      },
+      onLeave() {
+        removeBackInterceptor(adminBackInterceptor);
+      }
+    };
+
     if (!currentUser() || !isAdmin()) {
       root.innerHTML = html`
         ${pageHeader({ title: '管理后台', back: true })}
         <div class="state-block"><div class="state-block__icon">${icon('shield')}</div><h3>${currentUser() ? '当前账号不是管理员' : '请先登录管理员账号'}</h3><p>管理员身份由服务端根据会话与环境变量判定；APP 不内置管理员邮箱或口令。</p>${currentUser() ? html`<a class="btn btn--ghost btn--sm" href="/profile" data-nav>回到我的</a>` : html`<button class="btn btn--primary btn--sm" type="button" data-login>去登录</button>`}</div>
       `;
       qs('[data-login]', root)?.addEventListener('click', () => openAuthSheet({ message: '登录管理员账号后进入。' }));
-      return;
+      return adminLifecycle;
     }
 
     const shell = (body) => html`
@@ -818,5 +843,9 @@ export default {
     }
 
     await load();
+    // 页面加载期间用户可能已经切到别的页面；此时 mount 不会再成为 currentModule，
+    // 必须主动摘掉本次实例的拦截器，避免返回事件累积。
+    if (!ctx.isCurrent()) removeBackInterceptor(adminBackInterceptor);
+    return adminLifecycle;
   }
 };

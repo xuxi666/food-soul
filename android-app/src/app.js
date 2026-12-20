@@ -140,10 +140,13 @@ function bindBackInterceptors() {
   });
 }
 
+let nativeBackBound = false;
+
 function bindNativeBack() {
   // 必须在原生平台注册；不能只读 window.Capacitor.Plugins.App，
   // 7.x 的原生插件不会自动出现在该对象上。
-  if (!window.Capacitor?.isNativePlatform?.()) return;
+  if (nativeBackBound || !window.Capacitor?.isNativePlatform?.()) return;
+  nativeBackBound = true;
 
   let lastRootBackAt = 0;
   window.addEventListener('fs:back-root', () => {
@@ -157,6 +160,9 @@ function bindNativeBack() {
     toast('再按一次退出应用', 'ok', 1600);
   });
 
+  // Capacitor 7 在存在 backButton 监听器时只发事件，不会自行执行
+  // WebView.goBack()；因此这里统一交给路由处理，管理后台的返回规则
+  // 与左上角按钮共享同一套 back interceptor。
   App.addListener('backButton', () => {
     handleSystemBack();
   });

@@ -671,6 +671,10 @@ export function refreshCurrent(options = {}) {
   }
 }
 
+export function getCurrentPath() {
+  return currentPath;
+}
+
 export function getCurrentRoute() {
   return currentRoute;
 }
