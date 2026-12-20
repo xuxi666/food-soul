@@ -486,6 +486,7 @@ export default {
           </form>
         `,
         onMount(body, close) {
+          const form = qs('[data-ai-form]', body);
           const name = qs('[data-ai-name]', body);
           const provider = qs('[data-ai-provider]', body);
           const baseUrl = qs('[data-ai-base-url]', body);
@@ -496,6 +497,7 @@ export default {
           const saveButton = qs('[data-ai-form-save]', body);
           const defaults = new Set(providers.map((item) => item.baseUrl).filter(Boolean));
           let busy = false;
+          form.addEventListener('submit', (event) => event.preventDefault());
 
           const setResult = (message = '', tone = '') => {
             result.textContent = message;
