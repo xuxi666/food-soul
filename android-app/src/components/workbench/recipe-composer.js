@@ -65,19 +65,22 @@ export function createRecipeComposer(host, { onGenerate, initialContext = null }
           <span class="wx-compose__badge">${state.context.source === 'recommendation' ? '来自推荐' : state.context.source === 'kitchen' ? '来自厨房' : '完整菜谱'}</span>
         </div>
 
-        <label class="rp-name">
-          <span>菜名</span>
-          <input class="wx-input" data-rp-name maxlength="30" value="${state.name}" placeholder="例如：麻婆豆腐、菌香鸡" aria-label="菜名" />
-        </label>
+        <section class="rp-basic" aria-label="菜谱基本信息">
+          <div class="rp-basic__head"><b>基本信息</b><small>先定菜名与份量</small></div>
+          <label class="rp-name">
+            <span>菜名</span>
+            <input class="wx-input" data-rp-name maxlength="30" value="${state.name}" placeholder="例如：麻婆豆腐、菌香鸡" aria-label="菜名" />
+          </label>
 
-        <div class="rp-meta-grid">
-          <div class="rp-meta"><small>人数</small><span class="stepper"><button type="button" data-rp-servings="-1" aria-label="减少人数">−</button><b data-rp-servings-label>${state.servings}</b><button type="button" data-rp-servings="1" aria-label="增加人数">+</button></span></div>
-          <div class="rp-meta"><small>最长用时</small><label class="rp-inline"><input class="wx-input" type="number" min="0" max="300" data-rp-minutes value="${state.maxMinutes}" aria-label="最长用时" /><em>分钟</em></label></div>
-          <div class="rp-meta rp-meta--wide"><small>难度</small><div class="rp-segmented">${DIFFICULTIES.map((item) => html`<button type="button" class="${state.difficulty === item.id ? 'is-on' : ''}" data-rp-difficulty="${item.id}">${item.label}</button>`)}</div></div>
-          <div class="rp-meta rp-meta--wide"><small>口味</small><input class="wx-input" data-rp-taste maxlength="30" value="${state.taste}" placeholder="少辣、清淡…" aria-label="口味偏好" /></div>
-        </div>
+          <div class="rp-meta-grid">
+            <div class="rp-meta"><small>人数</small><span class="stepper"><button type="button" data-rp-servings="-1" aria-label="减少人数">−</button><b data-rp-servings-label>${state.servings}</b><button type="button" data-rp-servings="1" aria-label="增加人数">+</button></span></div>
+            <div class="rp-meta"><small>最长用时</small><label class="rp-inline"><input class="wx-input" type="number" min="0" max="300" data-rp-minutes value="${state.maxMinutes}" aria-label="最长用时" /><em>分钟</em></label></div>
+            <div class="rp-meta rp-meta--wide"><small>难度</small><div class="rp-segmented">${DIFFICULTIES.map((item) => html`<button type="button" class="${state.difficulty === item.id ? 'is-on' : ''}" data-rp-difficulty="${item.id}">${item.label}</button>`)}</div></div>
+            <div class="rp-meta rp-meta--wide"><small>口味</small><input class="wx-input" data-rp-taste maxlength="30" value="${state.taste}" placeholder="少辣、清淡…" aria-label="口味偏好" /></div>
+          </div>
+        </section>
 
-        <section class="rp-list">
+        <section class="rp-list ${rows.length ? '' : 'is-empty'}">
           <div class="rp-list__head">
             <div class="rp-list__tabs">
               <button type="button" class="${state.activeList === 'ingredients' ? 'is-on' : ''}" data-rp-list="ingredients">食材 <em>${state.ingredients.filter((x) => x.name.trim()).length}</em></button>

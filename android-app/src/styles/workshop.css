@@ -5407,3 +5407,468 @@
 .wr-hero--recipe .wr-hero__copy {
   padding: 4px 3px 2px;
 }
+
+/* =========================================================
+ * 菜谱制作 · 紧凑连续编辑工作台
+ * 只调整排版：内容按「基本信息 → 食材/调味 → 烹饪要求 → 生成」连续排列，
+ * 生成按钮回到文档流；内容超出时由 recipe pane 自身滚动。
+ * ========================================================= */
+.wx-pane[data-wx-pane="recipe"] {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scroll-padding-bottom: 84px;
+}
+
+.wx-pane[data-wx-pane="recipe"]::-webkit-scrollbar {
+  width: 3px;
+}
+
+.wx-pane[data-wx-pane="recipe"]::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(185, 65, 50, 0.18);
+}
+
+.rp-compose {
+  height: auto;
+  min-height: 0;
+  max-width: 720px;
+  gap: 8px;
+  padding: 7px 12px 16px;
+  overflow: visible;
+}
+
+.rp-compose .wx-compose__intro {
+  min-height: 28px;
+  align-items: center;
+  gap: 8px;
+}
+
+.rp-compose .wx-compose__intro h2 {
+  font-size: 18px;
+}
+
+.rp-basic {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 9px 10px;
+  border: 1px solid rgba(64, 48, 34, 0.09);
+  border-radius: 14px;
+  background: rgba(255, 254, 250, 0.9);
+  box-shadow: 0 3px 12px rgba(65, 45, 28, 0.045);
+}
+
+.rp-basic__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 1px;
+}
+
+.rp-basic__head b {
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.rp-basic__head small {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 8.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rp-compose .rp-name {
+  gap: 7px;
+}
+
+.rp-compose .rp-name > span {
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.rp-compose .rp-name .wx-input {
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.rp-compose .rp-meta-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.rp-compose .rp-meta {
+  min-height: 55px;
+  padding: 5px 8px 6px;
+  gap: 4px;
+  border: 1px solid rgba(64, 48, 34, 0.075);
+  border-radius: 9px;
+  background: rgba(247, 244, 237, 0.72);
+}
+
+.rp-compose .rp-meta small {
+  color: var(--faint);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.rp-compose .rp-meta .stepper {
+  width: 100%;
+  height: 30px;
+  margin-top: 0;
+  justify-content: space-between;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+
+.rp-compose .rp-meta .stepper button {
+  width: 27px;
+  height: 28px;
+  font-size: 15px;
+}
+
+.rp-compose .rp-meta .stepper b {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.rp-compose .rp-inline {
+  width: 100%;
+  margin-top: 0;
+  gap: 4px;
+}
+
+.rp-compose .rp-inline .wx-input {
+  flex: 1 1 auto;
+  width: auto;
+  height: 30px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 12px;
+  text-align: left;
+}
+
+.rp-compose .rp-inline em {
+  font-size: 9px;
+}
+
+.rp-compose .rp-segmented {
+  height: 30px;
+  margin-top: 0;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: rgba(233, 226, 215, 0.45);
+}
+
+.rp-compose .rp-segmented button {
+  height: 24px;
+  border-radius: 5px;
+  font-size: 9.5px;
+}
+
+.rp-compose .rp-segmented button.is-on {
+  background: var(--surface);
+  box-shadow: 0 1px 4px rgba(60, 42, 26, 0.08);
+}
+
+.rp-compose .rp-meta--wide > .wx-input {
+  width: 100%;
+  height: 30px;
+  margin-top: 0;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 11.5px;
+}
+
+.rp-compose .rp-list {
+  flex: 0 0 auto;
+  min-height: 190px;
+  max-height: 268px;
+  padding: 8px 9px 9px;
+  border: 1px solid rgba(64, 48, 34, 0.09);
+  border-radius: 14px;
+  background: rgba(255, 254, 250, 0.9);
+  box-shadow: 0 3px 12px rgba(65, 45, 28, 0.045);
+}
+
+.rp-compose .rp-list.is-empty {
+  min-height: 126px;
+}
+
+.rp-compose .rp-list__head {
+  min-height: 28px;
+}
+
+.rp-compose .rp-list__tabs button {
+  height: 26px;
+  padding: 0 12px;
+  font-size: 10.5px;
+}
+
+.rp-compose .rp-list__tabs em {
+  font-size: 8.5px;
+}
+
+.rp-compose .rp-list .wx-link-btn {
+  min-height: 28px;
+  font-size: 10.5px;
+}
+
+.rp-compose .rp-rows {
+  flex: 1 1 auto;
+  max-height: 194px;
+  min-height: 0;
+  margin-top: 6px;
+  gap: 5px;
+}
+
+.rp-compose .rp-list.is-empty .rp-rows {
+  flex: 0 0 auto;
+  max-height: none;
+}
+
+.rp-compose .rp-row {
+  grid-template-columns: minmax(0, 1.55fr) minmax(44px, 0.75fr) minmax(36px, 0.55fr) 28px;
+  gap: 5px;
+  min-height: 34px;
+}
+
+.rp-compose .rp-row .wx-input {
+  height: 34px;
+  padding: 0 7px;
+  border-radius: 7px;
+  font-size: 11px;
+}
+
+.rp-compose .rp-row__unit {
+  padding: 0 3px;
+  text-align: center;
+}
+
+.rp-compose .rp-row__del {
+  width: 28px;
+  height: 34px;
+}
+
+.rp-compose .rp-row__del svg {
+  width: 12px;
+  height: 12px;
+}
+
+.rp-compose .rp-empty {
+  min-height: 72px;
+  margin: 0;
+  padding: 10px 8px;
+  justify-content: center;
+  border: 1px dashed rgba(64, 48, 34, 0.16);
+  border-radius: 9px;
+  background: rgba(247, 244, 237, 0.5);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.rp-compose .rp-list__hint {
+  margin-top: 5px;
+  font-size: 8.5px;
+}
+
+.rp-compose .rp-notes {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 8px 9px 9px;
+  border: 1px solid rgba(64, 48, 34, 0.09);
+  border-radius: 14px;
+  background: rgba(255, 254, 250, 0.9);
+  box-shadow: 0 3px 12px rgba(65, 45, 28, 0.045);
+}
+
+.rp-compose .rp-notes > span {
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.rp-compose .rp-notes em {
+  margin-left: 2px;
+  font-size: 8.5px;
+}
+
+.rp-compose .rp-notes .wx-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 11.5px;
+}
+
+.rp-compose > .wx-inline-error {
+  margin-top: 0;
+}
+
+.rp-compose > .wx-primary {
+  min-height: 48px;
+  margin-top: 2px;
+  border-radius: 12px;
+}
+
+@media (max-width: 379px) {
+  .rp-compose {
+    gap: 7px;
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+
+  .rp-compose .wx-compose__intro h2 {
+    font-size: 16px;
+  }
+
+  .rp-basic {
+    padding: 8px;
+  }
+
+  .rp-compose .rp-meta {
+    padding-right: 7px;
+    padding-left: 7px;
+  }
+
+  .rp-compose .rp-meta-grid {
+    gap: 6px;
+  }
+
+  .rp-compose .rp-list {
+    min-height: 176px;
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
+  .rp-compose .rp-list.is-empty {
+    min-height: 118px;
+  }
+
+  .rp-compose .rp-list__tabs button {
+    padding: 0 9px;
+  }
+
+  .rp-compose .rp-row {
+    grid-template-columns: minmax(0, 1.5fr) minmax(42px, 0.72fr) minmax(34px, 0.52fr) 26px;
+    gap: 4px;
+  }
+
+  .rp-compose .rp-row__del {
+    width: 26px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .rp-compose {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-content: start;
+    align-items: start;
+    gap: 6px 12px;
+    padding-top: 5px;
+    padding-bottom: 10px;
+  }
+
+  .rp-compose .wx-compose__intro {
+    grid-column: 1 / -1;
+    min-height: 22px;
+  }
+
+  .rp-compose .wx-compose__intro h2 {
+    font-size: 15px;
+  }
+
+  .rp-compose .rp-basic {
+    grid-column: 1;
+    grid-row: 2 / span 2;
+  }
+
+  .rp-compose .rp-list {
+    grid-column: 2;
+    grid-row: 2 / span 2;
+    min-height: 0;
+    max-height: 178px;
+  }
+
+  .rp-compose .rp-list.is-empty {
+    min-height: 0;
+  }
+
+  .rp-compose .rp-rows {
+    max-height: 104px;
+  }
+
+  .rp-compose .rp-notes {
+    grid-column: 1;
+    grid-row: 4;
+  }
+
+  .rp-compose > .wx-inline-error {
+    grid-column: 1 / -1;
+  }
+
+  .rp-compose > .wx-primary {
+    grid-column: 1 / -1;
+    min-height: 40px;
+    margin-top: 0;
+  }
+}
+
+/* 编辑区吸收剩余高度：默认空状态也保留一块可操作的工作区，
+ * 屏幕更高时由编辑区扩展，而不是在生成按钮前留下大块空白。 */
+.rp-compose {
+  min-height: 100%;
+}
+
+.rp-compose .rp-list {
+  flex: 1 1 auto;
+  min-height: 190px;
+  max-height: clamp(200px, 38vh, 340px);
+}
+
+.rp-compose .rp-list.is-empty {
+  min-height: 190px;
+  max-height: clamp(220px, 38vh, 340px);
+}
+
+.rp-compose .rp-rows {
+  max-height: none;
+}
+
+.rp-compose .rp-list.is-empty .rp-rows {
+  flex: 1 1 auto;
+  max-height: none;
+  justify-content: center;
+}
+
+.rp-compose .rp-list.is-empty .rp-empty {
+  width: 100%;
+}
+
+@media (max-width: 379px) {
+  .rp-compose .rp-list,
+  .rp-compose .rp-list.is-empty {
+    min-height: 132px;
+  }
+}
