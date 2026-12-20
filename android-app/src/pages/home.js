@@ -1141,6 +1141,7 @@ export default {
       auth: getAuth(),
       aiReady: aiReadyOf(getAuth()),
       unread: false,
+      latestReplyAt: 0,
       diet: getDietPreference(),
       wallpaperDish: null,
       drawerOpen: false,
@@ -2080,10 +2081,19 @@ export default {
       if (state.drawerOpen && top > 12) setDrawer(false);
     }
 
+    function refreshUnreadDot() {
+      if (!unreadDot) return;
+      // 只拿本机已读水位和首页最近一次拿到的回应时间比较：
+      // 从消息页返回时不必重新请求接口，红点就能立即消失。
+      state.unread = Boolean(state.latestReplyAt && state.latestReplyAt > getMessagesSeen());
+      unreadDot.hidden = !state.unread;
+    }
+
     function subscribeHomeStore() {
       unsubscribeStore = subscribe((type) => {
         if (disposed) return;
         if (type === 'nutrition' || type === 'dietPreference') paintNutrition();
+        if (type === 'messagesSeen') refreshUnreadDot();
       });
     }
 
@@ -2250,8 +2260,8 @@ export default {
             .map((comment) => Number(comment.createdAt) || 0)
         )
         .reduce((max, value) => Math.max(max, value), 0);
-      state.unread = latest > getMessagesSeen();
-      if (unreadDot) unreadDot.hidden = !state.unread;
+      state.latestReplyAt = latest;
+      refreshUnreadDot();
     }
 
     if (healthRes.status === 'fulfilled' && healthRes.value?.community) {
@@ -2311,6 +2321,9 @@ export default {
           }
           onScroll();
         }
+        // 消息页可能刚刚更新了已读水位；首页缓存 DOM 不会重新 mount，
+        // 因此每次重新显示都要重新算一次红点。
+        refreshUnreadDot();
         focusSearchFromUrl();
         paintNutrition();
         // 缓存 DOM 的滚动由 router 在插入后同步恢复；这里不再做延迟 scrollTo，
