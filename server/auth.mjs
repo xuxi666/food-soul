@@ -49,10 +49,11 @@ export function getCurrentUser(req) {
 }
 
 export function isSecureRequest(req) {
-  return (
-    process.env.NODE_ENV === 'production' ||
-    String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https'
-  );
+  // 只看实际协议，不能因为 NODE_ENV=production 就给 HTTP 响应加 Secure。
+  // 否则用户能登录成功，但浏览器/APP 不会保存 Secure Cookie，下一次请求又变游客。
+  const forwarded = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (forwarded) return forwarded === 'https';
+  return Boolean(req.socket && req.socket.encrypted);
 }
 
 export function setSessionCookie(req, res, userId) {
