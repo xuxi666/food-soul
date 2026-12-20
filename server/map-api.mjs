@@ -34,6 +34,7 @@ import {
   detachPostFromCheckin,
   findPost,
   findPostByCheckin,
+  listPosts,
   softDeletePost,
   syncCheckinPost
 } from './community.mjs';
@@ -80,6 +81,53 @@ function readBody(req, limit = 200_000) {
     });
     req.on('error', reject);
   });
+}
+
+function communityCheckins({ cityId = '' } = {}) {
+  // 迁移前的老打卡只有 community.json 里的帖子，没有 checkins 表记录。
+  // 对这类“有 checkinId 的社区打卡帖”做只读投影，让地图和城市面板也能看到；
+  // 不写数据库、不伪造用户，帖子删除后会自然下线。
+  const { items } = listPosts({ page: 1, pageSize: 10000, sort: 'latest' });
+  return items
+    .filter((post) => !post.deletedAt && (post.checkinId || post.kind === '美食打卡'))
+    .filter((post) => !cityId || post.cityId === cityId)
+    .map((post) => {
+      const photos = (Array.isArray(post.images) && post.images.length ? post.images : post.image ? [post.image] : [])
+        .filter(Boolean)
+        .slice(0, 6);
+      return {
+        id: post.checkinId || `legacy-post-${post.id}`,
+        userId: post.author?.id || '',
+        clientId: `legacy-${post.id}`,
+        dishId: post.dishId || '',
+        dishName: '',
+        cityId: post.cityId || '',
+        provinceId: '',
+        locationLabel: post.locationLabel || '',
+        latitude: null,
+        longitude: null,
+        locationAccuracy: null,
+        locationSource: 'community',
+        locationPrecision: post.locationPrecision === 'exact' ? 'exact' : 'city',
+        visibility: 'public',
+        content: post.content || '',
+        tasteTags: [],
+        postId: post.id,
+        createdAt: Number(post.createdAt) || 0,
+        updatedAt: Number(post.updatedAt || post.createdAt) || 0,
+        deletedAt: null,
+        photos
+      };
+    });
+}
+
+function mergeCommunityCheckins(rows, options = {}) {
+  const dbIds = new Set(rows.map((row) => row.id));
+  const dbPostIds = new Set(rows.map((row) => row.postId).filter(Boolean));
+  const legacy = communityCheckins(options).filter(
+    (row) => !dbIds.has(row.id) && (!row.postId || !dbPostIds.has(row.postId))
+  );
+  return [...rows, ...legacy].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
 function authorOf(userId) {
@@ -145,7 +193,9 @@ function serializeCheckin(c, { viewerId = '', postCache = new Map() } = {}) {
     photos: c.photos,
     postId: c.postId || '',
     postDeleted: Boolean(post?.deletedAt),
-    author: authorOf(c.userId),
+    // 迁移前只保留了社区帖、没有对应 users/checkins 行的打卡，
+    // 作者以帖子里的快照为准，避免地图显示成“已注销食客”。
+    author: post?.author?.name ? { id: post.author.id || c.userId || '', name: post.author.name, avatar: post.author.avatar || '' } : authorOf(c.userId),
     canEdit: isOwner,
     createdAt: c.createdAt,
     updatedAt: c.updatedAt
@@ -280,7 +330,7 @@ async function handleCity(req, res, cityId) {
   const detail = cityDetail(cityId);
   if (!detail) return send(res, 404, { error: '城市不存在' });
   const viewer = getCurrentUser(req);
-  const rows = listCheckins({ cityId, publicOnly: true, limit: 30 });
+  const rows = mergeCommunityCheckins(listCheckins({ cityId, publicOnly: true, limit: 30 }), { cityId });
   const postCache = new Map();
   // 关联社区帖子被作者/管理员删除后，城市面板不再展示这条公开打卡；
   // 打卡本身与作者足迹保持不变，不会偷偷复活帖子。
@@ -301,6 +351,7 @@ async function handleListCheckins(req, res, url) {
   else rows = listCheckins({ publicOnly: true, cityId, limit });
   if (userId && viewer?.id !== userId) rows = rows.filter((c) => c.userId === userId);
   const ownerList = Boolean(userId && viewer?.id === userId);
+  if (!ownerList) rows = mergeCommunityCheckins(rows, { cityId });
 
   let bbox = null;
   const bboxRaw = String(url.searchParams.get('bbox') || '');
@@ -329,9 +380,10 @@ async function handleListCheckins(req, res, url) {
 }
 
 async function handleGetCheckin(req, res, id) {
-  const c = findCheckinById(id);
-  if (!c) return send(res, 404, { error: '打卡不存在' });
   const viewer = getCurrentUser(req);
+  const legacy = communityCheckins().find((item) => item.id === id);
+  const c = findCheckinById(id) || legacy;
+  if (!c) return send(res, 404, { error: '打卡不存在' });
   if (c.visibility !== 'public' && viewer?.id !== c.userId) return send(res, 404, { error: '打卡不存在' });
   return send(res, 200, { checkin: serializeCheckin(c, { viewerId: viewer?.id || '' }) });
 }

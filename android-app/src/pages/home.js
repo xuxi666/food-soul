@@ -166,6 +166,10 @@ function estimatedMinutes(dish) {
   return minutes > 0 ? Math.round(minutes) : 0;
 }
 
+function hasDishImage(dish) {
+  return Boolean(String(dish?.image || '').trim());
+}
+
 function recommendationReason(dish, term) {
   const ingredients = (Array.isArray(dish?.ingredients) ? dish.ingredients : []).filter(Boolean).slice(0, 3);
   const taste = tasteName(dish?.tastes?.[0]);
@@ -1841,7 +1845,11 @@ export default {
     function pickInspiration(dishes) {
       const hour = new Date().getHours();
       const block = hour < 10 ? 0 : hour < 15 ? 1 : hour < 21 ? 2 : 3;
-      const ranked = [...dishes].sort((a, b) => hash(`${a.id}-${block}`) - hash(`${b.id}-${block}`));
+      // 寻味灵感是图片卡：没有可用图片的条目会让整张卡空掉，
+      // 优先只从有图的菜里挑；实在没有图时才退回占位图。
+      const withImage = dishes.filter(hasDishImage);
+      const pool = withImage.length ? withImage : dishes;
+      const ranked = [...pool].sort((a, b) => hash(`${a.id}-${block}`) - hash(`${b.id}-${block}`));
       const picked = [];
       const cuisines = new Set();
       const tastes = new Set();
@@ -1868,9 +1876,9 @@ export default {
     function recommendationPool() {
       const dishes = state.dishes.length ? state.dishes : state.hotDishes;
       const block = Math.floor(new Date().getHours() / 4);
-      return [...dishes]
-        .filter((dish) => dish?.id && dish?.name)
-        .sort((a, b) => hash(`${a.id}-${term.name}-${todayKey()}-${block}`) - hash(`${b.id}-${term.name}-${todayKey()}-${block}`));
+      const withImage = dishes.filter((dish) => dish?.id && dish?.name && hasDishImage(dish));
+      // 推荐位必须是一道能看见的菜；没有图片的 AI 生成条目不进轮换。
+      return withImage.sort((a, b) => hash(`${a.id}-${term.name}-${todayKey()}-${block}`) - hash(`${b.id}-${term.name}-${todayKey()}-${block}`));
     }
 
     function bindRecommendation() {
